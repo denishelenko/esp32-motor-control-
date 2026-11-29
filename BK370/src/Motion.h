@@ -723,7 +723,8 @@ class Carriage {
     servo.tick(now);
     const bool operational = permit && !motors.faulted();
     if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
-    const bool strobing = servo.enabled && servo.angle > 0 && servo.angle < 180;
+    const bool strobing = servo.enabled && servo.angle >= 90 && servo.angle <= 180 &&
+        servo.angle != servo.closedAngle;
     const bool moving = motors.applied[0] || motors.applied[1] || servo.moving(now) || strobing;
     if (moving && !moving_) blinkAt_ = now;
     if (moving || moving_) lastActivityAt_ = now;

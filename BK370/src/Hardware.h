@@ -161,7 +161,7 @@ class ServoOutput {
 
   bool write(uint8_t degrees, uint32_t now) {
     if (degrees > 180) return false;
-    constexpr uint32_t Hz = 333;
+    constexpr uint32_t Hz = 50;
     if (!attached_) attached_ = ledcAttachChannel(ServoPin, Hz, 14, 4);
     if (!attached_) return false;
     const uint32_t us = 520 + (2000 * uint32_t(degrees)) / 180;

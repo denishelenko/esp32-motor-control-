@@ -114,7 +114,7 @@ function sendServo(enabled){const angles=readServoAngles();if(angles)send({type:
 let lastServoZeroSentAt=0;
 function previewServoZero(force=false){
  const now=performance.now();
- if(!force&&now-lastServoZeroSentAt<120)return;
+ if(!force&&now-lastServoZeroSentAt<60)return;
  lastServoZeroSentAt=now;
  sendServo(false);
 }
