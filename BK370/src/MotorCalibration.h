@@ -103,7 +103,7 @@ function updateUnits(){
 }
 async function poll(){
  const requestedToken=token,controller=new AbortController();
- const timeout=setTimeout(()=>controller.abort(),500);
+ const timeout=setTimeout(()=>controller.abort(),1500);
  try{
   const response=await fetch("/status",{cache:"no-store",signal:controller.signal});
   if(!response.ok)throw Error();
@@ -145,7 +145,7 @@ async function poll(){
  }catch{}
  finally{clearTimeout(timeout)}
  updateButtons();
- setTimeout(poll,150);
+ setTimeout(poll,250);
 }
 buttons.forEach(button=>button.onclick=async()=>{
  const fields=[el("units").value,"speed","motors","startM1","startM2","ticksM1","ticksM2","approachM1","approachM2"];
@@ -180,7 +180,7 @@ el("speed").oninput=updateSpeed;
 el("stop").onclick=()=>fetch("/stop",{method:"POST"}).catch(()=>{el("status").textContent="Немає зв’язку з ESP32"});
 setConnected(false);
 setInterval(()=>{
- if(connected&&performance.now()-lastStateAt>=500){setConnected(false);updateButtons()}
+ if(connected&&performance.now()-lastStateAt>=2000){setConnected(false);updateButtons()}
 },100);
 updateSpeed();
 updateUnits();
@@ -227,6 +227,7 @@ class MotorCalibration {
     }
     if (homeWifi_) {
       WiFi.mode(WIFI_STA);
+      WiFi.setSleep(false);
       WiFi.setAutoReconnect(true);
       if (homeSsidConfigured_) {
         WiFi.begin(homeSsid, homePassword);
@@ -234,6 +235,7 @@ class MotorCalibration {
       } else log("WIFI", "HOME_WIFI_SSID is empty");
     } else {
       WiFi.mode(WIFI_AP);
+      WiFi.setSleep(false);
       apStarted_ = WiFi.softAP(SSID, Password, Channel);
       if (apStarted_) announceSite(WiFi.softAPIP());
       else log("WIFI", "Failed to start Motor-Control AP");

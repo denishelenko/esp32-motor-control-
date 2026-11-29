@@ -52,9 +52,9 @@ constexpr char Password[] = "motor8266";
 constexpr uint8_t MainMac[6] = {};
 constexpr uint8_t RemoteMac[6] = {};
 constexpr float TrackHalfLengthM = 9.5f;
-constexpr float OuterWheelLimitM = 9.0f;
+constexpr float OuterWheelLimitM = 9.5f;
 constexpr float SharedCableM = 2 * TrackHalfLengthM;
-constexpr float SharedEdgeReserveM = TrackHalfLengthM - OuterWheelLimitM;
+constexpr float SharedEdgeReserveM = 0.5f;
 constexpr float SharedCenterGapM = 1.0f;
 // Distance along the cable between the centres of the left and right wheels.
 constexpr float WheelbaseMm = 283.161f;
@@ -71,8 +71,6 @@ static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
               OuterWheelLimitM <= TrackHalfLengthM, "Wheel limits must fit within the track");
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
-constexpr float SharedBoundaryDecelMps2 = 0.8f;
-constexpr float BoundaryControlLagS = 0.060f;  // 50 ms encoder speed sample and 10 ms PWM update.
 constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;
@@ -96,19 +94,17 @@ constexpr float DecelTurnsPerSecondSquared = 5.0f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampUpMs = 500, RampDownMs = 450;
-constexpr float SlowZoneM = 1.0f;
 constexpr uint8_t DefaultFinalPwmRampCm = 15;
 constexpr uint8_t MinFinalPwmRampCm = 2, MaxFinalPwmRampCm = 100;
 constexpr float FinalBrakeM = 0.015f;
 constexpr float TargetToleranceM = 0.01f;
 constexpr float ProgramOvershootToleranceM = 0.05f;
 constexpr float ApproachMinScale = 0.12f;
-constexpr float ApproachBrakeMarginMps = 0.025f;
 constexpr float FinalCreepMps = 0.10f;
 constexpr float FinalApproachMaxMps = 0.30f;
 constexpr uint32_t BrakeQuietMs = 200, FinalApproachTimeoutMs = 5000;
 static_assert(MinFinalPwmRampCm <= DefaultFinalPwmRampCm && DefaultFinalPwmRampCm <= MaxFinalPwmRampCm);
-static_assert(SlowZoneM >= MaxFinalPwmRampCm / 100.0f && MinFinalPwmRampCm / 100.0f > FinalBrakeM &&
+static_assert(MinFinalPwmRampCm / 100.0f > FinalBrakeM &&
               FinalBrakeM > TargetToleranceM && TargetToleranceM > 0);
 static_assert(ApproachMinScale > 0 && ApproachMinScale < 1);
 }

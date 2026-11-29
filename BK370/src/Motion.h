@@ -161,7 +161,6 @@ class MotorGroup {
     if (side_ && centered && !atOuterMark()) return false;
     for (unsigned i = 0; i < 2; ++i) {
       origin_[i] = count[i];
-      segmentOrigin_[i] = count[i];
       sampledCounts_[i] = count[i];
     }
     wheelBalance_.reset();
@@ -266,8 +265,9 @@ class MotorGroup {
     const bool positionKnown = centered && calibrated();
     const float leftAxleCentre = wheel[Motor1OnRight ? 1 : 0];
     const float rightAxleCentre = wheel[Motor1OnRight ? 0 : 1];
+    const float overrunM = side_ ? SharedOverrunM : 0.0f;
     if (positionKnown && !faulted() &&
-        (leftAxleCentre < low_ - SharedOverrunM || rightAxleCentre > high_ + SharedOverrunM)) {
+        (leftAxleCentre < low_ - overrunM || rightAxleCentre > high_ + overrunM)) {
       surveyed_ = false;
       latch(MotorFault::TrackOverrun);
       stop(now, "track boundary overrun");
@@ -325,9 +325,9 @@ class MotorGroup {
     const float rampTime = min(1.0f, (elapsed + 10) / float(RampUpMs));
     float scale = smoothRamp(rampTime);
     if (mode == Mode::Timed && RampDownMs) scale = min(scale, (duration_ - elapsed) / float(RampDownMs));
-    const float rampM = segmentLength_ <= 2.0f ? segmentLength_ / 3.0f : SlowZoneM;
-    const float finishDuty = min(approachPwmCeiling(0), approachPwmCeiling(1));
     const float finalPwmRampM = finalPwmRampCm / 100.0f;
+    const float rampM = segmentLength_ <= 2.0f ? segmentLength_ / 3.0f : finalPwmRampM;
+    const float finishDuty = min(approachPwmCeiling(0), approachPwmCeiling(1));
     float pwmRampRemaining = positioning ? remaining : finalPwmRampM;
     if (positionKnown) pwmRampRemaining = min(pwmRampRemaining, boundaryLeft);
     const float pwmRamp = constrain((pwmRampRemaining - FinalBrakeM) /
@@ -344,15 +344,6 @@ class MotorGroup {
     float limitMps = maxSpeedMps();
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     else if (speed != SpeedByPercent) limitMps = min(limitMps, speed / 3.6f);
-    const bool nearBoundary = positionKnown && boundaryLeft <= SlowZoneM;
-    const float boundarySpeed = max(FinalCreepMps, sqrtf(2 * SharedBoundaryDecelMps2 * max(0.0f, boundaryLeft)));
-    if (positionKnown) limitMps = min(limitMps, boundarySpeed);
-    if (positioning && positionKnown) {
-      const float lagSpeed = SharedBoundaryDecelMps2 * BoundaryControlLagS;
-      const float brakeDistance = max(0.0f, boundaryLeft - FinalBrakeM);
-      const float softBoundarySpeed = sqrtf(lagSpeed * lagSpeed + 2 * SharedBoundaryDecelMps2 * brakeDistance) - lagSpeed;
-      limitMps = min(limitMps, max(FinalCreepMps, softBoundarySpeed));
-    }
     const float metresPerTurn = min(wheelTurnMetres_[0], wheelTurnMetres_[1]);
     const float accelerationSpeed = (ApproachTurnsPerSecond + AccelTurnsPerSecondSquared * elapsed / 1000.0f) * metresPerTurn;
     float targetMps = min(scale * limitMps, accelerationSpeed);
@@ -381,22 +372,10 @@ class MotorGroup {
                            sign * wheelMps(1) * 60.0f / wheelTurnMetres_[1], controlSeconds);
     }
     float progressDifference = 0;
-    if (calibrated()) {
-      const float first = float(count[0] - segmentOrigin_[0]) * metersPerCount_[0];
-      const float second = float(count[1] - segmentOrigin_[1]) * metersPerCount_[1];
+    if (centered && calibrated()) {
+      const float first = float(count[0] - origin_[0]) * metersPerCount_[0];
+      const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
-    }
-    const float leadingWheelMps = max(sign * wheelMps(0), sign * wheelMps(1));
-    const float stoppingDistance = max(0.0f, leadingWheelMps) * BoundaryControlLagS +
-        max(0.0f, leadingWheelMps) * max(0.0f, leadingWheelMps) / (2 * SharedBoundaryDecelMps2);
-    if (nearBoundary && !creeping && stoppingDistance > boundaryLeft - FinalBrakeM &&
-        leadingWheelMps > boundarySpeed + ApproachBrakeMarginMps) {
-      if (!boundaryBrakeLogged_) {
-        log("BRAKE", "edge remaining=%.3f m speed=%.2f m/s limit=%.2f m/s", boundaryLeft, leadingWheelMps, boundarySpeed);
-        boundaryBrakeLogged_ = true;
-      }
-      for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
-      return;
     }
     for (unsigned i = 0; i < 2; ++i) {
       // Reduce output on the leading wheel without increasing the other wheel's duty.
@@ -431,6 +410,8 @@ class MotorGroup {
           (long long)count[0], (long long)count[1]);
       if (wheelBalance_.trim(0) > 0 || wheelBalance_.trim(1) > 0)
         log("BALANCE", "M1 trim=%.1f%% M2 trim=%.1f%%", 100 * wheelBalance_.trim(0), 100 * wheelBalance_.trim(1));
+      if (fabsf(progressDifference) >= 0.005f)
+        log("BALANCE", "travel difference=%+.1f cm from reference", progressDifference * 100.0f);
     }
   }
  private:
@@ -476,7 +457,6 @@ class MotorGroup {
       }
       ++parkCorrections_;
       direction_ = target > positionForTarget(target) ? Direction::Right : Direction::Left;
-      for (unsigned i = 0; i < 2; ++i) segmentOrigin_[i] = count[i];
       finalPhase_ = FinalPhase::Creep;
       brakeAt_ = now;
       log("PARK", "correction=%u remaining=%+.3f m", parkCorrections_, target - position);
@@ -533,12 +513,10 @@ class MotorGroup {
     direction_ = direction;
     started_ = now;
     duration_ = duration;
-    boundaryBrakeLogged_ = false;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
     for (unsigned i = 0; i < 2; ++i) {
-      segmentOrigin_[i] = count[i];
       integral_[i] = 0;
     }
     return true;
@@ -599,10 +577,10 @@ class MotorGroup {
   Encoder encoder_[2];
   MotorFeedbackCheck feedback_[2];
   WheelBalance wheelBalance_;
-  int64_t origin_[2]{}, segmentOrigin_[2]{};
+  int64_t origin_[2]{};
   int64_t sampledCounts_[2]{};
   float integral_[2]{};
-  bool hardwareReady_ = false, permitted_ = false, waiting_ = false, boundaryBrakeLogged_ = false, pwmReady_[2]{};
+  bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
   uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;

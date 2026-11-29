@@ -493,6 +493,7 @@ class Firmware {
       c.op = Op::Target;
       if (!d["position"].is<float>()) return;
       c.metres = d["position"].as<float>();
+      if (!SharedCable && (!isfinite(c.metres) || fabsf(c.metres) > OuterWheelLimitM + RailCommandToleranceM)) return;
     } else if (!strcmp(type, "start")) c.op = Op::Start;
     else if (!strcmp(type, "program")) {
       c.op = Op::Program;
@@ -576,6 +577,11 @@ class Firmware {
     }
     auto localCommand = c;
     if (SharedCable && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
+    if (!SharedCable && c.op == Op::Target) {
+      const float shift = HalfWheelbaseM * min(1.0f, fabsf(c.metres));
+      localCommand.metres -= copysignf(shift, c.metres);
+      if (!MixedGan) c.metres = localCommand.metres;
+    }
     const bool programCommand = c.op == Op::Start || c.op == Op::Program;
     const bool manualCommand = c.op == Op::Target || c.op == Op::Jog || c.op == Op::MotorStop ||
         c.op == Op::Servo || speedSetting || c.op == Op::LightTest;

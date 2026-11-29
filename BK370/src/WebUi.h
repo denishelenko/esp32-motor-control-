@@ -95,8 +95,8 @@ const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,
 const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:20,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
-const targetPct=v=>pct(!shared&&!(mixedGan&&selected===2)&&Math.abs(Math.abs(v)-limit)<0.001?
- v+Math.sign(v)*wheelbase/2:v);
+const targetPct=v=>pct(v);
+const targetOnRail=v=>Math.abs(v)<=1-wheelbase/2?v/(1-wheelbase/2):v+Math.sign(v)*wheelbase/2;
 function drawRail(){
  const key=[outer,inner,rail,limit,wheelbase].join("/");
  if(key===geometry)return;
@@ -120,7 +120,7 @@ function drawRail(){
   if(major||v%3===0){
    const label=document.createElement("span");
    if(!edge&&v!==0)label.className=v%2!==0?"narrowTickLabel":v%3!==0?"wideTickLabel":"";
-   label.textContent=v===0?"центр":(v<0?"−":"+")+Math.abs(v)+(edge?" м · колесо":"");
+   label.textContent=v===0?"центр":(v<0?"−":"+")+Math.abs(v);
    tick.append(label);
   }
   ticks.append(tick);
@@ -136,7 +136,8 @@ function setConnected(value){
  if(!value)stopJog();
 }
 function redraw(){
- const c=active(),p=Number(c.position)||0,t=Number(c.target)||0;
+ const c=active(),p=Number(c.position)||0,centreTarget=Number(c.target)||0;
+ const t=!shared&&!(mixedGan&&selected===2)?targetOnRail(centreTarget):centreTarget;
  const visual=servoVisual[selected-1],now=performance.now(),targetAngle=Number(c.servoPosition)||0;
  const maxStep=Math.max(0,now-visual.last)*90/Math.max(1,Number(c.servoTravel90Ms)||350);
  const delta=targetAngle-visual.angle;
@@ -169,7 +170,7 @@ function redraw(){
  const ganLimit=Number(c.estimatedTravelLimit)||0;
  drawRail();
  if(!shared){
-  const edge=gan?ganLimit:limit;
+  const edge=gan?ganLimit:limit+wheelbase/2;
   $("target").min=-edge;
   $("target").max=edge;
   $("target").style.left=pct(-edge);
