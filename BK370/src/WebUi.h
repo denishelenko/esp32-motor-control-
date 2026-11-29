@@ -22,7 +22,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .servoPanel{display:flex;flex-direction:column;align-items:stretch;padding:8px 6px}
 .servoButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .servoButtons button{width:100%;min-height:68px;font-size:1.05rem;padding:8px 3px}
-.servoArc{display:grid;justify-items:center;gap:3px;margin-top:4px;color:var(--muted);font-size:.75rem}.servoArc svg{width:min(192px,100%);height:auto;touch-action:none;cursor:crosshair}.servoArc svg:focus-visible{outline:2px solid var(--paper);outline-offset:3px;border-radius:8px}.servoArcTrack{fill:none;stroke:var(--mid);stroke-width:5}.servoArcRange{fill:none;stroke:#F28C28;stroke-width:6}.servoArc circle{stroke:var(--ink);stroke-width:2}.servoArc #servoCloseMarker{fill:#fff}.servoArc #servoOpenMarker{fill:var(--accent)}.servoArc text{fill:var(--muted);font-size:10px;font-weight:700}.servoArc #servoZeroPreview{fill:var(--paper);font-size:9px}.servoArc output{color:var(--paper);font-weight:750}
+.servoArc{display:grid;justify-items:center;gap:3px;margin-top:4px;color:var(--muted);font-size:.75rem}.servoArc svg{width:min(192px,100%);height:auto;pointer-events:none}.servoArcTrack{fill:none;stroke:var(--mid);stroke-width:5}.servoArcRange{fill:none;stroke:#F28C28;stroke-width:6}.servoArc circle{stroke:var(--ink);stroke-width:2}.servoArc #servoCloseMarker{fill:#fff}.servoArc #servoOpenMarker{fill:var(--accent)}.servoArc text{fill:var(--muted);font-size:10px;font-weight:700}.servoArc #servoZeroPreview{fill:var(--paper);font-size:9px}.servoArc input{width:100%;accent-color:var(--accent)}.servoArc output{color:var(--paper);font-weight:750}
 .servoVisual,.servoState{display:none}
 .calibrationPanel{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.calibrationPanel p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.calibrationPanel .testRow{display:flex;gap:8px;margin:8px 0}.calibrationPanel button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}
 .telemetry{font-size:.8rem;color:var(--muted);padding:.6rem 0;line-height:1.45}.telemetry button{margin:.4rem 0}[hidden]{display:none!important}
@@ -68,7 +68,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
 <label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="30"><output id="pwmValue" for="pwmLimit">30%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
-<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 130" role="slider" tabindex="0" aria-label="Нуль серво, градуси" aria-valuemin="0" aria-valuemax="90" aria-valuenow="0"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange"/><circle id="servoCloseMarker" r="7"/><circle id="servoOpenMarker" r="6"/><text x="9" y="128">0°</text><text x="8" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="168" y="128">180°</text><text id="servoZeroPreview" x="30" y="120">0 → 0°</text></svg><div>Нуль / закрито: <output id="servoClosedValue">0°</output></div><div>Відкрито: <output id="servoOpen">90°</output> (+90°)</div></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
+<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 130" role="img" aria-label="Півколо кутів серво від 0 до 180 градусів"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange"/><circle id="servoCloseMarker" r="7"/><circle id="servoOpenMarker" r="6"/><text x="9" y="128">0°</text><text x="8" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="168" y="128">180°</text><text id="servoZeroPreview" x="30" y="120">0 → 0°</text></svg><label for="servoClosed">Нуль / закрито: <output id="servoClosedValue">0°</output></label><input id="servoClosed" type="range" min="0" max="90" step="1" value="0"><div>Відкрито: <output id="servoOpen">90°</output> (+90°)</div></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
 <label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
@@ -98,9 +98,7 @@ const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,progr
 function arcPoint(degrees){const radians=Math.PI*(1-degrees/180);return {x:100+84*Math.cos(radians),y:116-84*Math.sin(radians)}}
 function showServoAngles(){
  const close=Number(servoDraft[selected-1]??active().servoClosed)||0,open=close+90;
- $("servoClosedValue").value=close+"°";$("servoOpen").value=open+"°";
- $("servoArc").setAttribute("aria-valuenow",close);
- $("servoArc").setAttribute("aria-valuetext",`Закрито ${close}°, відкрито ${open}°`);
+ $("servoClosed").value=close;$("servoClosedValue").value=close+"°";$("servoOpen").value=open+"°";
  const a=arcPoint(close),b=arcPoint(open);
  $("servoCloseMarker").setAttribute("cx",a.x);$("servoCloseMarker").setAttribute("cy",a.y);
  $("servoOpenMarker").setAttribute("cx",b.x);$("servoOpenMarker").setAttribute("cy",b.y);
@@ -361,25 +359,8 @@ all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.da
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
 all("[data-program]").forEach(b=>b.onclick=()=>{const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
-function chooseServoZero(event){
- const rect=$("servoArc").getBoundingClientRect(),x=(event.clientX-rect.left)*200/rect.width,y=(event.clientY-rect.top)*130/rect.height;
- if(y>120)return;
- const degrees=180-Math.atan2(116-y,x-100)*180/Math.PI;
- servoDraft[selected-1]=Math.max(0,Math.min(90,Math.round(degrees)));
- showServoAngles();
- previewServoZero();
-}
-$("servoArc").onpointerdown=event=>{$("servoArc").setPointerCapture(event.pointerId);chooseServoZero(event)};
-$("servoArc").onpointermove=event=>{if(event.buttons)chooseServoZero(event)};
-$("servoArc").onpointerup=()=>previewServoZero(true);
-$("servoArc").onkeydown=event=>{
- const step=event.key==="ArrowLeft"||event.key==="ArrowDown"?-1:event.key==="ArrowRight"||event.key==="ArrowUp"?1:0;
- if(!step&&event.key!=="Home"&&event.key!=="End")return;
- event.preventDefault();
- const close=Number(servoDraft[selected-1]??active().servoClosed)||0;
- servoDraft[selected-1]=event.key==="Home"?0:event.key==="End"?90:Math.max(0,Math.min(90,close+step));
- showServoAngles();previewServoZero(true);
-};
+$("servoClosed").oninput=()=>{servoDraft[selected-1]=$("servoClosed").valueAsNumber;showServoAngles();previewServoZero()};
+$("servoClosed").onchange=()=>previewServoZero(true);
 $("servoOff").onclick=()=>sendServo(false);
 $("servoOn").onclick=()=>sendServo(true);
 function stopJog(event){
