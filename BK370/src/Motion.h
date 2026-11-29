@@ -315,12 +315,17 @@ class MotorGroup {
     float scale = smoothRamp(rampTime);
     if (mode == Mode::Timed && RampDownMs) scale = min(scale, (duration_ - elapsed) / float(RampDownMs));
     const float rampM = segmentLength_ <= 2.0f ? segmentLength_ / 3.0f : SlowZoneM;
-    const bool approaching = (positioning && remaining <= rampM) ||
-        (positionKnown && boundaryLeft <= SlowZoneM);
+    const float finishDuty = min(approachPwmCeiling(0), approachPwmCeiling(1));
+    float pwmRampRemaining = positioning ? remaining : FinalPwmRampM;
+    if (positionKnown) pwmRampRemaining = min(pwmRampRemaining, boundaryLeft);
+    const float pwmRamp = constrain((pwmRampRemaining - FinalBrakeM) /
+                                    (FinalPwmRampM - FinalBrakeM), 0.0f, 1.0f);
     if (positioning) {
       const float traveled = max(0.0f, segmentLength_ - remaining);
       const float rampUp = max(0.08f, smoothRamp(traveled / rampM));
-      const float rampDown = max(ApproachMinScale, smoothRamp(remaining / rampM));
+      const float eased = smoothRamp(remaining / rampM);
+      const float carry = 0.45f + 0.55f * finishDuty;
+      const float rampDown = max(ApproachMinScale, eased + carry * (sqrtf(eased) - eased));
       scale = min(scale, min(rampUp, rampDown));
     }
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
@@ -337,7 +342,9 @@ class MotorGroup {
       const float decelTurns = max(0.0f, remaining / metresPerTurn - ApproachTurns);
       const float decelSpeed = sqrtf(ApproachTurnsPerSecond * ApproachTurnsPerSecond +
                                     2 * DecelTurnsPerSecondSquared * decelTurns) * metresPerTurn;
-      targetMps = max(min(targetMps, decelSpeed), min(limitMps, FinalCreepMps));
+      const float approachFloor = remaining <= rampM ?
+          FinalCreepMps + finishDuty * (FinalApproachMaxMps - FinalCreepMps) : FinalCreepMps;
+      targetMps = min(decelSpeed, max(targetMps, min(limitMps, approachFloor)));
     }
     if (creeping) targetMps = min(limitMps, FinalCreepMps);
     const float controlSeconds = speedSampleSeconds_;
@@ -365,12 +372,8 @@ class MotorGroup {
       const float correction = wheelBalance_.trim(1 - i) > 0 ? 0.0f :
           max(speedTrim, constrain(lead * 2.0f, 0.0f, 0.18f));
       const float pwmLimit = pwmCeiling(i);
-      const float approachLimit = min(pwmLimit, (finishPwm ? finishPwm : CalibratedApproachPwmPercent[i]) / 100.0f);
-      float ceiling = pwmLimit;
-      if (approaching) {
-        const float turnsRemaining = max(0.0f, remaining / wheelTurnMetres_[i] - ApproachTurns);
-        ceiling = approachLimit + (pwmLimit - approachLimit) * min(1.0f, turnsRemaining);
-      }
+      const float approachLimit = approachPwmCeiling(i);
+      float ceiling = approachLimit + (pwmLimit - approachLimit) * pwmRamp;
       if (creeping) ceiling = approachLimit;
       const float fade = 1.0f - min(elapsed, StartBoostMs) / float(StartBoostMs);
       if (startPwm && fade > 0) ceiling = min(ceiling, fade * startPwm / 100.0f + (1 - fade) * pwmLimit);
@@ -405,6 +408,9 @@ class MotorGroup {
   float pwmCeiling(unsigned i) const {
     const float requestedCeiling = speed == SpeedByPercent ? maxPwm / 100.0f : 1.0f;
     return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
+  }
+  float approachPwmCeiling(unsigned i) const {
+    return min(pwmCeiling(i), (finishPwm ? finishPwm : CalibratedApproachPwmPercent[i]) / 100.0f);
   }
   static float smoothRamp(float fraction) {
     const float t = constrain(fraction, 0.0f, 1.0f);
