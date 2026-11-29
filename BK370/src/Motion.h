@@ -15,14 +15,8 @@ struct Command {
   float metres = 0;
 };
 
-inline float nextProgramTarget(uint8_t program, float position, float low, float high, Direction direction) {
-  const bool right = position <= low + 0.1f || (position < high - 0.1f && direction == Direction::Right);
+inline float nextProgramTarget(uint8_t program, float position, float low, float high) {
   if (program == 1) return position >= high - 0.1f ? low : high;
-  if (program == 2) {
-    const float rel = position - low;
-    const float steps = right ? floorf((rel + 0.05f) / 2) + 1 : ceilf((rel - 0.05f) / 2) - 1;
-    return constrain(low + 2.0f * steps, low, high);
-  }
   const float distance = program == 3 ? random(10, 31) / 10.0f : random(40, 71) / 10.0f;
   float step = random(2) ? distance : -distance;
   if (position + step < low || position + step > high) step = -step;
@@ -197,7 +191,18 @@ class MotorGroup {
   bool startProgram(uint8_t id, uint32_t now) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
     program = id;
-    const float first = id == 1 ? (positionForTarget(high_) < high_ - 0.1f ? high_ : low_) : nextTarget();
+    ladderCentering_ = false;
+    if (id == 2) {
+      ladderCenterM_ = (low_ + high_) * 0.5f;
+      ladderMaxRadiusM_ = min(ladderCenterM_ - low_, high_ - ladderCenterM_);
+      ladderMaxLevel_ = uint16_t(ceilf(ladderMaxRadiusM_ / 2.0f) - 1.0f);
+      ladderLevel_ = 0;
+      ladderAscending_ = true;
+      ladderNextRight_ = false;
+      ladderCentering_ = fabsf(position - ladderCenterM_) > TargetToleranceM;
+    }
+    const float first = id == 1 ? (positionForTarget(high_) < high_ - 0.1f ? high_ : low_) :
+        ladderCentering_ ? ladderCenterM_ : nextTarget();
     return beginTarget(first, Mode::Program, now);
   }
   bool jog(Direction direction, uint32_t now) {
@@ -539,7 +544,21 @@ class MotorGroup {
         directionName(), segmentStartM_, target, segmentLength_);
     return true;
   }
-  float nextTarget() const { return nextProgramTarget(program, position, low_, high_, direction_); }
+  float nextTarget() {
+    if (program != 2) return nextProgramTarget(program, position, low_, high_);
+    if (ladderCentering_) ladderCentering_ = false;
+    const float radius = min(ladderMaxRadiusM_, 2.0f * (ladderLevel_ + 1));
+    const float mark = ladderCenterM_ + (ladderNextRight_ ? radius : -radius);
+    if (ladderNextRight_) {
+      if (ladderAscending_) {
+        if (ladderLevel_ < ladderMaxLevel_) ++ladderLevel_;
+        else { ladderAscending_ = false; if (ladderLevel_) --ladderLevel_; }
+      } else if (ladderLevel_) --ladderLevel_;
+      else { ladderAscending_ = true; if (ladderMaxLevel_) ++ladderLevel_; }
+    }
+    ladderNextRight_ = !ladderNextRight_;
+    return mark;
+  }
   void write(unsigned i, int val, uint32_t now) {
     if (!pwmReady_[i] || val == applied[i]) return;
     const auto &cfg = settings_[i];
@@ -571,6 +590,9 @@ class MotorGroup {
   int side_ = 0;
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, referenceM_ = 0;
+  float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0;
+  uint16_t ladderLevel_ = 0, ladderMaxLevel_ = 0;
+  bool ladderCentering_ = false, ladderAscending_ = true, ladderNextRight_ = false;
   float segmentStartM_ = 0, segmentLength_ = 0, speedSampleSeconds_ = 0;
   const MotorSettings *settings_ = Motors;
   float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
