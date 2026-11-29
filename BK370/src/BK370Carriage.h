@@ -17,7 +17,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b370d;
+constexpr uint32_t RadioMagic = 0x424b370e;
 #ifdef BK_HOME_WIFI
 constexpr bool HomeWifi = true;
 #else
@@ -310,7 +310,7 @@ class Firmware {
     uint8_t carriage;
     bool averageValid;
   };
-  static constexpr uint32_t PowerCapacity = 160;
+  static constexpr uint32_t PowerCapacity = 1280;  // At least 60 s at 10 Hz from each carriage.
 
   void recordPower(uint8_t index, const Status &s, uint32_t now) {
     if (!s.hasIna226 || s.inaPeaks.sequence == powerSeq_[index]) return;
@@ -327,7 +327,7 @@ class Firmware {
     uint32_t cursor = sameBoot ? strtoul(server_.arg("powerAfter").c_str(), nullptr, 10) : 0;
     const uint32_t oldest = powerEnd_ > PowerCapacity ? powerEnd_ - PowerCapacity : 0;
     cursor = cursor <= powerEnd_ ? max(cursor, oldest) : oldest;
-    for (uint8_t i = 0; i < 32 && cursor < powerEnd_; ++i, ++cursor) {
+    for (uint8_t i = 0; i < 64 && cursor < powerEnd_; ++i, ++cursor) {
       const auto &point = powerHistory_[cursor % PowerCapacity];
       auto row = rows.add<JsonArray>();
       row.add(point.at);
@@ -341,6 +341,7 @@ class Firmware {
       else row.add(nullptr);
     }
     result["powerCursor"] = cursor;
+    result["powerPending"] = cursor < powerEnd_;
   }
 
   void serveEventLog() {
@@ -475,6 +476,14 @@ class Firmware {
       c.op = Op::PwmLimit;
       c.value = percent;
     }
+    else if (!strcmp(type, "ramp_pwm")) {
+      if (!d["start"].is<int>() || !d["finish"].is<int>() || (MixedGan && selected == 2)) return;
+      const int start = d["start"].as<int>(), finish = d["finish"].as<int>();
+      if (start < 1 || start > 100 || finish < 1 || finish > 100) return;
+      c.op = Op::RampPwm;
+      c.value = uint8_t(start);
+      c.duration = uint32_t(finish);
+    }
     else if (!strcmp(type, "target")) {
       c.op = Op::Target;
       if (!d["position"].is<float>()) return;
@@ -539,12 +548,13 @@ class Firmware {
         }
       }
     }
-    const bool synchronized = c.op == Op::Survey || (linked_ && c.op != Op::LightTest && !(MixedGan && c.op == Op::PwmLimit) &&
+    const bool synchronized = c.op == Op::Survey || (linked_ && c.op != Op::LightTest && c.op != Op::RampPwm &&
+        !(MixedGan && c.op == Op::PwmLimit) &&
         (!SharedCable || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
-    const bool speedSetting = c.op == Op::Speed || c.op == Op::PwmLimit;
-    if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit) &&
+    const bool speedSetting = c.op == Op::Speed || c.op == Op::PwmLimit || c.op == Op::RampPwm;
+    if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit || pending_.op == Op::RampPwm) &&
         c.op != Op::Stop && c.op != Op::MotorStop && !speedSetting) {
       notifyClient("Дочекайтеся підтвердження налаштування швидкості від другої каретки.");
       return;
@@ -563,7 +573,7 @@ class Firmware {
     if (SharedCable && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
     const bool programCommand = c.op == Op::Start || c.op == Op::Program;
     const bool manualCommand = c.op == Op::Target || c.op == Op::Jog || c.op == Op::MotorStop ||
-        c.op == Op::Servo || c.op == Op::Speed || c.op == Op::PwmLimit || c.op == Op::LightTest;
+        c.op == Op::Servo || speedSetting || c.op == Op::LightTest;
     if (SharedCable && parking_ && (programCommand || manualCommand))
       stopBoth(now, "parking interrupted by operator");
     if (local && !local_.execute(localCommand, now)) {
@@ -605,7 +615,13 @@ class Firmware {
       obj["wheelPwm2"] = abs(s.pwm[1]) * 100.0f / 1023.0f;
     }
     obj["speed"] = s.speed;
-    if (!estimated) obj["maxPwm"] = s.maxPwm;
+    if (!estimated) {
+      obj["maxPwm"] = s.maxPwm;
+      if (s.startPwm || CalibratedStartPwmPercent[0] == CalibratedStartPwmPercent[1])
+        obj["startPwm"] = s.startPwm ? s.startPwm : CalibratedStartPwmPercent[0];
+      if (s.finishPwm || CalibratedApproachPwmPercent[0] == CalibratedApproachPwmPercent[1])
+        obj["finishPwm"] = s.finishPwm ? s.finishPwm : CalibratedApproachPwmPercent[0];
+    }
     obj["program"] = s.program;
     obj["servoAngle"] = s.servoSelected;
     obj["servoPosition"] = s.servoTarget;

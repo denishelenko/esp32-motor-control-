@@ -24,7 +24,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .servoButtons button{width:100%;min-height:0;flex:1;display:flex;align-items:center;justify-content:center}
 .servoButtons .servoOff{width:100%;justify-self:stretch;grid-column:auto}
 .servoVisual,.servoState{display:none}
-.timedTest{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.timedTest p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.timedTest .testRow{display:flex;gap:8px;margin:8px 0}.timedTest button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}.timedTest button.chosen{border-color:var(--paper);background:var(--mid)}.timedTest #testStatus{margin:9px 0 0}
+.calibrationPanel{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.calibrationPanel p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.calibrationPanel .testRow{display:flex;gap:8px;margin:8px 0}.calibrationPanel button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}
 .telemetry{font-size:.8rem;color:var(--muted);padding:.6rem 0;line-height:1.45}.telemetry button{margin:.4rem 0}[hidden]{display:none!important}
  .servoPanel{display:flex;flex-direction:column;align-items:stretch}
  .servoTitle{font-weight:750}.servoButtons{display:flex;flex:1;flex-direction:column;gap:8px}
@@ -51,6 +51,13 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .pwmLimitRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:.5rem 0;color:var(--muted)}
 .pwmLimitRow input{flex:1;min-width:7rem;min-height:44px}
 #speedControls[hidden],#speedPresets[hidden],#pwmLimitRow[hidden]{display:none}
+.tick.metre{height:11px}
+#rampSettings{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+#rampSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
+#rampSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
+#rampStatus{margin:.5rem 0 0}
+@media(max-width:520px){.ticks .wideTickLabel{display:none}}
+@media(min-width:521px){.ticks .narrowTickLabel{display:none}}
 .logLink{color:var(--paper);font-size:.85rem}
 </style></head><body><main>
 <header><h1>Дві каретки</h1><button id="link" class="chain" aria-pressed="false" title="Окремі команди для кожної каретки"><svg viewBox="0 0 100 34" aria-hidden="true"><g class="linkedIcon" fill="none" stroke="currentColor" stroke-width="6"><path d="M16 4H28a13 13 0 0 1 0 26H16a13 13 0 0 1 0-26Z"/><path d="M44 4H56a13 13 0 0 1 0 26H44a13 13 0 0 1 0-26Z"/><path d="M72 4H84a13 13 0 0 1 0 26H72a13 13 0 0 1 0-26Z"/></g><path class="brokenIcon" d="M44.0,10.7L44.0,16.7L55.8,16.7L55.6,10.4ZM58.1,9.8L58.1,17.6L59.8,21.2L62.8,24.5L66.2,26.4L82.4,31.8L86.8,32.1L91.8,30.9L94.5,29.2L96.6,27.0L99.0,22.5L99.0,14.5L97.3,10.9L94.3,7.6L91.3,5.9L75.3,0.6L68.7,0.2L65.3,1.3L70.2,3.0L73.7,6.5L88.5,11.2L91.6,13.2L93.3,16.2L93.6,20.0L91.9,23.4L89.0,25.7L84.1,26.1L67.9,20.7L65.7,19.2L63.9,16.6L63.8,11.5ZM54.9,0.2L53.0,5.8L66.5,10.3L67.0,12.2L65.6,13.7L65.9,15.6L67.9,18.3L69.1,18.4L70.2,17.8L71.9,15.9L73.0,13.3L73.0,10.3L71.0,6.4L67.5,4.2ZM45.0,0.2L32.2,4.2L29.0,6.2L27.0,9.5L26.9,13.3L29.2,17.5L31.4,18.4L33.2,17.0L34.2,13.8L32.7,12.2L33.5,10.2L46.8,5.8ZM41.7,9.8L36.1,11.5L35.9,16.6L34.2,19.2L31.9,20.7L15.6,26.1L10.8,25.7L7.5,22.9L6.2,20.0L6.2,17.1L8.1,13.2L11.3,11.2L26.1,6.5L29.2,3.3L34.4,1.3L31.0,0.2L24.5,0.6L8.5,5.9L5.5,7.6L2.7,10.7L1.0,13.9L0.4,16.5L0.4,20.6L1.0,23.2L2.7,26.4L5.3,29.2L10.4,31.8L17.3,31.8L35.8,25.3L39.4,22.1L41.3,18.7L42.2,15.6Z"/></svg></button><div class="status"><i id="dot" class="dot"></i><span id="status">підключення…</span></div><a class="logLink" href="/logs" target="_blank" rel="noopener">Журнал</a></header>
@@ -63,7 +70,11 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="20"><output id="pwmValue" for="pwmLimit">20%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><p class="sectionTitle">Режими роботи</p>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>зупинка кожні 2 м</small></button><button data-program="3">Ривки<small>переходи 1–3 м</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button data-servo="45" class="selected">45°</button><button data-servo="90">90°</button><button id="servoOff" class="servoOff active">Вимк.</button></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">вимкнено · 0°</div></section></div>
-<details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="timedTest" class="timedTest"><p>Тест однієї вибраної каретки. Поставте її так, щоб вистачило місця для руху. Для калібрування запишіть різницю показників енкодерів і відстань, виміряну рулеткою.</p><div class="testRow"><button data-test-direction="left" class="chosen">← Вліво</button><button data-test-direction="right">Вправо →</button></div><div class="testRow"><button data-test-ms="1000">1 с</button><button data-test-ms="2000">2 с</button><button data-test-ms="5000">5 с</button><button data-test-ms="10000">10 с</button></div><p id="testStatus" role="status">Оберіть напрямок і тривалість. Ліміт швидкості задають кнопки вище. СТОП перериває тест.</p><button type="button" id="brake">Гальмо · LOW/LOW</button></section><section class="timedTest"><p>Перевірка підсвітки</p><div class="testRow"><button data-light="red">Червоний</button><button data-light="green">Зелений</button><button data-light="mosfet">Строб 12 В</button></div><p id="lightStatus" role="status">Кожен тест блимає 3 секунди.</p></section></details>
+<details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
+<label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
+<label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
+<button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
+<section class="calibrationPanel"><p>Перевірка підсвітки</p><div class="testRow"><button data-light="red">Червоний</button><button data-light="green">Зелений</button><button data-light="mosfet">Строб 12 В</button></div><p id="lightStatus" role="status">Кожен тест блимає 3 секунди.</p></section></details>
 </main><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку</strong></div><script>
 (()=>{
 const single=__SINGLE__,shared=__SHARED__,mixedGan=__MIXED_GAN__;
@@ -75,10 +86,10 @@ const carriageScroller=document.querySelector(".carriages");
 carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каретки. Прокручуйте горизонтально");
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false;
-let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[],testDirection="left";
-const lastSpeedPreset=[5,5];
+let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[];
+const lastSpeedPreset=[5,5], rampDraft=[null,null];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
-$("sharedSetup").hidden=!shared;$("timedTest").hidden=shared;
+$("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
 const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,carriage:selected}))};
@@ -99,9 +110,19 @@ function drawRail(){
  const ticks=document.querySelector(".ticks");
  ticks.replaceChildren();
  const stop=Number(((shared?outer:limit)+wheelbase/2).toFixed(2));
- for(const [v,label] of [[-stop,"−"+stop+" м"],[0,"центр"],[stop,"+"+stop+" м"]]){
-  const i=document.createElement("i"),span=document.createElement("span");
-  i.className="tick major";i.style.left=pct(v);span.textContent=label;i.append(span);ticks.append(i);
+ const marks=new Set([-stop,0,stop]);
+ for(let n=Math.ceil(-2*stop);n<=Math.floor(2*stop);n++)marks.add(n/2);
+ for(const v of [...marks].sort((a,b)=>a-b)){
+  const edge=Math.abs(v)===stop,metre=Number.isInteger(v),major=edge||v%2===0;
+  const tick=document.createElement("i");
+  tick.className="tick"+(major?" major":metre?" metre":"");tick.style.left=pct(v);
+  if(major||v%3===0){
+   const label=document.createElement("span");
+   if(!edge&&v!==0)label.className=v%2!==0?"narrowTickLabel":v%3!==0?"wideTickLabel":"";
+   label.textContent=v===0?"центр":(v<0?"−":"+")+Math.abs(v)+(edge?" м":"");
+   tick.append(label);
+  }
+  ticks.append(tick);
  }
  if(shared)$("sharedInstructions").textContent="Поставте каретку 1 ліворуч, каретку 2 праворуч. Відміряйте від кожного краю "+(rail-outer-wheelbase/2).toFixed(3)+" м до центра зовнішнього колеса. Утримуйте кнопку в напрямку свого краю, відпустіть на мітці, виберіть «Позначити край». Коли обидва краї позначено, запустіть калібрування.";
 }
@@ -132,6 +153,17 @@ function redraw(){
   $("pwmLimit").value=c.maxPwm??20;
   $("pwmValue").value=$("pwmLimit").value+"%";
  }
+ const draft=rampDraft[selected-1];
+ if(draft&&draft.start===c.startPwm&&draft.finish===c.finishPwm)rampDraft[selected-1]=null;
+ const ramp=rampDraft[selected-1];
+ $("rampPanel").hidden=gan;
+ $("startPwm").disabled=$("finishPwm").disabled=$("applyRamp").disabled=!c.online||gan;
+ for(const key of ["startPwm","finishPwm"]){
+  const input=$(key),value=ramp?(key==="startPwm"?ramp.start:ramp.finish):c[key];
+  if(document.activeElement!==input)input.value=Number.isFinite(value)?value:"";
+ }
+ $("rampStatus").textContent=!c.online?"Каретка офлайн.":ramp?(ramp.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
+   "Діє на вибраній каретці до перезавантаження.";
  const ganLimit=Number(c.estimatedTravelLimit)||0;
  drawRail();
  if(!shared){
@@ -142,7 +174,6 @@ function redraw(){
   $("target").style.width="calc("+pct(edge)+" - "+pct(-edge)+")";
  }
  if(mixedGan){
-  $("timedTest").hidden=gan;
   $("zero").disabled=gan&&(!c.online||!c.calibrated||c.moving);
   $("left").disabled=$("right").disabled=gan&&(!c.online||!c.centered||ganLimit<=0.01);
  }
@@ -204,7 +235,7 @@ function redraw(){
  const message=faults.join("\n");
  if($("driveFault").textContent!==message)$("driveFault").textContent=message;
  $("driveFault").hidden=!faults.length;
- $("interlock").textContent=!c.online?"Офлайн":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована · доступний тест за часом":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
+ $("interlock").textContent=!c.online?"Офлайн":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
  $("batteryReset").hidden=c.hasIna226===false||!c.locked;
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
  $("targetIcon").hidden=shared||!positionKnown;
@@ -221,7 +252,6 @@ function redraw(){
  const canStart=c.ready&&positionKnown&&(!gan||ganLimit>0.01)&&(!shared||sharedReady);
  $("stop").disabled=!operating&&!canStart;
  all("[data-program]").forEach(b=>b.disabled=!canStart);
- if(c.mode==="тест часу")$("testStatus").textContent="Тест триває: "+(Math.max(0,Number(c.testRemainingMs)||0)/1000).toFixed(1)+" с. СТОП перериває рух.";
  const phase=visual.angle<targetAngle-1?"відкривається":visual.angle>targetAngle+1?"закривається":targetAngle?"відкрито":"закрито";
  $("servoState").textContent=c.servoEnabled?phase+" · "+Math.round(visual.angle)+"°":"вимкнено · 0°";
  $("servoArm").style.transform="translateY(-50%) rotate("+(visual.angle-90)+"deg)";
@@ -270,6 +300,16 @@ $("percentSpeed").onclick=()=>send({type:"speed",speed:0});
 $("metricSpeed").onclick=()=>send({type:"speed",speed:lastSpeedPreset[selected-1]});
 $("pwmLimit").oninput=()=>{$("pwmValue").value=$("pwmLimit").value+"%"};
 $("pwmLimit").onchange=()=>send({type:"pwm_limit",percent:$("pwmLimit").valueAsNumber});
+for(const key of ["startPwm","finishPwm"])$(key).oninput=()=>{
+ rampDraft[selected-1]={start:$("startPwm").valueAsNumber,finish:$("finishPwm").valueAsNumber};
+};
+$("rampSettings").onsubmit=event=>{
+ event.preventDefault();
+ const start=$("startPwm").valueAsNumber,finish=$("finishPwm").valueAsNumber;
+ if(!Number.isInteger(start)||!Number.isInteger(finish)||start<1||start>100||finish<1||finish>100)return;
+ rampDraft[selected-1]={start,finish,sent:true};
+ send({type:"ramp_pwm",start,finish});
+};
 $("target").onpointerdown=()=>drag=true;
 $("target").onpointercancel=()=>{drag=false;redraw()};
 $("target").oninput=()=>$("targetDot").style.left=pct(+$("target").value);
@@ -277,12 +317,9 @@ $("target").onchange=()=>{drag=false;send({type:"target",position:+$("target").v
 $("survey").onclick=()=>send({type:"survey"});
 $("clearReference").onclick=()=>send({type:"clear_reference"});
 $("stop").onclick=()=>send({type:$("stop").textContent==="СТАРТ"?"start":"stop"});
-$("brake").onclick=()=>send({type:"brake"});
 all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.dataset.light}));
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
-all("[data-test-direction]").forEach(b=>b.onclick=()=>{testDirection=b.dataset.testDirection;all("[data-test-direction]").forEach(x=>x.classList.toggle("chosen",x===b))});
-all("[data-test-ms]").forEach(b=>b.onclick=()=>{if(selected===2&&!active().online){$("testStatus").textContent="Друга каретка офлайн. Спочатку відновіть зв’язок.";return}if(!ws||ws.readyState!==1){$("testStatus").textContent="Немає зв’язку із сайтом.";return}const ms=+b.dataset.testMs;send({type:"timed_test",direction:testDirection,durationMs:ms});$("testStatus").textContent="Запущено на "+(ms/1000)+" с. Після зупинки виміряйте пройдену відстань рулеткою."});
 all("[data-program]").forEach(b=>b.onclick=()=>send({type:"program",id:+b.dataset.program}));
 all("[data-servo]").forEach(b=>b.onclick=()=>send({type:"servo",enabled:true,angle:+b.dataset.servo}));
 $("servoOff").onclick=()=>send({type:"servo",enabled:false});

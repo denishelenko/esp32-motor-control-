@@ -5,7 +5,7 @@
 namespace bk370 {
 enum class Direction : int8_t { Left = -1, Right = 1 };
 enum class Mode : uint8_t { Idle, Target, Program, Jog, Timed, Survey, Park };
-enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit };
+enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, RampPwm };
 enum class LightTest : uint8_t { Off, Red, Green, Strobe };
 struct Command {
   Op op = Op::Idle;
@@ -110,6 +110,15 @@ class MotorGroup {
     speed = SpeedByPercent;
     return true;
   }
+  bool setRampPwm(uint8_t start, uint32_t finish) {
+    if (start < 1 || start > 100 || finish < 1 || finish > 100) return false;
+    if (startPwm != start || finishPwm != finish)
+      log("PWM", "ramp start=%u%% finish=%u%%", unsigned(start), unsigned(finish));
+    startPwm = start;
+    finishPwm = uint8_t(finish);
+    return true;
+  }
+  uint8_t startPwm = 0, finishPwm = 0;  // Zero uses each motor's compiled calibration.
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
   bool ready() const { return hardwareReady_ && encodersReady && !faulted(); }
   bool wheelsQuiet(uint32_t now, uint32_t duration) const {
@@ -356,13 +365,15 @@ class MotorGroup {
       const float correction = wheelBalance_.trim(1 - i) > 0 ? 0.0f :
           max(speedTrim, constrain(lead * 2.0f, 0.0f, 0.18f));
       const float pwmLimit = pwmCeiling(i);
-      const float approachLimit = min(pwmLimit, CalibratedApproachPwmPercent[i] / 100.0f);
+      const float approachLimit = min(pwmLimit, (finishPwm ? finishPwm : CalibratedApproachPwmPercent[i]) / 100.0f);
       float ceiling = pwmLimit;
       if (approaching) {
         const float turnsRemaining = max(0.0f, remaining / wheelTurnMetres_[i] - ApproachTurns);
         ceiling = approachLimit + (pwmLimit - approachLimit) * min(1.0f, turnsRemaining);
       }
       if (creeping) ceiling = approachLimit;
+      const float fade = 1.0f - min(elapsed, StartBoostMs) / float(StartBoostMs);
+      if (startPwm && fade > 0) ceiling = min(ceiling, fade * startPwm / 100.0f + (1 - fade) * pwmLimit);
       const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       const float error = (targetMps - sign * wheelMps(i)) / wheelTurnMetres_[i];
       const float baseDuty = feedForward + SpeedKp * error;
@@ -371,8 +382,7 @@ class MotorGroup {
       const float next = baseDuty + integral_[i];
       if ((error > 0 && next < ceiling && correction == 0) || (error < 0 && next > 0))
         integral_[i] = constrain(integral_[i] + SpeedKi * error * controlSeconds, 0.0f, integralLimit);
-      const float fade = 1.0f - min(elapsed, StartBoostMs) / float(StartBoostMs);
-      const float boost = CalibratedStartPwmPercent[i] / 100.0f * fade *
+      const float boost = (startPwm ? startPwm : CalibratedStartPwmPercent[i]) / 100.0f * fade *
                          constrain(error / ApproachTurnsPerSecond, 0.0f, 1.0f);
       const float duty = constrain(max(baseDuty + integral_[i], boost), 0.0f, ceiling) * (1.0f - correction);
       const float slewCeiling = fabsf(applied[i]) / 1023.0f + DutyRisePerSec * updateSeconds;
@@ -578,6 +588,7 @@ struct Status {
   uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 45;
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
+  uint8_t startPwm = 0, finishPwm = 0;
   bool ready = false, powered = false, locked = false, centered = false, calibrated = false, servo = false, surveyed = false, atOuterMark = false, parked = false;
 };
 
@@ -619,6 +630,7 @@ class Carriage {
       return false;
     }
     if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
+    if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration);
     if (cmd.op == Op::Speed) { motors.setSpeed(cmd.speed); return true; }
     if (cmd.op == Op::Servo && cmd.value == 0) {
       if (powerAllowed(now)) servo.close(now);
@@ -689,6 +701,8 @@ class Carriage {
     }
     s.maxMps = motors.maxSpeedMps();
     s.maxPwm = motors.maxPwm;
+    s.startPwm = motors.startPwm;
+    s.finishPwm = motors.finishPwm;
     s.lightTest = test_;
     s.hasIna226 = UseIna226;
     if constexpr (UseIna226) {
