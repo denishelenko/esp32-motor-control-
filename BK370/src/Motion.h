@@ -343,13 +343,21 @@ class MotorGroup {
     const float metresPerTurn = min(wheelTurnMetres_[0], wheelTurnMetres_[1]);
     const float accelerationSpeed = (ApproachTurnsPerSecond + AccelTurnsPerSecondSquared * elapsed / 1000.0f) * metresPerTurn;
     float targetMps = min(scale * limitMps, accelerationSpeed);
+    float decelSpeed = limitMps;
     if (positioning) {
       const float decelTurns = max(0.0f, remaining / metresPerTurn - ApproachTurns);
-      const float decelSpeed = sqrtf(ApproachTurnsPerSecond * ApproachTurnsPerSecond +
-                                    2 * DecelTurnsPerSecondSquared * decelTurns) * metresPerTurn;
-      const float approachFloor = remaining <= rampM ?
-          FinalCreepMps + finishDuty * (FinalApproachMaxMps - FinalCreepMps) : FinalCreepMps;
-      targetMps = min(decelSpeed, max(targetMps, min(limitMps, approachFloor)));
+      decelSpeed = sqrtf(ApproachTurnsPerSecond * ApproachTurnsPerSecond +
+                         2 * DecelTurnsPerSecondSquared * decelTurns) * metresPerTurn;
+      targetMps = max(targetMps, min(limitMps, FinalCreepMps));
+    }
+    targetMps = min(targetMps, decelSpeed);
+    if (pwmRamp < 1.0f) {
+      const float driveDuty = min(pwmCeiling(0), pwmCeiling(1));
+      const float finishFraction = driveDuty > 0 ? finishDuty / driveDuty : 0;
+      const float finishMax = min(FinalApproachMaxMps, min(decelSpeed, min(limitMps, accelerationSpeed)));
+      const float finishMin = min(FinalCreepMps, finishMax);
+      const float finishTarget = finishMin + finishFraction * (finishMax - finishMin);
+      targetMps = finishTarget + (targetMps - finishTarget) * pwmRamp;
     }
     if (creeping) targetMps = min(limitMps, FinalCreepMps);
     const float controlSeconds = speedSampleSeconds_;
@@ -399,7 +407,8 @@ class MotorGroup {
     }
     if (now - telemetryAt_ >= 500) {
       telemetryAt_ = now;
-      log("MOTOR", "PWM=%d/%d enc=%lld/%lld", applied[0], applied[1], (long long)count[0], (long long)count[1]);
+      log("MOTOR", "PWM=%d/%d target=%.2f m/s enc=%lld/%lld", applied[0], applied[1], targetMps,
+          (long long)count[0], (long long)count[1]);
       if (wheelBalance_.trim(0) > 0 || wheelBalance_.trim(1) > 0)
         log("BALANCE", "M1 trim=%.1f%% M2 trim=%.1f%%", 100 * wheelBalance_.trim(0), 100 * wheelBalance_.trim(1));
     }
