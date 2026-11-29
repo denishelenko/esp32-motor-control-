@@ -40,6 +40,7 @@ constexpr auto &StationPassword = HOME_WIFI_PASSWORD;
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
 constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0);
 constexpr uint32_t LinkTimeout = 600;
+constexpr uint32_t PhoneTimeoutMs = 60000;
 constexpr size_t RadioLogLineSize = EventLineSize - 8;
 struct Packet {
   uint32_t magic = RadioMagic, sender = 0, receiver = 0, sequence = 0;
@@ -101,6 +102,14 @@ class Firmware {
       if (owner_ != NoOwner && millis() - ownerAt_ >= 500) owner_ = NoOwner;
     }
     const uint32_t now = millis();
+    if constexpr (Role != 2) {
+      if (phoneWatchArmed_ && now - lastPhoneAt_ >= PhoneTimeoutMs) {
+        log("WEB", "phone heartbeat missing for %lu ms; stopping carriage", static_cast<unsigned long>(now - lastPhoneAt_));
+        stopBoth(now, "phone timeout");
+        phoneWatchArmed_ = false;
+        owner_ = NoOwner;
+      }
+    }
     if constexpr (Role != 0) {
       if (networkReady()) receiveRadio(now);
     }
@@ -452,6 +461,8 @@ class Firmware {
     if (owner_ != NoOwner && owner_ != client && strcmp(type, "stop")) return;
     if (owner_ == NoOwner) owner_ = client;
     if (owner_ == client) ownerAt_ = now;
+    lastPhoneAt_ = now;
+    phoneWatchArmed_ = true;
     if (!strcmp(type, "heartbeat")) return;
     const int selected = d["carriage"] | 1;
     if (selected < 1 || selected > (Role == 0 ? 1 : 2)) return;
@@ -731,7 +742,8 @@ class Firmware {
   Command pending_{};
   Status remoteState_{};
   uint32_t boot_ = 0, remoteBoot_ = 0, radioAt_ = 0, appliedSeq_ = 0, sequence_ = 1;
-  uint32_t pendingAt_ = 0, sentAt_ = 0, broadcastAt_ = 0, ownerAt_ = 0;
+  uint32_t pendingAt_ = 0, sentAt_ = 0, broadcastAt_ = 0, ownerAt_ = 0, lastPhoneAt_ = 0;
+  bool phoneWatchArmed_ = false;
   uint8_t owner_ = NoOwner;
   int8_t remoteRssi_ = -127;
   IPAddress homeIp_;

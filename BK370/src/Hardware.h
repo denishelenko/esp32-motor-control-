@@ -143,7 +143,8 @@ class ServoOutput {
       if (holdMs_ && now - changedAt_ >= holdMs_) off();
       return;
     }
-    if (now - changedAt_ >= 2500) {
+    const uint32_t phaseMs = angle == closedAngle ? ServoClosedDwellMs : ServoOpenDwellMs;
+    if (now - changedAt_ >= phaseMs) {
       const auto next = angle == closedAngle ? selected : closedAngle;
       if (!write(next, now)) { off(); return; }
       changedAt_ = now;
