@@ -11,6 +11,7 @@ struct Command {
   Op op = Op::Idle;
   int8_t direction = 0;
   uint8_t speed = uint8_t(DefaultSpeedKmh), value = 0;
+  uint8_t servoClosed = 0, servoOpen = 45;
   uint32_t duration = 0;
   float metres = 0;
 };
@@ -627,7 +628,7 @@ struct Status {
   uint32_t remainingMs = 0;
   Mode mode = Mode::Idle;
   LightTest lightTest = LightTest::Off;
-  uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 45;
+  uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 45, servoClosed = 0;
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
   uint8_t startPwm = 0, finishPwm = 0;
@@ -675,7 +676,10 @@ class Carriage {
     if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
     if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration, cmd.metres);
     if (cmd.op == Op::Speed) { motors.setSpeed(cmd.speed); return true; }
-    if (cmd.op == Op::Servo && cmd.value == 0) {
+    if (cmd.op == Op::Servo || cmd.op == Op::Start || cmd.op == Op::Program) {
+      if (!servo.configure(cmd.servoClosed, cmd.servoOpen)) return false;
+    }
+    if (cmd.op == Op::Servo && !cmd.direction) {
       if (powerAllowed(now)) servo.close(now);
       else servo.off();
       return true;
@@ -691,8 +695,8 @@ class Carriage {
     test_ = LightTest::Off;
     switch (cmd.op) {
       case Op::Servo:
-        return cmd.duration ? servo.hold(cmd.value, cmd.duration, now) :
-            servo.openPreset(cmd.value, motors.mode == Mode::Program, now);
+        return cmd.duration ? servo.hold(cmd.servoOpen, cmd.duration, now) :
+            servo.openPreset(cmd.servoOpen, motors.mode == Mode::Program, now);
       case Op::Target: motors.setSpeed(cmd.speed); return motors.moveTo(cmd.metres, now);
       case Op::Jog: motors.setSpeed(cmd.speed); return motors.jog(direction, now);
       case Op::Timed: motors.setSpeed(cmd.speed); return motors.moveFor(direction, cmd.duration, now);
@@ -761,6 +765,7 @@ class Carriage {
     s.mode = motors.mode; s.speed = motors.speed; s.program = motors.program;
     s.remainingMs = motors.remainingMs(now);
     s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
+    s.servoClosed = servo.closedAngle;
     s.ready = powerReady(now) && motors.ready();
     s.powered = powerAllowed(now) && !motors.faulted();
     s.fault = motors.fault;

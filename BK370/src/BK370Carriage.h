@@ -40,13 +40,14 @@ constexpr auto &StationPassword = HOME_WIFI_PASSWORD;
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
 constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0);
 constexpr uint32_t LinkTimeout = 600;
+constexpr size_t RadioLogLineSize = EventLineSize - 8;
 struct Packet {
   uint32_t magic = RadioMagic, sender = 0, receiver = 0, sequence = 0;
   Command command{};
   Status status{};
   uint32_t logSequence = 0;
   uint8_t statusPacket = 0, accepted = 0, profile = PairProfile, pairPermit = 0;
-  char logLine[EventLineSize]{};
+  char logLine[RadioLogLineSize]{};
 };
 static_assert(sizeof(Packet) <= 250, "ESP-NOW packet exceeds the v1 payload limit");
 struct Frame { Packet packet; uint32_t receivedAt; int8_t rssi; };
@@ -278,10 +279,7 @@ class Firmware {
         }
         if (p.logSequence > remoteLogSequence_) {
           remoteLogSequence_ = p.logSequence;
-          char line[EventLineSize];
-          memcpy(line, p.logLine, sizeof(line));
-          line[sizeof(line) - 1] = '\0';
-          eventLog.append(line);
+          eventLog.append(p.logLine);
         }
         remoteState_ = p.status;
         recordPower(1, remoteState_, receivedAt);
@@ -500,9 +498,7 @@ class Firmware {
       c.value = constrain(d["id"] | 1, 1, 4);
     } else if (!strcmp(type, "servo")) {
       c.op = Op::Servo;
-      const int angle = d["angle"] | 45;
-      if (angle != 45 && angle != 90) return;
-      c.value = (d["enabled"] | true) ? angle : 0;
+      c.direction = (d["enabled"] | true) ? 1 : 0;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
     else if (!strcmp(type, "light_test")) {
@@ -522,6 +518,17 @@ class Firmware {
       c.duration = d["durationMs"] | 0UL;
       if (c.duration != 1000 && c.duration != 2000 && c.duration != 5000 && c.duration != 10000) return;
     } else return;
+
+    if (c.op == Op::Servo || c.op == Op::Start || c.op == Op::Program) {
+      const int closeAngle = d["servoClosed"] | int(current.servoClosed);
+      const int openAngle = d["servoOpen"] | int(current.servoSelected);
+      if (closeAngle < 0 || openAngle > 180 || closeAngle >= openAngle) {
+        notifyClient("Кут закриття має бути меншим за кут відкриття (0–180°).");
+        return;
+      }
+      c.servoClosed = uint8_t(closeAngle);
+      c.servoOpen = uint8_t(openAngle);
+    }
 
     if (c.op == Op::Stop && SharedCable) {
       const bool schedulePark = !parking_ && !parkCounting_;
@@ -636,6 +643,7 @@ class Firmware {
     }
     obj["program"] = s.program;
     obj["servoAngle"] = s.servoSelected;
+    obj["servoClosed"] = s.servoClosed;
     obj["servoPosition"] = s.servoTarget;
     obj["servoEnabled"] = s.servo;
     obj["servoTravel90Ms"] = ServoTravel90Ms;

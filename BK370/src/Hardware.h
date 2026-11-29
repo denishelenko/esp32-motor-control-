@@ -89,7 +89,7 @@ class Encoder {
 
 class ServoOutput {
  public:
-  uint8_t angle = 0, selected = 45;
+  uint8_t angle = 0, selected = 45, closedAngle = 0;
   bool enabled = false;
   void begin() { pinMode(ServoPin, OUTPUT); digitalWrite(ServoPin, LOW); }
   void off() {
@@ -104,8 +104,14 @@ class ServoOutput {
     angle = 0;
   }
   void close(uint32_t now) {
-    if (attached_ && !write(0, now)) { off(); return; }
+    if (!write(closedAngle, now)) { off(); return; }
     enabled = cycling_ = false;
+  }
+  bool configure(uint8_t closeDegrees, uint8_t openDegrees) {
+    if (closeDegrees >= openDegrees || openDegrees > 180) return false;
+    closedAngle = closeDegrees;
+    selected = openDegrees;
+    return true;
   }
   bool moving(uint32_t now) const { return travelMs_ && now - travelAt_ < travelMs_; }
   bool cycling() const { return cycling_; }
@@ -117,14 +123,14 @@ class ServoOutput {
     return true;
   }
   bool openPreset(uint8_t degrees, bool repeat, uint32_t now) {
-    if ((degrees != 45 && degrees != 90) || !hold(degrees, 0, now)) return false;
+    if (degrees <= closedAngle || degrees > 180 || !hold(degrees, 0, now)) return false;
     selected = degrees;
     cycling_ = repeat;
     return true;
   }
   bool cycle(uint8_t degrees, uint32_t now) {
-    if (degrees != 45 && degrees != 90) return false;
-    if (!write(enabled && angle ? degrees : 0, now)) return false;
+    if (degrees <= closedAngle || degrees > 180) return false;
+    if (!write(enabled && angle != closedAngle ? degrees : closedAngle, now)) return false;
     selected = degrees;
     cycling_ = true;
     changedAt_ = now;
@@ -138,7 +144,7 @@ class ServoOutput {
       return;
     }
     if (now - changedAt_ >= 2500) {
-      const auto next = angle ? 0 : selected;
+      const auto next = angle == closedAngle ? selected : closedAngle;
       if (!write(next, now)) { off(); return; }
       changedAt_ = now;
     }
@@ -162,7 +168,7 @@ class ServoOutput {
     if (!ledcWrite(ServoPin, (uint64_t(us) * Hz * 16384 + 500000) / 1000000)) return false;
     if (angle != degrees) {
       finishTravel(now, "new command");
-      log("SERVO", "START %s %u -> %u deg", degrees ? "open" : "close", angle, degrees);
+      log("SERVO", "START %s %u -> %u deg", degrees == closedAngle ? "close" : "open", angle, degrees);
       travelAt_ = now;
       travelMs_ = (abs(int(degrees) - int(angle)) * ServoTravel90Ms + 89) / 90;
     }

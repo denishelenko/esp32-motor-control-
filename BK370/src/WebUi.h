@@ -20,8 +20,9 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .automation{align-items:stretch}
 .servoPanel{display:flex;flex-direction:column;align-items:stretch}
 .servoTitle{text-align:center;color:var(--muted);font-size:.76rem;font-weight:750;margin:1px 0 9px}
-.servoButtons{display:grid;flex:1;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(44px,1fr));gap:8px}
+.servoButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .servoButtons button{width:100%;min-height:0}
+.servoAngles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.servoAngles label{display:grid;gap:4px;color:var(--muted);font-size:.75rem}.servoAngles input{width:100%;min-width:0;box-sizing:border-box;background:var(--ink);color:var(--paper);border:1px solid var(--mid);border-radius:10px;padding:8px;font:inherit;font-size:1rem}
 .servoVisual,.servoState{display:none}
 .calibrationPanel{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.calibrationPanel p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.calibrationPanel .testRow{display:flex;gap:8px;margin:8px 0}.calibrationPanel button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}
 .telemetry{font-size:.8rem;color:var(--muted);padding:.6rem 0;line-height:1.45}.telemetry button{margin:.4rem 0}[hidden]{display:none!important}
@@ -66,7 +67,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
 <label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="30"><output id="pwmValue" for="pwmLimit">30%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><p class="sectionTitle">Режими роботи</p>
-<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Ривки<small>переходи 1–3 м</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Вимк.</button><button id="servoOn" aria-pressed="false">Увімк.</button><button data-servo="45" class="selected">45°</button><button data-servo="90">90°</button></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">вимкнено · 0°</div></section></div>
+<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Ривки<small>переходи 1–3 м</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoAngles"><label>Кут закриття, °<input id="servoClosed" type="number" min="0" max="179" step="1" value="0" inputmode="numeric"></label><label>Кут відкриття, °<input id="servoOpen" type="number" min="1" max="180" step="1" value="45" inputmode="numeric"></label></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
 <label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
@@ -85,7 +86,7 @@ carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каре
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false;
 let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[];
-const lastSpeedPreset=[5,5], rampDraft=[null,null];
+const lastSpeedPreset=[5,5], rampDraft=[null,null], servoDraft=[null,null];
 const rampFields=["startPwm","finishPwm","finalPwmRampCm"];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
 $("sharedSetup").hidden=!shared;
@@ -93,6 +94,19 @@ if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
 const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,carriage:selected}))};
 const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
+function showServoAngles(){
+ const angles=servoDraft[selected-1]||{servoClosed:Number(active().servoClosed)||0,servoOpen:Number(active().servoAngle)||45};
+ $("servoClosed").value=angles.servoClosed;$("servoOpen").value=angles.servoOpen;
+}
+function readServoAngles(){
+ const close=$("servoClosed").valueAsNumber,open=$("servoOpen").valueAsNumber;
+ if(!Number.isInteger(close)||!Number.isInteger(open)||close<0||open>180||close>=open){
+  $("notice").textContent="Введіть кути 0–180°: закриття має бути меншим за відкриття.";
+  return null;
+ }
+ return {servoClosed:close,servoOpen:open};
+}
+function sendServo(enabled){const angles=readServoAngles();if(angles)send({type:"servo",enabled,...angles})}
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
@@ -261,7 +275,6 @@ function redraw(){
  $("servoArm").style.transform="translateY(-50%) rotate("+(visual.angle-90)+"deg)";
  all(".carriage").forEach(b=>{const carriage=state[Number(b.dataset.carriage)-1];b.classList.toggle("active",Number(b.dataset.carriage)===selected);b.classList.toggle("moving",Boolean(carriage&&carriage.online&&Math.abs(Number(carriage.outputPwm)||0)>0))});
  all("[data-program]").forEach(b=>b.classList.toggle("active",Number(b.dataset.program)===Number(c.program)));
- all("[data-servo]").forEach(b=>{const isSelected=Number(b.dataset.servo)===Number(c.servoAngle);b.classList.toggle("selected",isSelected);b.classList.toggle("active",isSelected&&Boolean(c.servoEnabled))});
  for(const [id,pressed] of [["servoOff",!c.servoEnabled],["servoOn",!!c.servoEnabled]]){
   $(id).classList.toggle("active",pressed);
   $(id).setAttribute("aria-pressed",pressed);
@@ -269,6 +282,8 @@ function redraw(){
 }
 function setState(s){
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
+ state.forEach((c,i)=>{if(!servoDraft[i]&&c.online)servoDraft[i]={servoClosed:Number(c.servoClosed)||0,servoOpen:Number(c.servoAngle)||45}});
+ if(document.activeElement!==$("servoClosed")&&document.activeElement!==$("servoOpen"))showServoAngles();
  if(Number.isFinite(s.railM))rail=s.railM;
  if(Number.isFinite(s.limitM))limit=s.limitM;
  if(Number.isFinite(s.wheelbaseM))wheelbase=s.wheelbaseM;
@@ -300,7 +315,7 @@ function connect(){
  socket.onclose=()=>disconnect(socket);
  setTimeout(()=>{if(ws===socket&&!receivedState)disconnect(socket)},2000);
 }
-all(".carriage").forEach(b=>b.onclick=()=>{stopJog();selected=Number(b.dataset.carriage);redraw()});
+all(".carriage").forEach(b=>b.onclick=()=>{stopJog();selected=Number(b.dataset.carriage);showServoAngles();redraw()});
 $("link").onclick=()=>send({type:"link",enabled:!linked});
 all("[data-speed]").forEach(b=>b.onclick=()=>send({type:"speed",speed:Number(b.dataset.speed)}));
 $("percentSpeed").onclick=()=>send({type:"speed",speed:0});
@@ -324,14 +339,14 @@ $("target").oninput=()=>$("targetDot").style.left=targetPct(+$("target").value);
 $("target").onchange=()=>{drag=false;send({type:"target",position:+$("target").value})};
 $("survey").onclick=()=>send({type:"survey"});
 $("clearReference").onclick=()=>send({type:"clear_reference"});
-$("stop").onclick=()=>send({type:$("stop").textContent==="СТАРТ"?"start":"stop"});
+$("stop").onclick=()=>{const starting=$("stop").textContent==="СТАРТ";const angles=starting?readServoAngles():{};if(angles!==null)send({type:starting?"start":"stop",...angles})};
 all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.dataset.light}));
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
-all("[data-program]").forEach(b=>b.onclick=()=>send({type:"program",id:+b.dataset.program}));
-all("[data-servo]").forEach(b=>b.onclick=()=>send({type:"servo",enabled:true,angle:+b.dataset.servo}));
-$("servoOff").onclick=()=>send({type:"servo",enabled:false});
-$("servoOn").onclick=()=>send({type:"servo",enabled:true,angle:Number(active().servoAngle)===90?90:45});
+all("[data-program]").forEach(b=>b.onclick=()=>{const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
+for(const id of ["servoClosed","servoOpen"])$(id).oninput=()=>{servoDraft[selected-1]={servoClosed:$("servoClosed").value,servoOpen:$("servoOpen").value}};
+$("servoOff").onclick=()=>sendServo(false);
+$("servoOn").onclick=()=>sendServo(true);
 function stopJog(event){
  if(jogPointer===null||(event&&event.pointerId!==undefined&&event.pointerId!==jogPointer))return;
  jogPointer=null;
