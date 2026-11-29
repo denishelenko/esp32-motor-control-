@@ -39,6 +39,7 @@ class MotorGroup {
   int16_t applied[2]{};
   bool centered = false, encodersReady = false;
   float fromReference() const { return side_ ? -side_ * (position - referenceM_) : position - referenceM_; }
+  int64_t countFromReference(unsigned index) const { return count[index] - origin_[index]; }
   float wheelPosition(bool right) const {
     const unsigned index = right == Motor1OnRight ? 0 : 1;
     return referenceM_ + float(count[index] - origin_[index]) * metersPerCount_[index] +
@@ -158,13 +159,18 @@ class MotorGroup {
   bool zero(uint32_t now) {
     if (!encodersReady || mode != Mode::Idle || now - lastEncoderChange_ < 350) return false;
     if (side_ && centered && !atOuterMark()) return false;
-    for (unsigned i = 0; i < 2; ++i) origin_[i] = count[i];
+    for (unsigned i = 0; i < 2; ++i) {
+      origin_[i] = count[i];
+      segmentOrigin_[i] = count[i];
+      sampledCounts_[i] = count[i];
+    }
+    wheelBalance_.reset();
     centered = true;
     surveyed_ = false;
     referenceM_ = side_ * SharedOuterM;
     position = target = referenceM_;
     stopPending_ = false;
-    log("ENCODER", "reference established at %.3f m", referenceM_);
+    log("ENCODER", "reference established at %.3f m; M1=0 M2=0", referenceM_);
     return true;
   }
   void setSpeed(uint8_t kmh) {
@@ -381,7 +387,10 @@ class MotorGroup {
       progressDifference = sign * (first - second);
     }
     const float leadingWheelMps = max(sign * wheelMps(0), sign * wheelMps(1));
-    if (nearBoundary && !creeping && leadingWheelMps > boundarySpeed + ApproachBrakeMarginMps) {
+    const float stoppingDistance = max(0.0f, leadingWheelMps) * BoundaryControlLagS +
+        max(0.0f, leadingWheelMps) * max(0.0f, leadingWheelMps) / (2 * SharedBoundaryDecelMps2);
+    if (nearBoundary && !creeping && stoppingDistance > boundaryLeft - FinalBrakeM &&
+        leadingWheelMps > boundarySpeed + ApproachBrakeMarginMps) {
       if (!boundaryBrakeLogged_) {
         log("BRAKE", "edge remaining=%.3f m speed=%.2f m/s limit=%.2f m/s", boundaryLeft, leadingWheelMps, boundarySpeed);
         boundaryBrakeLogged_ = true;
@@ -728,7 +737,7 @@ class Carriage {
     s.wheelPosition[0] = motors.wheelPosition(false);
     s.wheelPosition[1] = motors.wheelPosition(true);
     for (unsigned i = 0; i < 2; ++i) {
-      s.count[i] = motors.count[i]; s.pwm[i] = motors.applied[i];
+      s.count[i] = motors.countFromReference(i); s.pwm[i] = motors.applied[i];
       s.countsPerSecond[i] = motors.countsPerSecond[i];
       s.wheelMps[i] = motors.wheelMps(i);
     }

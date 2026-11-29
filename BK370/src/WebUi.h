@@ -95,6 +95,8 @@ const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,
 const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:20,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
+const targetPct=v=>pct(!shared&&!(mixedGan&&selected===2)&&Math.abs(Math.abs(v)-limit)<0.001?
+ v+Math.sign(v)*wheelbase/2:v);
 function drawRail(){
  const key=[outer,inner,rail,limit,wheelbase].join("/");
  if(key===geometry)return;
@@ -118,7 +120,7 @@ function drawRail(){
   if(major||v%3===0){
    const label=document.createElement("span");
    if(!edge&&v!==0)label.className=v%2!==0?"narrowTickLabel":v%3!==0?"wideTickLabel":"";
-   label.textContent=v===0?"центр":(v<0?"−":"+")+Math.abs(v)+(edge?" м":"");
+   label.textContent=v===0?"центр":(v<0?"−":"+")+Math.abs(v)+(edge?" м · колесо":"");
    tick.append(label);
   }
   ticks.append(tick);
@@ -241,7 +243,7 @@ function redraw(){
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
- $("targetIcon").style.left=pct(p);$("targetDot").style.left=pct(t);
+ $("targetIcon").style.left=pct(p);$("targetDot").style.left=targetPct(t);
  if(!drag)$("target").value=t;
  all("[data-speed]").forEach(b=>{
   b.disabled=gan||!c.online;
@@ -316,7 +318,7 @@ $("rampSettings").onsubmit=event=>{
 };
 $("target").onpointerdown=()=>drag=true;
 $("target").onpointercancel=()=>{drag=false;redraw()};
-$("target").oninput=()=>$("targetDot").style.left=pct(+$("target").value);
+$("target").oninput=()=>$("targetDot").style.left=targetPct(+$("target").value);
 $("target").onchange=()=>{drag=false;send({type:"target",position:+$("target").value})};
 $("survey").onclick=()=>send({type:"survey"});
 $("clearReference").onclick=()=>send({type:"clear_reference"});
