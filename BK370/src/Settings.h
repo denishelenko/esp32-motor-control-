@@ -72,6 +72,7 @@ static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
 constexpr float SharedBoundaryDecelMps2 = 0.8f;
+constexpr float BoundaryControlLagS = 0.060f;  // 50 ms encoder speed sample and 10 ms PWM update.
 constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;

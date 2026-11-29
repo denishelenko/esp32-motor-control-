@@ -192,7 +192,7 @@ class MotorGroup {
   bool startProgram(uint8_t id, uint32_t now) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
     program = id;
-    const float first = id == 1 && position < high_ - 0.1f ? high_ : nextTarget();
+    const float first = id == 1 ? (positionForTarget(high_) < high_ - 0.1f ? high_ : low_) : nextTarget();
     return beginTarget(first, Mode::Program, now);
   }
   bool jog(Direction direction, uint32_t now) {
@@ -290,7 +290,8 @@ class MotorGroup {
     if (positioning) {
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
-          if (!beginTarget(nextTarget(), Mode::Program, now)) stop(now, "program ended");
+          const float next = program == 1 ? (target == high_ ? low_ : high_) : nextTarget();
+          if (!beginTarget(next, Mode::Program, now)) stop(now, "program ended");
         }
         return;
       }
@@ -340,6 +341,12 @@ class MotorGroup {
     const bool nearBoundary = positionKnown && boundaryLeft <= SlowZoneM;
     const float boundarySpeed = max(FinalCreepMps, sqrtf(2 * SharedBoundaryDecelMps2 * max(0.0f, boundaryLeft)));
     if (positionKnown) limitMps = min(limitMps, boundarySpeed);
+    if (positioning && positionKnown) {
+      const float lagSpeed = SharedBoundaryDecelMps2 * BoundaryControlLagS;
+      const float brakeDistance = max(0.0f, boundaryLeft - FinalBrakeM);
+      const float softBoundarySpeed = sqrtf(lagSpeed * lagSpeed + 2 * SharedBoundaryDecelMps2 * brakeDistance) - lagSpeed;
+      limitMps = min(limitMps, max(FinalCreepMps, softBoundarySpeed));
+    }
     const float metresPerTurn = min(wheelTurnMetres_[0], wheelTurnMetres_[1]);
     const float accelerationSpeed = (ApproachTurnsPerSecond + AccelTurnsPerSecondSquared * elapsed / 1000.0f) * metresPerTurn;
     float targetMps = min(scale * limitMps, accelerationSpeed);
@@ -373,8 +380,12 @@ class MotorGroup {
       const float second = float(count[1] - segmentOrigin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
     }
-    if (nearBoundary && !creeping &&
-        max(sign * wheelMps(0), sign * wheelMps(1)) > boundarySpeed + ApproachBrakeMarginMps) {
+    const float leadingWheelMps = max(sign * wheelMps(0), sign * wheelMps(1));
+    if (nearBoundary && !creeping && leadingWheelMps > boundarySpeed + ApproachBrakeMarginMps) {
+      if (!boundaryBrakeLogged_) {
+        log("BRAKE", "edge remaining=%.3f m speed=%.2f m/s limit=%.2f m/s", boundaryLeft, leadingWheelMps, boundarySpeed);
+        boundaryBrakeLogged_ = true;
+      }
       for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
       return;
     }
@@ -513,6 +524,7 @@ class MotorGroup {
     direction_ = direction;
     started_ = now;
     duration_ = duration;
+    boundaryBrakeLogged_ = false;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
@@ -534,7 +546,7 @@ class MotorGroup {
     }
     if (!start(m, metres > current ? Direction::Right : Direction::Left, now)) return false;
     segmentStartM_ = position;
-    segmentLength_ = fabsf(metres - position);
+    segmentLength_ = fabsf(metres - current);
     target = metres;
     log("MOVE", "START %s from=%+.3f m target=%+.3f m distance=%.3f m",
         directionName(), segmentStartM_, target, segmentLength_);
@@ -581,7 +593,7 @@ class MotorGroup {
   int64_t origin_[2]{}, segmentOrigin_[2]{};
   int64_t sampledCounts_[2]{};
   float integral_[2]{};
-  bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
+  bool hardwareReady_ = false, permitted_ = false, waiting_ = false, boundaryBrakeLogged_ = false, pwmReady_[2]{};
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
   uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;
