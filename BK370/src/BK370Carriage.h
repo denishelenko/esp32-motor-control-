@@ -17,7 +17,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b370e;
+constexpr uint32_t RadioMagic = 0x424b370f;
 #ifdef BK_HOME_WIFI
 constexpr bool HomeWifi = true;
 #else
@@ -480,9 +480,14 @@ class Firmware {
       if (!d["start"].is<int>() || !d["finish"].is<int>() || (MixedGan && selected == 2)) return;
       const int start = d["start"].as<int>(), finish = d["finish"].as<int>();
       if (start < 1 || start > 100 || finish < 1 || finish > 100) return;
+      const auto ramp = d["finalPwmRampCm"];
+      if (!ramp.isNull() && !ramp.is<int>()) return;
+      const int rampCm = ramp | int(current.finalPwmRampCm);
+      if (rampCm < MinFinalPwmRampCm || rampCm > MaxFinalPwmRampCm) return;
       c.op = Op::RampPwm;
       c.value = uint8_t(start);
       c.duration = uint32_t(finish);
+      c.metres = rampCm / 100.0f;
     }
     else if (!strcmp(type, "target")) {
       c.op = Op::Target;
@@ -617,6 +622,7 @@ class Firmware {
     obj["speed"] = s.speed;
     if (!estimated) {
       obj["maxPwm"] = s.maxPwm;
+      obj["finalPwmRampCm"] = s.finalPwmRampCm;
       if (s.startPwm || CalibratedStartPwmPercent[0] == CalibratedStartPwmPercent[1])
         obj["startPwm"] = s.startPwm ? s.startPwm : CalibratedStartPwmPercent[0];
       if (s.finishPwm || CalibratedApproachPwmPercent[0] == CalibratedApproachPwmPercent[1])

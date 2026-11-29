@@ -73,6 +73,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
 <label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
+<label>Початок зниження ШІМ, см до цілі<input id="finalPwmRampCm" type="number" min="2" max="100" step="1" inputmode="numeric" required></label>
 <button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
 <section class="calibrationPanel"><p>Перевірка підсвітки</p><div class="testRow"><button data-light="red">Червоний</button><button data-light="green">Зелений</button><button data-light="mosfet">Строб 12 В</button></div><p id="lightStatus" role="status">Кожен тест блимає 3 секунди.</p></section></details>
 </main><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку</strong></div><script>
@@ -88,6 +89,7 @@ carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=c
 let lastStateAt=0,connected=false;
 let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[];
 const lastSpeedPreset=[5,5], rampDraft=[null,null];
+const rampFields=["startPwm","finishPwm","finalPwmRampCm"];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
 $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
@@ -154,12 +156,13 @@ function redraw(){
   $("pwmValue").value=$("pwmLimit").value+"%";
  }
  const draft=rampDraft[selected-1];
- if(draft&&draft.start===c.startPwm&&draft.finish===c.finishPwm)rampDraft[selected-1]=null;
+ if(draft&&rampFields.every(key=>draft[key]===c[key]))rampDraft[selected-1]=null;
  const ramp=rampDraft[selected-1];
  $("rampPanel").hidden=gan;
- $("startPwm").disabled=$("finishPwm").disabled=$("applyRamp").disabled=!c.online||gan;
- for(const key of ["startPwm","finishPwm"]){
-  const input=$(key),value=ramp?(key==="startPwm"?ramp.start:ramp.finish):c[key];
+ $("applyRamp").disabled=!c.online||gan;
+ for(const key of rampFields){
+  const input=$(key),value=(ramp??c)[key];
+  input.disabled=$("applyRamp").disabled;
   if(document.activeElement!==input)input.value=Number.isFinite(value)?value:"";
  }
  $("rampStatus").textContent=!c.online?"Каретка офлайн.":ramp?(ramp.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
@@ -300,15 +303,16 @@ $("percentSpeed").onclick=()=>send({type:"speed",speed:0});
 $("metricSpeed").onclick=()=>send({type:"speed",speed:lastSpeedPreset[selected-1]});
 $("pwmLimit").oninput=()=>{$("pwmValue").value=$("pwmLimit").value+"%"};
 $("pwmLimit").onchange=()=>send({type:"pwm_limit",percent:$("pwmLimit").valueAsNumber});
-for(const key of ["startPwm","finishPwm"])$(key).oninput=()=>{
- rampDraft[selected-1]={start:$("startPwm").valueAsNumber,finish:$("finishPwm").valueAsNumber};
+function readRampFields(){return Object.fromEntries(rampFields.map(key=>[key,$(key).valueAsNumber]))}
+for(const key of rampFields)$(key).oninput=()=>{
+ rampDraft[selected-1]=readRampFields();
 };
 $("rampSettings").onsubmit=event=>{
  event.preventDefault();
- const start=$("startPwm").valueAsNumber,finish=$("finishPwm").valueAsNumber;
- if(!Number.isInteger(start)||!Number.isInteger(finish)||start<1||start>100||finish<1||finish>100)return;
- rampDraft[selected-1]={start,finish,sent:true};
- send({type:"ramp_pwm",start,finish});
+ if(!event.currentTarget.checkValidity())return;
+ const ramp=readRampFields();
+ rampDraft[selected-1]={...ramp,sent:true};
+ send({type:"ramp_pwm",start:ramp.startPwm,finish:ramp.finishPwm,finalPwmRampCm:ramp.finalPwmRampCm});
 };
 $("target").onpointerdown=()=>drag=true;
 $("target").onpointercancel=()=>{drag=false;redraw()};

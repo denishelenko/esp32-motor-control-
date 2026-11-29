@@ -110,15 +110,19 @@ class MotorGroup {
     speed = SpeedByPercent;
     return true;
   }
-  bool setRampPwm(uint8_t start, uint32_t finish) {
+  bool setRampPwm(uint8_t start, uint32_t finish, float rampMetres) {
     if (start < 1 || start > 100 || finish < 1 || finish > 100) return false;
-    if (startPwm != start || finishPwm != finish)
-      log("PWM", "ramp start=%u%% finish=%u%%", unsigned(start), unsigned(finish));
+    if (!(rampMetres >= MinFinalPwmRampCm / 100.0f && rampMetres <= MaxFinalPwmRampCm / 100.0f)) return false;
+    const uint8_t rampCm = uint8_t(lroundf(rampMetres * 100.0f));
+    if (startPwm != start || finishPwm != finish || finalPwmRampCm != rampCm)
+      log("PWM", "ramp start=%u%% finish=%u%% taper=%u cm", unsigned(start), unsigned(finish), unsigned(rampCm));
     startPwm = start;
     finishPwm = uint8_t(finish);
+    finalPwmRampCm = rampCm;
     return true;
   }
   uint8_t startPwm = 0, finishPwm = 0;  // Zero uses each motor's compiled calibration.
+  uint8_t finalPwmRampCm = DefaultFinalPwmRampCm;
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
   bool ready() const { return hardwareReady_ && encodersReady && !faulted(); }
   bool wheelsQuiet(uint32_t now, uint32_t duration) const {
@@ -316,10 +320,11 @@ class MotorGroup {
     if (mode == Mode::Timed && RampDownMs) scale = min(scale, (duration_ - elapsed) / float(RampDownMs));
     const float rampM = segmentLength_ <= 2.0f ? segmentLength_ / 3.0f : SlowZoneM;
     const float finishDuty = min(approachPwmCeiling(0), approachPwmCeiling(1));
-    float pwmRampRemaining = positioning ? remaining : FinalPwmRampM;
+    const float finalPwmRampM = finalPwmRampCm / 100.0f;
+    float pwmRampRemaining = positioning ? remaining : finalPwmRampM;
     if (positionKnown) pwmRampRemaining = min(pwmRampRemaining, boundaryLeft);
     const float pwmRamp = constrain((pwmRampRemaining - FinalBrakeM) /
-                                    (FinalPwmRampM - FinalBrakeM), 0.0f, 1.0f);
+                                    (finalPwmRampM - FinalBrakeM), 0.0f, 1.0f);
     if (positioning) {
       const float traveled = max(0.0f, segmentLength_ - remaining);
       const float rampUp = max(0.08f, smoothRamp(traveled / rampM));
@@ -595,6 +600,7 @@ struct Status {
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
   uint8_t startPwm = 0, finishPwm = 0;
+  uint8_t finalPwmRampCm = DefaultFinalPwmRampCm;
   bool ready = false, powered = false, locked = false, centered = false, calibrated = false, servo = false, surveyed = false, atOuterMark = false, parked = false;
 };
 
@@ -636,7 +642,7 @@ class Carriage {
       return false;
     }
     if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
-    if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration);
+    if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration, cmd.metres);
     if (cmd.op == Op::Speed) { motors.setSpeed(cmd.speed); return true; }
     if (cmd.op == Op::Servo && cmd.value == 0) {
       if (powerAllowed(now)) servo.close(now);
@@ -709,6 +715,7 @@ class Carriage {
     s.maxPwm = motors.maxPwm;
     s.startPwm = motors.startPwm;
     s.finishPwm = motors.finishPwm;
+    s.finalPwmRampCm = motors.finalPwmRampCm;
     s.lightTest = test_;
     s.hasIna226 = UseIna226;
     if constexpr (UseIna226) {

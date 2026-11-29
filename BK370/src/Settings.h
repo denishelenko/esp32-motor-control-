@@ -96,7 +96,8 @@ constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampUpMs = 500, RampDownMs = 450;
 constexpr float SlowZoneM = 1.0f;
-constexpr float FinalPwmRampM = 0.15f;
+constexpr uint8_t DefaultFinalPwmRampCm = 15;
+constexpr uint8_t MinFinalPwmRampCm = 2, MaxFinalPwmRampCm = 100;
 constexpr float FinalBrakeM = 0.015f;
 constexpr float TargetToleranceM = 0.01f;
 constexpr float ProgramOvershootToleranceM = 0.05f;
@@ -105,7 +106,8 @@ constexpr float ApproachBrakeMarginMps = 0.025f;
 constexpr float FinalCreepMps = 0.10f;
 constexpr float FinalApproachMaxMps = 0.30f;
 constexpr uint32_t BrakeQuietMs = 200, FinalApproachTimeoutMs = 5000;
-static_assert(SlowZoneM > FinalPwmRampM && FinalPwmRampM > FinalBrakeM &&
+static_assert(MinFinalPwmRampCm <= DefaultFinalPwmRampCm && DefaultFinalPwmRampCm <= MaxFinalPwmRampCm);
+static_assert(SlowZoneM >= MaxFinalPwmRampCm / 100.0f && MinFinalPwmRampCm / 100.0f > FinalBrakeM &&
               FinalBrakeM > TargetToleranceM && TargetToleranceM > 0);
 static_assert(ApproachMinScale > 0 && ApproachMinScale < 1);
 }
