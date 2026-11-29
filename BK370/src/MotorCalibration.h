@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include "WheelBalance.h"
 #include <esp_timer.h>
 #include "Hardware.h"
 
@@ -41,12 +42,13 @@ th:first-child{text-align:left}small{color:#d1dacd}
  <label id="metresField" hidden>Відстань, м <input id="metres" type="number" min="0.01" max="100000" step="0.01" value="1" required disabled></label>
  <label>Ліміт ШІМ <input id="speed" type="range" min="0" max="100" value="__MAX_PWM__"><output id="speedValue" for="speed">__MAX_PWM__%</output></label>
  <label>Плавність <input id="smooth" type="checkbox" checked></label>
- <label>Балансувати оберти M1 і M2 <input id="balance" type="checkbox" disabled></label>
+ <label>Балансувати оберти M1 і M2 <input id="balance" type="checkbox" checked disabled></label>
 </div>
 <div class="buttons"><button data-direction="left" disabled>← Вліво</button><button data-direction="right" disabled>Вправо →</button></div>
 <button id="stop">СТОП</button>
 <p id="status" role="status">Підключення до ESP32…</p>
 <p id="accepted" role="status"></p>
+<p id="balanceStatus" hidden></p>
 <p id="warning" role="status" style="color:#ffd08a"></p>
 <div id="driveFault" class="driveFault" role="alert" hidden></div>
 <table><thead><tr><th scope="col">Параметр</th><th scope="col">M1</th><th scope="col">M2</th></tr></thead>
@@ -116,6 +118,11 @@ async function poll(){
   el("accepted").textContent=target?"Задано "+target+" · "+(state.direction>0?"вправо":"вліво"):"";
   el("distanceResult").hidden=!state.requestedMetres;
   el("warning").textContent=state.directionWarning||"";
+  el("balanceStatus").hidden=!state.balanceEnabled;
+  if(state.balanceEnabled){
+   const trim=state.balanceTrim||[0,0], difference=Math.abs(Math.abs(state.rpm?.[0]??0)-Math.abs(state.rpm?.[1]??0));
+   el("balanceStatus").textContent="Баланс обертів · різниця "+difference.toFixed(1)+" об/хв · зниження ШІМ M1 "+trim[0].toFixed(1)+"%, M2 "+trim[1].toFixed(1)+"%";
+  }
   if(token===requestedToken){
    active=state.active;
    readyMotors=state.readyMotors;
@@ -188,9 +195,6 @@ class MotorCalibration {
   static constexpr uint32_t QuietMs = 200;
   static constexpr uint32_t SampleMs = 20;
   static constexpr uint32_t WifiReportMs = 10000;
-  static constexpr float BalanceDeadbandRpm = 10.0f;
-  static constexpr float BalanceMaxTrim = 0.5f;
-  static constexpr float BalanceMaxRate = 0.30f;
 
  public:
   explicit MotorCalibration(bool carriage2 = false) : settings_(motorSettingsFor(carriage2)) {}
@@ -363,24 +367,13 @@ class MotorCalibration {
       sampleCount_[i] = count_[i];
       if (active() && selected(i) && !braking_[i]) peakRpm_[i] = max(peakRpm_[i], fabsf(rpm_[i]));
     }
-    if (active() && balance_) updateBalance(elapsed);
+    if (active() && balance_ && !braking_[0] && !braking_[1])
+      wheelBalance_.update(fabsf(rpm_[0]), fabsf(rpm_[1]), elapsed / 1000.0f);
+    else wheelBalance_.reset();
     sampleAt_ = now;
   }
-  void updateBalance(uint32_t elapsed) {
-    const float maxStep = BalanceMaxRate * min(elapsed, uint32_t(100)) / 1000.0f;
-    if (braking_[0] || braking_[1]) {
-      balanceTrim_ -= constrain(balanceTrim_, -maxStep, maxStep);
-      return;
-    }
-    for (unsigned i = 0; i < 2; ++i) balanceRpm_[i] += 0.25f * (fabsf(rpm_[i]) - balanceRpm_[i]);
-    if (min(balanceRpm_[0], balanceRpm_[1]) < 15.0f) return;
-    const float difference = balanceRpm_[0] - balanceRpm_[1];
-    const float error = difference - constrain(difference, -BalanceDeadbandRpm, BalanceDeadbandRpm);
-    const float step = constrain(0.004f * error * min(elapsed, uint32_t(100)) / 1000.0f, -maxStep, maxStep);
-    balanceTrim_ = constrain(balanceTrim_ + step, -BalanceMaxTrim, BalanceMaxTrim);
-  }
   float balanceTrimFor(unsigned i) const {
-    return max(0.0f, i == 0 ? balanceTrim_ : -balanceTrim_);
+    return balance_ && !braking_[0] && !braking_[1] ? wheelBalance_.trim(i) : 0.0f;
   }
   void driveWheel(unsigned i, int duty) {
     const int balancedDuty = lroundf(duty * (1.0f - balanceTrimFor(i)));
@@ -439,7 +432,7 @@ class MotorCalibration {
     runTimeoutMs_ = max(uint64_t(MinRunTimeoutMs), estimatedTurns * TimeoutPerTurnMs);
     const double pwm = drivePwmFraction(speed);
     sampleAt_ = now;
-    balanceTrim_ = 0;
+    wheelBalance_.reset();
     for (unsigned i = 0; i < 2; ++i) {
       start_[i] = sampleCount_[i] = count_[i];
       changedAt_[i] = now;
@@ -450,7 +443,6 @@ class MotorCalibration {
       directionWarning_[i] = false;
       peakRpm_[i] = secondsPerTurn_[i] = 0;
       rpm_[i] = speedIntegral_[i] = 0;
-      balanceRpm_[i] = 0;
       speedControlAt_[i] = now;
       goal_[i] = goals[i];
       maxDuty_[i] = lround(1023 * min(pwm, double(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f))));
@@ -657,6 +649,9 @@ class MotorCalibration {
     JsonDocument d;
     d["readyMotors"] = readyMotors();
     d["active"] = active();
+    d["balanceEnabled"] = active() && balance_;
+    auto balanceTrim = d["balanceTrim"].to<JsonArray>();
+    for (unsigned i = 0; i < 2; ++i) balanceTrim.add(100 * balanceTrimFor(i));
     d["requestedTurns"] = requestedTurns_;
     d["requestedMetres"] = requestedMetres_;
     d["direction"] = direction_;
@@ -769,7 +764,8 @@ class MotorCalibration {
   uint32_t sampleAt_ = 0;
   uint32_t speedControlAt_[2]{};
   int64_t sampleCount_[2]{};
-  float speedIntegral_[2]{}, balanceRpm_[2]{}, balanceTrim_ = 0;
+  float speedIntegral_[2]{};
+  WheelBalance wheelBalance_;
   float rpm_[2]{}, peakRpm_[2]{}, brakeRpm_[2]{}, secondsPerTurn_[2]{};
 };
 }

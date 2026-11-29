@@ -1,5 +1,6 @@
 #pragma once
 #include "BatteryMonitor.h"
+#include "WheelBalance.h"
 
 namespace bk370 {
 enum class Direction : int8_t { Left = -1, Right = 1 };
@@ -326,6 +327,11 @@ class MotorGroup {
     if (creeping) targetMps = min(limitMps, FinalCreepMps);
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
+    if (creeping) wheelBalance_.reset();
+    else if (controlSeconds > 0) {
+      wheelBalance_.update(sign * wheelMps(0) * 60.0f / wheelTurnMetres_[0],
+                           sign * wheelMps(1) * 60.0f / wheelTurnMetres_[1], controlSeconds);
+    }
     float progressDifference = 0;
     if (calibrated()) {
       const float first = float(count[0] - segmentOrigin_[0]) * metersPerCount_[0];
@@ -340,7 +346,9 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       // Reduce output on the leading wheel without increasing the other wheel's duty.
       const float lead = i == 0 ? progressDifference : -progressDifference;
-      const float correction = constrain(lead * 2.0f, 0.0f, 0.18f);
+      const float speedTrim = wheelBalance_.trim(i);
+      const float correction = wheelBalance_.trim(1 - i) > 0 ? 0.0f :
+          max(speedTrim, constrain(lead * 2.0f, 0.0f, 0.18f));
       const float pwmLimit = pwmCeiling(i);
       const float approachLimit = min(pwmLimit, CalibratedApproachPwmPercent[i] / 100.0f);
       float ceiling = pwmLimit;
@@ -368,6 +376,8 @@ class MotorGroup {
     if (now - telemetryAt_ >= 500) {
       telemetryAt_ = now;
       log("MOTOR", "PWM=%d/%d enc=%lld/%lld", applied[0], applied[1], (long long)count[0], (long long)count[1]);
+      if (wheelBalance_.trim(0) > 0 || wheelBalance_.trim(1) > 0)
+        log("BALANCE", "M1 trim=%.1f%% M2 trim=%.1f%%", 100 * wheelBalance_.trim(0), 100 * wheelBalance_.trim(1));
     }
   }
  private:
@@ -457,6 +467,7 @@ class MotorGroup {
     duration_ = duration;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
+    wheelBalance_.reset();
     for (unsigned i = 0; i < 2; ++i) {
       segmentOrigin_[i] = count[i];
       integral_[i] = 0;
@@ -515,6 +526,7 @@ class MotorGroup {
   float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
   Encoder encoder_[2];
   MotorFeedbackCheck feedback_[2];
+  WheelBalance wheelBalance_;
   int64_t origin_[2]{}, segmentOrigin_[2]{};
   int64_t sampledCounts_[2]{};
   float integral_[2]{};

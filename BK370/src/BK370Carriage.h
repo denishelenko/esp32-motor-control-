@@ -599,6 +599,10 @@ class Firmware {
       }
     }
     obj["outputPwm"] = s.pwm[0] ? s.pwm[0] : s.pwm[1];
+    if (online && !estimated) {
+      obj["wheelPwm1"] = abs(s.pwm[0]) * 100.0f / 1023.0f;
+      obj["wheelPwm2"] = abs(s.pwm[1]) * 100.0f / 1023.0f;
+    }
     obj["speed"] = s.speed;
     if (!estimated) obj["maxPwm"] = s.maxPwm;
     obj["program"] = s.program;
