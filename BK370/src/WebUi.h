@@ -111,6 +111,13 @@ function readServoAngles(){
  return {servoClosed:close,servoOpen:close+90};
 }
 function sendServo(enabled){const angles=readServoAngles();if(angles)send({type:"servo",enabled,...angles})}
+let lastServoZeroSentAt=0;
+function previewServoZero(force=false){
+ const now=performance.now();
+ if(!force&&now-lastServoZeroSentAt<120)return;
+ lastServoZeroSentAt=now;
+ sendServo(false);
+}
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
@@ -352,16 +359,19 @@ all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.da
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
 all("[data-program]").forEach(b=>b.onclick=()=>{const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
-$("servoClosed").oninput=()=>{servoDraft[selected-1]=$("servoClosed").valueAsNumber;showServoAngles()};
+$("servoClosed").oninput=()=>{servoDraft[selected-1]=$("servoClosed").valueAsNumber;showServoAngles();previewServoZero()};
+$("servoClosed").onchange=()=>previewServoZero(true);
 function chooseServoZero(event){
  const rect=$("servoArc").getBoundingClientRect(),x=(event.clientX-rect.left)*200/rect.width,y=(event.clientY-rect.top)*130/rect.height;
  if(y>120)return;
  const degrees=180-Math.atan2(116-y,x-100)*180/Math.PI;
  servoDraft[selected-1]=Math.max(0,Math.min(90,Math.round(degrees)));
  showServoAngles();
+ previewServoZero();
 }
 $("servoArc").onpointerdown=event=>{$("servoArc").setPointerCapture(event.pointerId);chooseServoZero(event)};
 $("servoArc").onpointermove=event=>{if(event.buttons)chooseServoZero(event)};
+$("servoArc").onpointerup=()=>previewServoZero(true);
 $("servoOff").onclick=()=>sendServo(false);
 $("servoOn").onclick=()=>sendServo(true);
 function stopJog(event){
