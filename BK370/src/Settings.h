@@ -79,9 +79,9 @@ constexpr uint8_t SpeedByPercent = 0;
 constexpr bool speedPreset(int kmh) { return kmh == 5 || kmh == 10 || kmh == 15 || kmh == 20; }
 constexpr float DutyRisePerSec = 0.50f;
 // Initial estimate of the duty needed to overcome drivetrain friction.
-constexpr uint8_t CalibratedStartPwmPercent[2] = {8, 8};
+constexpr uint8_t CalibratedStartPwmPercent[2] = {30, 30};
 constexpr uint8_t CalibratedApproachPwmPercent[2] = {15, 15};
-constexpr uint8_t DefaultMaxPwmPercent = 20;
+constexpr uint8_t DefaultMaxPwmPercent = 30;
 constexpr uint8_t MinDrivePercent = 5;
 constexpr float drivePwmFraction(uint8_t percent) {
   return percent == 0 ? 0.0f : (MinDrivePercent + (100.0f - MinDrivePercent) * (percent - 1) / 99.0f) / 100.0f;

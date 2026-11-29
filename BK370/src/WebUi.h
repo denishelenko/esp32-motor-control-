@@ -64,7 +64,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedControls">
 <div class="speed" role="group" aria-label="Спосіб задання швидкості"><button type="button" id="percentSpeed" aria-pressed="true">Швидкість, %</button><button type="button" id="metricSpeed" aria-pressed="false">Макс. швидкість, км/год</button></div>
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
-<label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="20"><output id="pwmValue" for="pwmLimit">20%</output></label>
+<label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="30"><output id="pwmValue" for="pwmLimit">30%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><p class="sectionTitle">Режими роботи</p>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>зупинка кожні 2 м</small></button><button data-program="3">Ривки<small>переходи 1–3 м</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Вимк.</button><button id="servoOn" aria-pressed="false">Увімк.</button><button data-servo="45" class="selected">45°</button><button data-servo="90">90°</button></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">вимкнено · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
@@ -92,7 +92,7 @@ $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
 const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,carriage:selected}))};
-const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:20,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
+const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
