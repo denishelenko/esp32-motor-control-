@@ -652,6 +652,8 @@ class Firmware {
     obj["powered"] = s.powered;
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;
+    obj["overCurrent"] = s.overCurrent;
+    if (s.overCurrent) obj["tripAmps"] = s.tripAmps;
     if (s.fault != MotorFault::None) {
       obj["fault"] = motorFaultMessage(s.fault);
       obj["faultMotor"] = s.faultMotor;

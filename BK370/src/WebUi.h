@@ -238,8 +238,9 @@ function redraw(){
  const message=faults.join("\n");
  if($("driveFault").textContent!==message)$("driveFault").textContent=message;
  $("driveFault").hidden=!faults.length;
- $("interlock").textContent=!c.online?"Офлайн":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
+ $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · струм "+Number(c.tripAmps||0).toFixed(2)+" А перевищив 5,4 А. Перевірте навантаження перед скиданням.":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
  $("batteryReset").hidden=c.hasIna226===false||!c.locked;
+ $("batteryReset").textContent=c.overCurrent?"Скинути захист після перевірки струму":"Скинути блокування після заряджання";
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;

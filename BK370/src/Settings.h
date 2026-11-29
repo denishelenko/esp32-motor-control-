@@ -38,6 +38,7 @@ constexpr uint8_t ServoPin = 21, StrobePin = 16, GreenPin = 17, RedPin = 18;
 constexpr uint16_t ServoTravel90Ms = 350;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
+constexpr float MotorOverCurrentTripA = 5.4f; // Total current through this INA226, not per motor.
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
 constexpr uint16_t EmptyMv = 10000, FullMv = 12400;

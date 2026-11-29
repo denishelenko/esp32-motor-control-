@@ -622,7 +622,8 @@ struct Status {
   uint16_t mv = 0;
   float amps = 0;
   InaPeaks inaPeaks;
-  bool currentValid = false, hasIna226 = false;
+  bool currentValid = false, hasIna226 = false, overCurrent = false;
+  float tripAmps = 0;
   uint32_t remainingMs = 0;
   Mode mode = Mode::Idle;
   LightTest lightTest = LightTest::Off;
@@ -754,6 +755,8 @@ class Carriage {
       s.inaPeaks = battery.peaks;
       s.currentValid = battery.currentValid;
       s.locked = battery.locked;
+      s.overCurrent = battery.overCurrent;
+      s.tripAmps = battery.tripAmps;
     }
     s.mode = motors.mode; s.speed = motors.speed; s.program = motors.program;
     s.remainingMs = motors.remainingMs(now);
