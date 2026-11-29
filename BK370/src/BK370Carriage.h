@@ -69,6 +69,10 @@ class Firmware {
       if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
       else log("WIFI", "%s", MixedGan ? "set WifiSsid and WifiPassword in PairSettings.h" :
           "set HOME_WIFI_SSID and HOME_WIFI_PASSWORD in Settings.h");
+    } else {
+      // AP profiles keep STA enabled for ESP-NOW, but must not reuse saved home credentials.
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false, true);
     }
     if constexpr (Role != 2) {
       if constexpr (!HomeWifi) {
@@ -522,8 +526,8 @@ class Firmware {
     if (c.op == Op::Servo || c.op == Op::Start || c.op == Op::Program) {
       const int closeAngle = d["servoClosed"] | int(current.servoClosed);
       const int openAngle = d["servoOpen"] | int(current.servoSelected);
-      if (closeAngle < 0 || openAngle > 180 || closeAngle >= openAngle) {
-        notifyClient("Кут закриття має бути меншим за кут відкриття (0–180°).");
+      if (closeAngle < 0 || closeAngle > 90 || openAngle != closeAngle + 90) {
+        notifyClient("Виберіть нуль серво від 0° до 90°; відкриття дорівнює нулю +90°.");
         return;
       }
       c.servoClosed = uint8_t(closeAngle);

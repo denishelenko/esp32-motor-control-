@@ -22,10 +22,11 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .servoTitle{text-align:center;color:var(--muted);font-size:.76rem;font-weight:750;margin:1px 0 9px}
 .servoButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .servoButtons button{width:100%;min-height:0}
-.servoAngles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.servoAngles label{display:grid;gap:4px;color:var(--muted);font-size:.75rem}.servoAngles input{width:100%;min-width:0;box-sizing:border-box;background:var(--ink);color:var(--paper);border:1px solid var(--mid);border-radius:10px;padding:8px;font:inherit;font-size:1rem}
+.servoArc{display:grid;justify-items:center;gap:3px;margin-top:4px;color:var(--muted);font-size:.75rem}.servoArc svg{width:min(240px,100%);height:auto;touch-action:none;cursor:crosshair}.servoArcTrack{fill:none;stroke:var(--mid);stroke-width:5}.servoArcRange{fill:none;stroke:var(--accent);stroke-width:6}.servoArc circle{stroke:var(--ink);stroke-width:2}.servoArc #servoCloseMarker{fill:#fff}.servoArc #servoOpenMarker{fill:var(--accent)}.servoArc text{fill:var(--muted);font-size:10px;font-weight:700}.servoArc input{width:100%;accent-color:var(--accent)}.servoArc output{color:var(--paper);font-weight:750}
 .servoVisual,.servoState{display:none}
 .calibrationPanel{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.calibrationPanel p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.calibrationPanel .testRow{display:flex;gap:8px;margin:8px 0}.calibrationPanel button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}
 .telemetry{font-size:.8rem;color:var(--muted);padding:.6rem 0;line-height:1.45}.telemetry button{margin:.4rem 0}[hidden]{display:none!important}
+#telemetryDetails{margin:0;padding:0;border:0}#telemetryDetails summary{padding:5px 0;color:var(--paper)}#telemetryDetails[open] summary{margin-bottom:6px}
  .servoPanel{display:flex;flex-direction:column;align-items:stretch}
  .servoVisual,.servoState{display:none}
 
@@ -60,14 +61,14 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 </style></head><body><main>
 <header><h1>Дві каретки</h1><button id="link" class="chain" aria-pressed="false" title="Окремі команди для кожної каретки"><svg viewBox="0 0 100 34" aria-hidden="true"><g class="linkedIcon" fill="none" stroke="currentColor" stroke-width="6"><path d="M16 4H28a13 13 0 0 1 0 26H16a13 13 0 0 1 0-26Z"/><path d="M44 4H56a13 13 0 0 1 0 26H44a13 13 0 0 1 0-26Z"/><path d="M72 4H84a13 13 0 0 1 0 26H72a13 13 0 0 1 0-26Z"/></g><path class="brokenIcon" d="M44.0,10.7L44.0,16.7L55.8,16.7L55.6,10.4ZM58.1,9.8L58.1,17.6L59.8,21.2L62.8,24.5L66.2,26.4L82.4,31.8L86.8,32.1L91.8,30.9L94.5,29.2L96.6,27.0L99.0,22.5L99.0,14.5L97.3,10.9L94.3,7.6L91.3,5.9L75.3,0.6L68.7,0.2L65.3,1.3L70.2,3.0L73.7,6.5L88.5,11.2L91.6,13.2L93.3,16.2L93.6,20.0L91.9,23.4L89.0,25.7L84.1,26.1L67.9,20.7L65.7,19.2L63.9,16.6L63.8,11.5ZM54.9,0.2L53.0,5.8L66.5,10.3L67.0,12.2L65.6,13.7L65.9,15.6L67.9,18.3L69.1,18.4L70.2,17.8L71.9,15.9L73.0,13.3L73.0,10.3L71.0,6.4L67.5,4.2ZM45.0,0.2L32.2,4.2L29.0,6.2L27.0,9.5L26.9,13.3L29.2,17.5L31.4,18.4L33.2,17.0L34.2,13.8L32.7,12.2L33.5,10.2L46.8,5.8ZM41.7,9.8L36.1,11.5L35.9,16.6L34.2,19.2L31.9,20.7L15.6,26.1L10.8,25.7L7.5,22.9L6.2,20.0L6.2,17.1L8.1,13.2L11.3,11.2L26.1,6.5L29.2,3.3L34.4,1.3L31.0,0.2L24.5,0.6L8.5,5.9L5.5,7.6L2.7,10.7L1.0,13.9L0.4,16.5L0.4,20.6L1.0,23.2L2.7,26.4L5.3,29.2L10.4,31.8L17.3,31.8L35.8,25.3L39.4,22.1L41.3,18.7L42.2,15.6Z"/></svg></button><div class="status"><i id="dot" class="dot"></i><span id="status">підключення…</span></div><a class="logLink" href="/logs" target="_blank" rel="noopener">Журнал</a></header>
 <section class="carriages"><button class="carriage active" data-carriage="1"><span id="state1" class="state online level-4"><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">онлайн</span></span><svg class="cart" viewBox="0 0 210 100" aria-label="каретка з тросом знизу"><path class="cable" d="M4 78H206"/><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"/><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"/><path class="carriage-panel" d="M54 31H156L151 47H59Z"/><circle class="wheel-shell" cx="30" cy="39" r="14"/><circle class="wheel-face" cx="30" cy="39" r="7"/><circle class="wheel-hub" cx="30" cy="39" r="2"/><circle class="wheel-shell" cx="180" cy="39" r="14"/><circle class="wheel-face" cx="180" cy="39" r="7"/><circle class="wheel-hub" cx="180" cy="39" r="2"/><circle class="led-halo" cx="105" cy="39" r="12"/><circle class="led-core" cx="105" cy="39" r="5"/></svg></button><button class="carriage" data-carriage="2"><span id="state2" class="state off level-0"><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">офлайн</span></span><svg class="cart" viewBox="0 0 210 100" aria-label="каретка з тросом знизу"><path class="cable" d="M4 78H206"/><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"/><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"/><path class="carriage-panel" d="M54 31H156L151 47H59Z"/><circle class="wheel-shell" cx="30" cy="39" r="14"/><circle class="wheel-face" cx="30" cy="39" r="7"/><circle class="wheel-hub" cx="30" cy="39" r="2"/><circle class="wheel-shell" cx="180" cy="39" r="14"/><circle class="wheel-face" cx="180" cy="39" r="7"/><circle class="wheel-hub" cx="180" cy="39" r="2"/><circle class="led-halo" cx="105" cy="39" r="12"/><circle class="led-core" cx="105" cy="39" r="5"/></svg></button></section>
-<section class="telemetry" aria-label="Батарея й енкодери"><div id="battery">Живлення каретки —</div><div id="encoder">Енкодери —</div><div id="measuredSpeed">Швидкість коліс —</div><div id="measuredPwm">ШІМ коліс —</div><div id="odometry" hidden></div><div id="parkingStatus" role="status" hidden></div><div id="interlock" role="status"></div><div id="notice" role="status"></div><div id="driveFault" class="driveFault" role="alert" hidden></div><button type="button" id="batteryReset" hidden>Скинути блокування після заряджання</button></section><div class="readout"><strong id="pos">0.00</strong><strong> м</strong> <span>від центру · <b id="which">каретка 1</b></span></div>
+<section class="telemetry" aria-label="Стан каретки"><details id="telemetryDetails"><summary>Живлення, енкодери та швидкість</summary><div id="battery">Живлення каретки —</div><div id="encoder">Енкодери —</div><div id="measuredSpeed">Швидкість коліс —</div><div id="measuredPwm">ШІМ коліс —</div><div id="odometry" hidden></div></details><div id="parkingStatus" role="status" hidden></div><div id="interlock" role="status"></div><div id="notice" role="status"></div><div id="driveFault" class="driveFault" role="alert" hidden></div><button type="button" id="batteryReset" hidden>Скинути блокування після заряджання</button></section><div class="readout"><strong id="pos">0.00</strong><strong> м</strong> <span>від центру · <b id="which">каретка 1</b></span></div>
 <div class="railWrap"><div id="rail" class="rail"></div><span id="node1" class="nodeMarker" hidden>1</span><span id="node2" class="nodeMarker" hidden>2</span><div class="centre"></div><svg id="targetIcon" class="ipsc" viewBox="0 0 400 520" style="left:50%" aria-label="IPSC мішень"><path class="target-outline" d="M154 90H246L335 204V292L246 430H154L65 292V204Z"/><path class="target-rim" d="M156 94H244L331 206V290L244 426H156L69 290V206Z"/><path class="target-zone" d="M154 94H246L292 204V289L226 361H174L108 289V204Z"/><path class="target-zone" d="M186 106H214L244 204V257L214 304H186L156 257V204Z"/><text x="200" y="218">A</text><text x="138" y="218">C</text><text x="262" y="218">C</text><text x="92" y="218">D</text><text x="308" y="218">D</text></svg><i id="targetDot" class="targetDot" style="left:50%" aria-label="вибрана точка"></i><input id="target" class="target" type="range" step="any" value="0"><div class="ticks"></div></div>
 <div id="speedControls">
 <div class="speed" role="group" aria-label="Спосіб задання швидкості"><button type="button" id="percentSpeed" aria-pressed="true">Швидкість, %</button><button type="button" id="metricSpeed" aria-pressed="false">Макс. швидкість, км/год</button></div>
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
 <label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="30"><output id="pwmValue" for="pwmLimit">30%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><p class="sectionTitle">Режими роботи</p>
-<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Ривки<small>переходи 1–3 м</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoAngles"><label>Кут закриття, °<input id="servoClosed" type="number" min="0" max="179" step="1" value="0" inputmode="numeric"></label><label>Кут відкриття, °<input id="servoOpen" type="number" min="1" max="180" step="1" value="45" inputmode="numeric"></label></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
+<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoTitle">Керування сервоприводом</div><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 130" role="img" aria-label="Півколо кутів серво від 0 до 180 градусів"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange"/><circle id="servoCloseMarker" r="7"/><circle id="servoOpenMarker" r="6"/><text x="9" y="128">0°</text><text x="48" y="48">45°</text><text x="89" y="24">90°</text><text x="137" y="48">135°</text><text x="168" y="128">180°</text></svg><label for="servoClosed">Нуль / закрито: <output id="servoClosedValue">0°</output></label><input id="servoClosed" type="range" min="0" max="90" step="1" value="0"><div>Відкрито: <output id="servoOpen">90°</output> (+90°)</div></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
 <label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
@@ -93,18 +94,19 @@ $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
 const send=x=>{if(connected&&ws&&ws.readyState===1)ws.send(JSON.stringify({...x,carriage:selected}))};
-const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,program:1,mode:"стоп",servoAngle:45,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
+const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,program:1,mode:"стоп",servoAngle:90,servoClosed:0,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
+function arcPoint(degrees){const radians=Math.PI*(1-degrees/180);return {x:100+84*Math.cos(radians),y:116-84*Math.sin(radians)}}
 function showServoAngles(){
- const angles=servoDraft[selected-1]||{servoClosed:Number(active().servoClosed)||0,servoOpen:Number(active().servoAngle)||45};
- $("servoClosed").value=angles.servoClosed;$("servoOpen").value=angles.servoOpen;
+ const close=Number(servoDraft[selected-1]??active().servoClosed)||0,open=close+90;
+ $("servoClosed").value=close;$("servoClosedValue").value=close+"°";$("servoOpen").value=open+"°";
+ const a=arcPoint(close),b=arcPoint(open);
+ $("servoCloseMarker").setAttribute("cx",a.x);$("servoCloseMarker").setAttribute("cy",a.y);
+ $("servoOpenMarker").setAttribute("cx",b.x);$("servoOpenMarker").setAttribute("cy",b.y);
+ $("servoArcRange").setAttribute("d",`M ${a.x} ${a.y} A 84 84 0 0 1 ${b.x} ${b.y}`);
 }
 function readServoAngles(){
- const close=$("servoClosed").valueAsNumber,open=$("servoOpen").valueAsNumber;
- if(!Number.isInteger(close)||!Number.isInteger(open)||close<0||open>180||close>=open){
-  $("notice").textContent="Введіть кути 0–180°: закриття має бути меншим за відкриття.";
-  return null;
- }
- return {servoClosed:close,servoOpen:open};
+ const close=$("servoClosed").valueAsNumber;
+ return {servoClosed:close,servoOpen:close+90};
 }
 function sendServo(enabled){const angles=readServoAngles();if(angles)send({type:"servo",enabled,...angles})}
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
@@ -194,6 +196,10 @@ function redraw(){
   $("zero").disabled=gan&&(!c.online||!c.calibrated||c.moving);
   $("left").disabled=$("right").disabled=gan&&(!c.online||!c.centered||ganLimit<=0.01);
  }
+ if(!shared&&!gan){
+  $("zero").disabled=!c.online||!c.ready||c.moving;
+  $("left").disabled=$("right").disabled=!c.online||!c.ready||!c.centered;
+ }
  const positionKnown=c.online&&c.centered&&c.calibrated;
  $("odometry").hidden=!positionKnown||!Number.isFinite(c.fromReference);
  if(!$("odometry").hidden){
@@ -282,8 +288,8 @@ function redraw(){
 }
 function setState(s){
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
- state.forEach((c,i)=>{if(!servoDraft[i]&&c.online)servoDraft[i]={servoClosed:Number(c.servoClosed)||0,servoOpen:Number(c.servoAngle)||45}});
- if(document.activeElement!==$("servoClosed")&&document.activeElement!==$("servoOpen"))showServoAngles();
+ state.forEach((c,i)=>{if(servoDraft[i]===null&&c.online)servoDraft[i]=Math.max(0,Math.min(90,Number(c.servoClosed)||0))});
+ showServoAngles();
  if(Number.isFinite(s.railM))rail=s.railM;
  if(Number.isFinite(s.limitM))limit=s.limitM;
  if(Number.isFinite(s.wheelbaseM))wheelbase=s.wheelbaseM;
@@ -344,7 +350,16 @@ all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.da
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
 all("[data-program]").forEach(b=>b.onclick=()=>{const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
-for(const id of ["servoClosed","servoOpen"])$(id).oninput=()=>{servoDraft[selected-1]={servoClosed:$("servoClosed").value,servoOpen:$("servoOpen").value}};
+$("servoClosed").oninput=()=>{servoDraft[selected-1]=$("servoClosed").valueAsNumber;showServoAngles()};
+function chooseServoZero(event){
+ const rect=$("servoArc").getBoundingClientRect(),x=(event.clientX-rect.left)*200/rect.width,y=(event.clientY-rect.top)*130/rect.height;
+ if(y>120)return;
+ const degrees=180-Math.atan2(116-y,x-100)*180/Math.PI;
+ servoDraft[selected-1]=Math.max(0,Math.min(90,Math.round(degrees)));
+ showServoAngles();
+}
+$("servoArc").onpointerdown=event=>{$("servoArc").setPointerCapture(event.pointerId);chooseServoZero(event)};
+$("servoArc").onpointermove=event=>{if(event.buttons)chooseServoZero(event)};
 $("servoOff").onclick=()=>sendServo(false);
 $("servoOn").onclick=()=>sendServo(true);
 function stopJog(event){

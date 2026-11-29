@@ -11,16 +11,19 @@ struct Command {
   Op op = Op::Idle;
   int8_t direction = 0;
   uint8_t speed = uint8_t(DefaultSpeedKmh), value = 0;
-  uint8_t servoClosed = 0, servoOpen = 45;
+  uint8_t servoClosed = 0, servoOpen = 90;
   uint32_t duration = 0;
   float metres = 0;
 };
 
 inline float nextProgramTarget(uint8_t program, float position, float low, float high) {
   if (program == 1) return position >= high - 0.1f ? low : high;
-  const float distance = program == 3 ? random(10, 31) / 10.0f : random(40, 71) / 10.0f;
+  const float distance = program == 3 ? random(60, 141) / 10.0f : random(40, 71) / 10.0f;
   float step = random(2) ? distance : -distance;
   if (position + step < low || position + step > high) step = -step;
+  // A 14 m manoeuvre may not fit from the centre; use the available rail on that side.
+  if (program == 3 && (position + step < low || position + step > high))
+    step = high - position >= position - low ? min(distance, high - position) : -min(distance, position - low);
   return constrain(position + step, low, high);
 }
 
@@ -512,7 +515,7 @@ class MotorGroup {
     log("FAULT", "motor=%u %s", motor, motorFaultMessage(reason));
   }
   bool start(Mode modeWanted, Direction direction, uint32_t now, uint32_t duration = 0) {
-    if (!ready() || !permitted_ || !speedCalibrated()) return false;
+    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered)) return false;
     if (mode != Mode::Idle && !waiting_) stop(now, "replaced");
     stopPending_ = false;
     mode = modeWanted;
@@ -628,7 +631,7 @@ struct Status {
   uint32_t remainingMs = 0;
   Mode mode = Mode::Idle;
   LightTest lightTest = LightTest::Off;
-  uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 45, servoClosed = 0;
+  uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 90, servoClosed = 0;
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
   uint8_t startPwm = 0, finishPwm = 0;

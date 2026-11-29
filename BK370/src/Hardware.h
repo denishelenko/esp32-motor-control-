@@ -89,7 +89,7 @@ class Encoder {
 
 class ServoOutput {
  public:
-  uint8_t angle = 0, selected = 45, closedAngle = 0;
+  uint8_t angle = 0, selected = 90, closedAngle = 0;
   bool enabled = false;
   void begin() { pinMode(ServoPin, OUTPUT); digitalWrite(ServoPin, LOW); }
   void off() {
