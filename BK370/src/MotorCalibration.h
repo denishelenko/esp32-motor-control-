@@ -194,6 +194,8 @@ class MotorCalibration {
   static constexpr uint32_t MinRunTimeoutMs = 20000, TimeoutPerTurnMs = 10000;
   static constexpr uint32_t QuietMs = 200;
   static constexpr uint32_t SampleMs = 20;
+  // Calibration only: allow an additional 500 ms beyond the feedback check's initial 1 s.
+  static constexpr uint32_t FeedbackGraceMs = 1500;
   static constexpr uint32_t WifiReportMs = 10000;
 
  public:
@@ -515,7 +517,8 @@ class MotorCalibration {
       return false;
     }
     int64_t feedbackProgress;
-    if (feedback_[i].sample(count_[i], now, feedbackProgress) && feedbackProgress == 0) {
+    if (elapsedMs() >= FeedbackGraceMs &&
+        feedback_[i].sample(count_[i], now, feedbackProgress) && feedbackProgress == 0) {
       hardwareFault(i, MotorFault::NoFeedback);
       finish(Phase::Failed, motorFaultMessage(MotorFault::NoFeedback));
       return false;
