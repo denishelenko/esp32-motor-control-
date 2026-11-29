@@ -112,6 +112,9 @@ class MotorGroup {
   }
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
   bool ready() const { return hardwareReady_ && encodersReady && !faulted(); }
+  bool wheelsQuiet(uint32_t now, uint32_t duration) const {
+    return encodersReady && now - lastEncoderChange_ >= duration;
+  }
   bool surveyed() const { return surveyed_; }
   bool clearReference(uint32_t now) {
     if (!side_ || mode != Mode::Idle || now - lastEncoderChange_ < 350) return false;
@@ -121,11 +124,12 @@ class MotorGroup {
     return true;
   }
   bool atOuterMark() const {
-    return centered && mode == Mode::Idle && fabsf(position - side_ * SharedOuterM) <= TargetToleranceM;
+    const float mark = side_ * SharedOuterM;
+    return centered && mode == Mode::Idle && fabsf(positionForTarget(mark) - mark) <= TargetToleranceM;
   }
   bool parked(uint32_t now) const {
     return side_ && centered && mode == Mode::Idle && now - lastEncoderChange_ >= BrakeQuietMs &&
-           fabsf(position - side_ * SharedOuterM) <= ParkToleranceM;
+           fabsf(positionForTarget(side_ * SharedOuterM) - side_ * SharedOuterM) <= ParkToleranceM;
   }
   bool park(uint32_t now) {
     if (!side_ || !surveyed_ || mode != Mode::Idle) return false;
@@ -240,12 +244,14 @@ class MotorGroup {
         stopPending_ = false;
       }
     }
-    if (side_ && centered && !faulted() &&
-        (min(wheel[0], wheel[1]) < low_ - SharedOverrunM ||
-         max(wheel[0], wheel[1]) > high_ + SharedOverrunM)) {
+    const bool positionKnown = centered && calibrated();
+    const float leftAxleCentre = wheel[Motor1OnRight ? 1 : 0];
+    const float rightAxleCentre = wheel[Motor1OnRight ? 0 : 1];
+    if (positionKnown && !faulted() &&
+        (leftAxleCentre < low_ - SharedOverrunM || rightAxleCentre > high_ + SharedOverrunM)) {
       surveyed_ = false;
       latch(MotorFault::TrackOverrun);
-      stop(now, "shared track boundary overrun");
+      stop(now, "track boundary overrun");
       return;
     }
     if (!permit || faulted()) { stop(now, "interlock"); return; }
@@ -262,11 +268,11 @@ class MotorGroup {
       return;
     }
     const int sign = int8_t(direction_);
-    const float boundaryLeft = sign > 0 ? high_ - max(wheel[0], wheel[1]) : min(wheel[0], wheel[1]) - low_;
-    if (centered && calibrated() && boundaryLeft <= FinalBrakeM &&
+    const float boundaryLeft = sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_;
+    if (positionKnown && boundaryLeft <= FinalBrakeM &&
         (mode == Mode::Timed || mode == Mode::Jog)) { stop(now, "track limit"); return; }
 
-    const float remaining = sign * (target - position);
+    const float remaining = sign * (target - (positionKnown ? positionForTarget(target) : position));
     const bool positioning = positionCommand();
     if (positioning) {
       if (waiting_) {
@@ -277,8 +283,8 @@ class MotorGroup {
       }
 
       if (serviceFinalApproach(remaining, now)) return;
-      if (side_ && sign == -side_ && boundaryLeft <= 0) {
-        stop(now, "inner shared track limit");
+      if (positionKnown && boundaryLeft <= 0) {
+        stop(now, "track limit");
         return;
       }
     }
@@ -301,7 +307,7 @@ class MotorGroup {
     if (mode == Mode::Timed && RampDownMs) scale = min(scale, (duration_ - elapsed) / float(RampDownMs));
     const float rampM = segmentLength_ <= 2.0f ? segmentLength_ / 3.0f : SlowZoneM;
     const bool approaching = (positioning && remaining <= rampM) ||
-        (side_ && centered && boundaryLeft <= SlowZoneM);
+        (positionKnown && boundaryLeft <= SlowZoneM);
     if (positioning) {
       const float traveled = max(0.0f, segmentLength_ - remaining);
       const float rampUp = max(0.08f, smoothRamp(traveled / rampM));
@@ -312,9 +318,9 @@ class MotorGroup {
     float limitMps = maxSpeedMps();
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     else if (speed != SpeedByPercent) limitMps = min(limitMps, speed / 3.6f);
-    const bool nearBoundary = side_ && centered && boundaryLeft <= SlowZoneM;
+    const bool nearBoundary = positionKnown && boundaryLeft <= SlowZoneM;
     const float boundarySpeed = max(FinalCreepMps, sqrtf(2 * SharedBoundaryDecelMps2 * max(0.0f, boundaryLeft)));
-    if (side_ && centered) limitMps = min(limitMps, boundarySpeed);
+    if (positionKnown) limitMps = min(limitMps, boundarySpeed);
     const float metresPerTurn = min(wheelTurnMetres_[0], wheelTurnMetres_[1]);
     const float accelerationSpeed = (ApproachTurnsPerSecond + AccelTurnsPerSecondSquared * elapsed / 1000.0f) * metresPerTurn;
     float targetMps = min(scale * limitMps, accelerationSpeed);
@@ -381,6 +387,11 @@ class MotorGroup {
     }
   }
  private:
+  float positionForTarget(float metres) const {
+    if (metres == low_) return wheelPosition(false) + HalfWheelbaseM;
+    if (metres == high_) return wheelPosition(true) - HalfWheelbaseM;
+    return position;
+  }
   float pwmCeiling(unsigned i) const {
     const float requestedCeiling = speed == SpeedByPercent ? maxPwm / 100.0f : 1.0f;
     return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
@@ -414,7 +425,7 @@ class MotorGroup {
         return true;
       }
       ++parkCorrections_;
-      direction_ = target > position ? Direction::Right : Direction::Left;
+      direction_ = target > positionForTarget(target) ? Direction::Right : Direction::Left;
       for (unsigned i = 0; i < 2; ++i) segmentOrigin_[i] = count[i];
       finalPhase_ = FinalPhase::Creep;
       brakeAt_ = now;
@@ -449,6 +460,13 @@ class MotorGroup {
   void saveStop(float commanded, float origin, int8_t direction) {
     log("POSITION", "target=%.3f m measured=%.3f m error=%+.1f cm travel=%+.3f m",
         commanded, position, direction * (position - commanded) * 100.0f, position - origin);
+    if (commanded == low_ || commanded == high_) {
+      const bool right = commanded == high_;
+      const float axleTarget = commanded + (right ? HalfWheelbaseM : -HalfWheelbaseM);
+      const float axlePosition = wheelPosition(right);
+      log("AXLE", "%s target=%+.3f m measured=%+.3f m error=%+.1f cm",
+          right ? "RIGHT" : "LEFT", axleTarget, axlePosition, (axlePosition - axleTarget) * 100.0f);
+    }
   }
   bool validDirection(Direction d) const { return d == Direction::Left || d == Direction::Right; }
   void latch(MotorFault reason, uint8_t motor = 0) {
@@ -476,12 +494,15 @@ class MotorGroup {
   }
   bool beginTarget(float metres, Mode m, uint32_t now) {
     if (!centered || !calibrated() || (side_ && !surveyed_ && m != Mode::Survey) ||
-        !isfinite(metres) || metres < low_ || metres > high_) return false;
-    if (fabsf(metres - position) <= (m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
+        !isfinite(metres) || metres < low_ - RailCommandToleranceM || metres > high_ + RailCommandToleranceM) return false;
+    if (metres <= low_ + RailCommandToleranceM) metres = low_;
+    else if (metres >= high_ - RailCommandToleranceM) metres = high_;
+    const float current = positionForTarget(metres);
+    if (fabsf(metres - current) <= (m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
       stop(now, "already at target");
       return true;
     }
-    if (!start(m, metres > position ? Direction::Right : Direction::Left, now)) return false;
+    if (!start(m, metres > current ? Direction::Right : Direction::Left, now)) return false;
     segmentStartM_ = position;
     segmentLength_ = fabsf(metres - position);
     target = metres;
@@ -567,6 +588,7 @@ class Carriage {
     motors.begin(side, carriage2);
     if constexpr (UseIna226) battery.begin();
     servo.begin();
+    lastActivityAt_ = millis();
     for (uint8_t pin : {RedPin, GreenPin, StrobePin}) {
       pinMode(pin, OUTPUT);
       digitalWrite(pin, LOW);
@@ -613,7 +635,9 @@ class Carriage {
     }
     test_ = LightTest::Off;
     switch (cmd.op) {
-      case Op::Servo: return cmd.duration ? servo.hold(cmd.value, cmd.duration, now) : servo.cycle(cmd.value, now);
+      case Op::Servo:
+        return cmd.duration ? servo.hold(cmd.value, cmd.duration, now) :
+            servo.openPreset(cmd.value, motors.mode == Mode::Program, now);
       case Op::Target: motors.setSpeed(cmd.speed); return motors.moveTo(cmd.metres, now);
       case Op::Jog: motors.setSpeed(cmd.speed); return motors.jog(direction, now);
       case Op::Timed: motors.setSpeed(cmd.speed); return motors.moveFor(direction, cmd.duration, now);
@@ -637,16 +661,19 @@ class Carriage {
     servo.tick(now);
     const bool operational = permit && !motors.faulted();
     if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
-    const bool moving = motors.applied[0] || motors.applied[1] || servo.moving(now);
-    if (moving && !moving_) blinkAt_ = now;
-    moving_ = moving;
     const bool strobing = servo.enabled && servo.angle > 0 && servo.angle < 180;
+    const bool moving = motors.applied[0] || motors.applied[1] || servo.moving(now) || strobing;
+    if (moving && !moving_) blinkAt_ = now;
+    if (moving || moving_) lastActivityAt_ = now;
+    moving_ = moving;
+    constexpr uint32_t GreenQuietMs = 500;
+    const bool greenReady = !moving && now - lastActivityAt_ >= GreenQuietMs && motors.wheelsQuiet(now, GreenQuietMs);
     if (strobing && !strobing_) strobeAt_ = now;
     strobing_ = strobing;
     const bool testing = test_ != LightTest::Off;
     const bool testBlink = (now - testAt_) / 125 % 2 == 0;
     led(RedPin, operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0), red_);
-    led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : !moving), green_);
+    led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : greenReady), green_);
     led(StrobePin, operational && (testing ? test_ == LightTest::Strobe && testBlink : strobing && (now - strobeAt_) / 125 % 2 == 0), strobe_);
   }
   Status status(uint32_t now) const {
@@ -693,7 +720,7 @@ class Carriage {
   }
   bool startProgram(uint8_t id, uint32_t now) {
     if (!motors.startProgram(id, now)) return false;
-    if (!servo.enabled && !servo.cycle(servo.selected, now)) {
+    if (!servo.cycling() && !servo.cycle(servo.selected, now)) {
       motors.stop(now, "servo PWM error");
       return false;
     }
@@ -709,6 +736,7 @@ class Carriage {
   ServoOutput servo;
   LightTest test_ = LightTest::Off;
   uint32_t testAt_ = 0, blinkAt_ = 0, strobeAt_ = 0;
+  uint32_t lastActivityAt_ = 0;
   bool red_ = false, green_ = false, strobe_ = false, moving_ = false, strobing_ = false;
 };
 }

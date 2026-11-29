@@ -14,7 +14,7 @@ inline const char *motorFaultMessage(MotorFault fault) {
     case MotorFault::NoFeedback: return "ШІМ задано, відліки стоять. Перевірте драйвер, мотор і енкодер";
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
     case MotorFault::WheelMismatch: return "Розбіжність між колесами понад 50 см";
-    case MotorFault::TrackOverrun: return "Вихід за межі зони спільного троса";
+    case MotorFault::TrackOverrun: return "Вихід за межі робочої зони троса";
     default: return "";
   }
 }
@@ -108,11 +108,18 @@ class ServoOutput {
     enabled = cycling_ = false;
   }
   bool moving(uint32_t now) const { return travelMs_ && now - travelAt_ < travelMs_; }
+  bool cycling() const { return cycling_; }
   bool hold(uint8_t degrees, uint32_t durationMs, uint32_t now) {
     if (!write(degrees, now)) return false;
     cycling_ = false;
     holdMs_ = durationMs;
     changedAt_ = now;
+    return true;
+  }
+  bool openPreset(uint8_t degrees, bool repeat, uint32_t now) {
+    if ((degrees != 45 && degrees != 90) || !hold(degrees, 0, now)) return false;
+    selected = degrees;
+    cycling_ = repeat;
     return true;
   }
   bool cycle(uint8_t degrees, uint32_t now) {

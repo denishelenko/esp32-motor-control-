@@ -289,7 +289,7 @@ class Firmware {
         radioAt_ = receivedAt;
         if (p.receiver == boot_ && p.sequence == sequence_ && pending_.op != Op::Idle) {
           if (!p.accepted) {
-            notifyClient("Р”СЂСѓРіР° РєР°СЂРµС‚РєР° РІС–РґС…РёР»РёР»Р° РєРѕРјР°РЅРґСѓ");
+            notifyClient("Друга каретка відхилила команду");
             if ((linked_ || SharedCable) && pending_.op != Op::LightTest) {
               stopBoth(now, "remote rejected command");
               linked_ = false;
@@ -532,7 +532,8 @@ class Firmware {
       if (c.op == Op::Timed) return;
       if (c.op == Op::Target) {
         const float side = selected == 1 ? -c.metres : c.metres;
-        if (!isfinite(side) || side < SharedInnerM || side > SharedOuterM) {
+        if (!isfinite(side) || side < SharedInnerM - RailCommandToleranceM ||
+            side > SharedOuterM + RailCommandToleranceM) {
           notifyClient("Ціль за межами зони цієї каретки.");
           return;
         }
@@ -549,13 +550,13 @@ class Firmware {
       return;
     }
     if (remote && !online && c.op != Op::Stop) {
-      notifyClient("Р”СЂСѓРіР° РєР°СЂРµС‚РєР° РѕС„Р»Р°Р№РЅ");
+      notifyClient("Друга каретка офлайн");
       return;
     }
     const bool stopsMotors = c.op == Op::Stop || c.op == Op::MotorStop;
     if (synchronized && !stopsMotors && !speedSetting && c.op != Op::Reset && c.op != Op::Zero && c.op != Op::Servo &&
         (!local_.status(now).ready || !remoteState_.ready)) {
-      notifyClient("Р СѓС… Р·Р°Р±Р»РѕРєРѕРІР°РЅРѕ РЅР° РѕРґРЅС–Р№ С–Р· РєР°СЂРµС‚РѕРє");
+      notifyClient("Рух заблоковано на одній із кареток");
       return;
     }
     auto localCommand = c;
@@ -566,7 +567,7 @@ class Firmware {
     if (SharedCable && parking_ && (programCommand || manualCommand))
       stopBoth(now, "parking interrupted by operator");
     if (local && !local_.execute(localCommand, now)) {
-      notifyClient("РљРѕРјР°РЅРґСѓ РІС–РґС…РёР»РµРЅРѕ. РџРµСЂРµРІС–СЂС‚Рµ Р¶РёРІР»РµРЅРЅСЏ, РєР°Р»С–Р±СЂСѓРІР°РЅРЅСЏ С‚Р° СЃС‚Р°РЅ РїСЂРёРІРѕРґС–РІ.");
+      notifyClient("Команду відхилено. Перевірте живлення, калібрування та стан приводів.");
       if (synchronized) stopBoth(now, "local rejected command");
       return;
     }
@@ -611,7 +612,7 @@ class Firmware {
     obj["servoEnabled"] = s.servo;
     obj["servoTravel90Ms"] = ServoTravel90Ms;
     obj["lightTest"] = uint8_t(s.lightTest);
-    obj["mode"] = s.mode == Mode::Idle ? "СЃС‚РѕРї" : s.mode == Mode::Timed ? "С‚РµСЃС‚ С‡Р°СЃСѓ" : "СЂСѓС…";
+    obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";
     obj["testRemainingMs"] = s.remainingMs;
     obj["surveyed"] = s.surveyed;
     obj["atOuterMark"] = s.atOuterMark;
@@ -662,11 +663,12 @@ class Firmware {
       const uint32_t elapsed = now - parkIdleAt_;
       if (elapsed < ParkIdleDelayMs) d["parkWaitMs"] = ParkIdleDelayMs - elapsed;
     }
+    d["limitM"] = LimitM;
+    d["railM"] = TrackHalfLengthM;
+    d["wheelbaseM"] = WheelbaseMm / 1000.0f;
     if (SharedCable) {
       d["outerM"] = SharedOuterM;
       d["innerM"] = SharedInnerM;
-      d["railM"] = SharedCableM / 2;
-      d["wheelbaseM"] = 2 * HalfWheelbaseM;
     }
     const bool online = networkReady() && remoteBoot_ && now - radioAt_ < LinkTimeout;
     d["nodeOnline"] = online && remoteHandshake_;

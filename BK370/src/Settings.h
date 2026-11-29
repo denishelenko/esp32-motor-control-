@@ -51,20 +51,24 @@ constexpr char Password[] = "motor8266";
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {};
 constexpr uint8_t RemoteMac[6] = {};
-constexpr float LimitM = 8.0f;
-constexpr float SharedCableM = 20.0f;
-constexpr float SharedEdgeReserveM = 0.30f;
+constexpr float TrackHalfLengthM = 9.5f;
+constexpr float OuterWheelLimitM = 9.0f;
+constexpr float SharedCableM = 2 * TrackHalfLengthM;
+constexpr float SharedEdgeReserveM = TrackHalfLengthM - OuterWheelLimitM;
 constexpr float SharedCenterGapM = 1.0f;
 // Distance along the cable between the centres of the left and right wheels.
-constexpr float WheelbaseMm = 0.0f;  // Set after measuring the actual carriage.
+constexpr float WheelbaseMm = 283.161f;
 constexpr bool Motor1OnRight = true;
 constexpr float HalfWheelbaseM = WheelbaseMm / 2000.0f;
+constexpr float LimitM = OuterWheelLimitM - HalfWheelbaseM;  // Carriage centre at the outer wheel limit.
+constexpr float RailCommandToleranceM = 0.001f;  // JSON round trip of slider endpoints.
 constexpr float RequestedSharedTravelM = 9.0f;
 constexpr float SharedInnerM = SharedCenterGapM / 2 + HalfWheelbaseM;
 constexpr float MaxSharedOuterM = SharedCableM / 2 - SharedEdgeReserveM - HalfWheelbaseM;
 constexpr float SharedOuterM = SharedInnerM + RequestedSharedTravelM < MaxSharedOuterM ?
     SharedInnerM + RequestedSharedTravelM : MaxSharedOuterM;
-static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM, "Wheelbase leaves no shared cable travel");
+static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
+              OuterWheelLimitM <= TrackHalfLengthM, "Wheel limits must fit within the track");
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
 constexpr float SharedBoundaryDecelMps2 = 0.8f;
