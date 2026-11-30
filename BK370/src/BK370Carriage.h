@@ -514,6 +514,14 @@ class Firmware {
     } else if (!strcmp(type, "servo")) {
       c.op = Op::Servo;
       c.direction = (d["enabled"] | true) ? 1 : 0;
+    } else if (!strcmp(type, "servo_timing")) {
+      if (!d["openMs"].is<int>() || !d["closedMs"].is<int>()) return;
+      const int openMs = d["openMs"].as<int>(), closedMs = d["closedMs"].as<int>();
+      if (openMs < MinServoDwellMs || openMs > MaxServoDwellMs || openMs % 100 ||
+          closedMs < MinServoDwellMs || closedMs > MaxServoDwellMs || closedMs % 100) return;
+      c.op = Op::ServoTiming;
+      c.servoOpenTicks = uint8_t(openMs / 100);
+      c.servoClosedTicks = uint8_t(closedMs / 100);
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
     else if (!strcmp(type, "light_test")) {
@@ -577,14 +585,17 @@ class Firmware {
       }
     }
     const bool synchronized = c.op == Op::Survey || (linked_ && c.op != Op::LightTest && c.op != Op::RampPwm &&
+        c.op != Op::ServoTiming &&
         !(MixedGan && c.op == Op::PwmLimit) &&
         (!SharedCable || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
-    const bool speedSetting = c.op == Op::Speed || c.op == Op::PwmLimit || c.op == Op::RampPwm;
-    if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit || pending_.op == Op::RampPwm) &&
-        c.op != Op::Stop && c.op != Op::MotorStop && !speedSetting) {
-      notifyClient("Дочекайтеся підтвердження налаштування швидкості від другої каретки.");
+    const bool settingCommand = c.op == Op::Speed || c.op == Op::PwmLimit ||
+        c.op == Op::RampPwm || c.op == Op::ServoTiming;
+    if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit ||
+        pending_.op == Op::RampPwm || pending_.op == Op::ServoTiming) &&
+        c.op != Op::Stop && c.op != Op::MotorStop && !settingCommand) {
+      notifyClient("Дочекайтеся підтвердження налаштування від другої каретки.");
       return;
     }
     if (remote && !online && c.op != Op::Stop) {
@@ -592,7 +603,7 @@ class Firmware {
       return;
     }
     const bool stopsMotors = c.op == Op::Stop || c.op == Op::MotorStop;
-    if (synchronized && !stopsMotors && !speedSetting && c.op != Op::Reset && c.op != Op::Zero && c.op != Op::Servo &&
+    if (synchronized && !stopsMotors && !settingCommand && c.op != Op::Reset && c.op != Op::Zero && c.op != Op::Servo &&
         (!local_.status(now).ready || !remoteState_.ready)) {
       notifyClient("Рух заблоковано на одній із кареток");
       return;
@@ -606,7 +617,7 @@ class Firmware {
     }
     const bool programCommand = c.op == Op::Start || c.op == Op::Program;
     const bool manualCommand = c.op == Op::Target || c.op == Op::Jog || c.op == Op::MotorStop ||
-        c.op == Op::Servo || speedSetting || c.op == Op::LightTest;
+        c.op == Op::Servo || settingCommand || c.op == Op::LightTest;
     if (SharedCable && parking_ && (programCommand || manualCommand))
       stopBoth(now, "parking interrupted by operator");
     if (local && !local_.execute(localCommand, now)) {
@@ -659,6 +670,8 @@ class Firmware {
     obj["program"] = s.program;
     obj["servoAngle"] = s.servoSelected;
     obj["servoClosed"] = s.servoClosed;
+    obj["servoOpenMs"] = uint16_t(s.servoOpenTicks) * 100;
+    obj["servoClosedMs"] = uint16_t(s.servoClosedTicks) * 100;
     obj["servoPosition"] = s.servoTarget;
     obj["servoEnabled"] = s.servo;
     obj["servoTravel90Ms"] = ServoTravel90Ms;

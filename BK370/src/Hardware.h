@@ -90,6 +90,7 @@ class Encoder {
 class ServoOutput {
  public:
   uint8_t angle = 0, selected = 90, closedAngle = 0;
+  uint16_t openDwellMs = ServoOpenDwellMs, closedDwellMs = ServoClosedDwellMs;
   bool enabled = false;
   void begin() { pinMode(ServoPin, OUTPUT); digitalWrite(ServoPin, LOW); }
   void off() {
@@ -111,6 +112,15 @@ class ServoOutput {
     if (closeDegrees >= openDegrees || openDegrees > 180) return false;
     closedAngle = closeDegrees;
     selected = openDegrees;
+    return true;
+  }
+  bool setCycleTiming(uint16_t openMs, uint16_t closedMs) {
+    if (openMs < MinServoDwellMs || openMs > MaxServoDwellMs ||
+        closedMs < MinServoDwellMs || closedMs > MaxServoDwellMs) return false;
+    if (openDwellMs != openMs || closedDwellMs != closedMs)
+      log("SERVO", "cycle timing open=%u ms closed=%u ms", unsigned(openMs), unsigned(closedMs));
+    openDwellMs = openMs;
+    closedDwellMs = closedMs;
     return true;
   }
   bool moving(uint32_t now) const { return travelMs_ && now - travelAt_ < travelMs_; }
@@ -143,7 +153,7 @@ class ServoOutput {
       if (holdMs_ && now - changedAt_ >= holdMs_) off();
       return;
     }
-    const uint32_t phaseMs = angle == closedAngle ? ServoClosedDwellMs : ServoOpenDwellMs;
+    const uint32_t phaseMs = angle == closedAngle ? closedDwellMs : openDwellMs;
     if (now - changedAt_ >= phaseMs) {
       const auto next = angle == closedAngle ? selected : closedAngle;
       if (!write(next, now)) { off(); return; }

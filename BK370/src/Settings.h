@@ -38,6 +38,7 @@ constexpr uint8_t ServoPin = 21, StrobePin = 16, GreenPin = 17, RedPin = 18;
 constexpr uint16_t ServoTravel90Ms = 350;
 constexpr uint16_t ServoOpenDwellMs = 1200;
 constexpr uint16_t ServoClosedDwellMs = 2000;
+constexpr uint16_t MinServoDwellMs = 100, MaxServoDwellMs = 10000;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
 constexpr float MotorOverCurrentTripA = 5.4f; // Total current through this INA226, not per motor.
@@ -82,9 +83,9 @@ constexpr uint8_t SpeedByPercent = 0;
 constexpr bool speedPreset(int kmh) { return kmh == 5 || kmh == 10 || kmh == 15 || kmh == 20; }
 constexpr float DutyRisePerSec = 0.50f;
 // Initial estimate of the duty needed to overcome drivetrain friction.
-constexpr uint8_t CalibratedStartPwmPercent[2] = {30, 30};
-constexpr uint8_t CalibratedApproachPwmPercent[2] = {15, 15};
-constexpr uint8_t DefaultMaxPwmPercent = 30;
+constexpr uint8_t CalibratedStartPwmPercent[2] = {35, 35};
+constexpr uint8_t CalibratedApproachPwmPercent[2] = {25, 25};
+constexpr uint8_t DefaultMaxPwmPercent = 35;
 constexpr uint8_t MinDrivePercent = 5;
 constexpr float drivePwmFraction(uint8_t percent) {
   return percent == 0 ? 0.0f : (MinDrivePercent + (100.0f - MinDrivePercent) * (percent - 1) / 99.0f) / 100.0f;

@@ -5,13 +5,14 @@
 namespace bk370 {
 enum class Direction : int8_t { Left = -1, Right = 1 };
 enum class Mode : uint8_t { Idle, Target, Program, Jog, Timed, Survey, Park };
-enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, RampPwm };
+enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, RampPwm, ServoTiming };
 enum class LightTest : uint8_t { Off, Red, Green, Strobe };
 struct Command {
   Op op = Op::Idle;
   int8_t direction = 0;
   uint8_t speed = uint8_t(DefaultSpeedKmh), value = 0;
   uint8_t servoClosed = 0, servoOpen = 90;
+  uint8_t servoOpenTicks = ServoOpenDwellMs / 100, servoClosedTicks = ServoClosedDwellMs / 100;
   uint32_t duration = 0;
   float metres = 0;
 };
@@ -632,6 +633,7 @@ struct Status {
   Mode mode = Mode::Idle;
   LightTest lightTest = LightTest::Off;
   uint8_t speed = SpeedByPercent, program = 1, servoTarget = 0, servoSelected = 90, servoClosed = 0;
+  uint8_t servoOpenTicks = ServoOpenDwellMs / 100, servoClosedTicks = ServoClosedDwellMs / 100;
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
   uint8_t startPwm = 0, finishPwm = 0;
@@ -678,6 +680,8 @@ class Carriage {
     }
     if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
     if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration, cmd.metres);
+    if (cmd.op == Op::ServoTiming) return servo.setCycleTiming(uint16_t(cmd.servoOpenTicks) * 100,
+        uint16_t(cmd.servoClosedTicks) * 100);
     if (cmd.op == Op::Speed) { motors.setSpeed(cmd.speed); return true; }
     if (cmd.op == Op::Servo || cmd.op == Op::Start || cmd.op == Op::Program) {
       if (!servo.configure(cmd.servoClosed, cmd.servoOpen)) return false;
@@ -770,6 +774,7 @@ class Carriage {
     s.remainingMs = motors.remainingMs(now);
     s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
     s.servoClosed = servo.closedAngle;
+    s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
     s.ready = powerReady(now) && motors.ready();
     s.powered = powerAllowed(now) && !motors.faulted();
     s.fault = motors.fault;

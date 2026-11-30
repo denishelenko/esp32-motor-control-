@@ -51,10 +51,10 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .pwmLimitRow input{flex:1;min-width:7rem;min-height:44px}
 #speedControls[hidden],#speedPresets[hidden],#pwmLimitRow[hidden]{display:none}
 .tick.metre{height:11px}
-#rampSettings{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
-#rampSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
-#rampSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
-#rampStatus{margin:.5rem 0 0}
+#rampSettings,#servoTimingSettings{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+#rampSettings label,#servoTimingSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
+#rampSettings input,#servoTimingSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
+#rampStatus,#servoTimingStatus{margin:.5rem 0 0}
 @media(max-width:520px){.ticks .wideTickLabel{display:none}}
 @media(min-width:521px){.ticks .narrowTickLabel{display:none}}
 .logLink{color:var(--paper);font-size:.85rem}
@@ -66,7 +66,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedControls">
 <div class="speed" role="group" aria-label="Спосіб задання швидкості"><button type="button" id="percentSpeed" aria-pressed="true">Швидкість, %</button><button type="button" id="metricSpeed" aria-pressed="false">Макс. швидкість, км/год</button></div>
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
-<label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="30"><output id="pwmValue" for="pwmLimit">30%</output></label>
+<label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="35"><output id="pwmValue" for="pwmLimit">35%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 130" role="img" aria-label="Півколо кутів серво від 0 до 180 градусів"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange"/><circle id="servoCloseMarker" r="7"/><circle id="servoOpenMarker" r="6"/><text x="9" y="128">0°</text><text x="8" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="168" y="128">180°</text><text id="servoZeroPreview" x="30" y="120">0 → 0°</text></svg><label for="servoClosed">Нуль / закрито: <output id="servoClosedValue">0°</output></label><input id="servoClosed" type="range" min="0" max="90" step="1" value="0"><div>Відкрито: <output id="servoOpen">90°</output> (+90°)</div></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
@@ -74,6 +74,10 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Початок зниження ШІМ, см до цілі<input id="finalPwmRampCm" type="number" min="2" max="100" step="1" inputmode="numeric" required></label>
 <button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
+<section id="servoTimingPanel" class="calibrationPanel"><p>Час серво в автоматичних режимах · вибрана каретка</p><form id="servoTimingSettings">
+<label>Відкрито, с<input id="servoOpenSeconds" type="number" min="0.1" max="10" step="0.1" inputmode="decimal" required></label>
+<label>Закрито, с<input id="servoClosedSeconds" type="number" min="0.1" max="10" step="0.1" inputmode="decimal" required></label>
+<button id="applyServoTiming" type="submit">Застосувати</button></form><p id="servoTimingStatus" role="status"></p></section>
 <section class="calibrationPanel"><p>Перевірка підсвітки</p><div class="testRow"><button data-light="red">Червоний</button><button data-light="green">Зелений</button><button data-light="mosfet">Строб 12 В</button></div><p id="lightStatus" role="status">Кожен тест блимає 3 секунди.</p></section></details>
 </main><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку</strong></div><script>
 (()=>{
@@ -87,7 +91,7 @@ carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каре
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false;
 let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[];
-const lastSpeedPreset=[5,5], rampDraft=[null,null], servoDraft=[null,null];
+const lastSpeedPreset=[5,5], rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null];
 const rampFields=["startPwm","finishPwm","finalPwmRampCm"];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
 $("sharedSetup").hidden=!shared;
@@ -191,6 +195,19 @@ function redraw(){
   if(document.activeElement!==input)input.value=Number.isFinite(value)?value:"";
  }
  $("rampStatus").textContent=!c.online?"Каретка офлайн.":ramp?(ramp.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
+   "Діє на вибраній каретці до перезавантаження.";
+ const timing=servoTimingDraft[selected-1];
+ if(timing&&timing.openMs===c.servoOpenMs&&timing.closedMs===c.servoClosedMs)servoTimingDraft[selected-1]=null;
+ const pendingTiming=servoTimingDraft[selected-1];
+ $("servoTimingPanel").hidden=gan;
+ $("applyServoTiming").disabled=!c.online||gan;
+ for(const [id,key] of [["servoOpenSeconds","openMs"],["servoClosedSeconds","closedMs"]]){
+  const input=$(id),value=(pendingTiming??{openMs:c.servoOpenMs,closedMs:c.servoClosedMs})[key];
+  input.disabled=$("applyServoTiming").disabled;
+  if(document.activeElement!==input)input.value=Number.isFinite(value)?(value/1000).toFixed(1):"";
+ }
+ $("servoTimingStatus").textContent=!c.online?"Каретка офлайн.":pendingTiming?
+   (pendingTiming.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
    "Діє на вибраній каретці до перезавантаження.";
  const ganLimit=Number(c.estimatedTravelLimit)||0;
  drawRail();
@@ -347,6 +364,15 @@ $("rampSettings").onsubmit=event=>{
  const ramp=readRampFields();
  rampDraft[selected-1]={...ramp,sent:true};
  send({type:"ramp_pwm",start:ramp.startPwm,finish:ramp.finishPwm,finalPwmRampCm:ramp.finalPwmRampCm});
+};
+function readServoTiming(){return {openMs:Math.round($("servoOpenSeconds").valueAsNumber*1000),closedMs:Math.round($("servoClosedSeconds").valueAsNumber*1000)}}
+for(const id of ["servoOpenSeconds","servoClosedSeconds"])$(id).oninput=()=>{servoTimingDraft[selected-1]=readServoTiming()};
+$("servoTimingSettings").onsubmit=event=>{
+ event.preventDefault();
+ if(!event.currentTarget.checkValidity())return;
+ const timing=readServoTiming();
+ servoTimingDraft[selected-1]={...timing,sent:true};
+ send({type:"servo_timing",...timing});
 };
 $("target").onpointerdown=()=>drag=true;
 $("target").onpointercancel=()=>{drag=false;redraw()};
