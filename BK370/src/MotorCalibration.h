@@ -1,5 +1,6 @@
 #pragma once
 #include <ArduinoJson.h>
+#include <ArduinoOTA.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -228,6 +229,7 @@ class MotorCalibration {
       else if (!encoderReady_[i]) hardwareFault(i, MotorFault::EncoderRead);
     }
     if (homeWifi_) {
+      WiFi.setHostname("motor-control");
       WiFi.mode(WIFI_STA);
       WiFi.setSleep(false);
       WiFi.setAutoReconnect(true);
@@ -266,7 +268,10 @@ class MotorCalibration {
 
   void tick() {
     const uint32_t now = millis();
-    if (homeWifi_) serviceHomeWifi();
+    if (homeWifi_) {
+      serviceHomeWifi();
+      if (otaReady_) ArduinoOTA.handle();
+    }
     for (unsigned i = 0; i < 2; ++i) {
       if (!encoderReady_[i]) continue;
       int64_t value;
@@ -301,12 +306,33 @@ class MotorCalibration {
   void serviceHomeWifi() {
     const IPAddress ip = WiFi.status() == WL_CONNECTED ? WiFi.localIP() : IPAddress();
     if (ip == homeIp_) return;
+    if (otaReady_) {
+      ArduinoOTA.end();
+      otaReady_ = false;
+    }
     if (mdnsReady_) {
       MDNS.end();
       mdnsReady_ = false;
     }
     homeIp_ = ip;
-    if (uint32_t(ip)) announceSite(ip);
+    if (uint32_t(ip)) {
+      announceSite(ip);
+      if (OtaPassword[0]) {
+        ArduinoOTA.setHostname("motor-control");
+        ArduinoOTA.setPassword(OtaPassword);
+        ArduinoOTA.setMdnsEnabled(false);
+        ArduinoOTA.onStart([this] {
+          if (active()) finish(Phase::Failed, "OTA update");
+          else brake();
+          log("OTA", "update started; motors stopped");
+        });
+        ArduinoOTA.onEnd([] { log("OTA", "update complete; restarting"); });
+        ArduinoOTA.onError([](ota_error_t error) { log("OTA", "update failed, error=%u", unsigned(error)); });
+        ArduinoOTA.begin();
+        otaReady_ = true;
+        log("OTA", "ready on %s:3232", ip.toString().c_str());
+      } else log("OTA", "disabled: set BK370_OTA_PASSWORD in the calibration sketch; flash via USB first");
+    }
     else log("WIFI", "Home Wi-Fi disconnected");
   }
   void reportWifi() {
@@ -740,7 +766,7 @@ class MotorCalibration {
 
   WebServer server_{80};
   IPAddress homeIp_{};
-  bool homeWifi_ = false, homeSsidConfigured_ = false, apStarted_ = false, mdnsReady_ = false;
+  bool homeWifi_ = false, homeSsidConfigured_ = false, apStarted_ = false, mdnsReady_ = false, otaReady_ = false;
   uint32_t wifiReportAt_ = 0;
   const MotorSettings (&settings_)[2];
   Encoder encoders_[2];
