@@ -1,16 +1,19 @@
-"""Pass the same local OTA password to PlatformIO's espota uploader."""
+"""Read the OTA password from the sketch being built."""
 
 from pathlib import Path
 import re
 
 Import("env")
 
-settings = Path(env.subst("$PROJECT_DIR")) / "src" / "ota_settings.local.h"
-if not settings.is_file():
-    raise RuntimeError(f"Create {settings} and set OtaPassword before using an OTA profile")
+project = Path(env.subst("$PROJECT_DIR"))
+profile = env["PIOENV"]
+role = "BK370_Main" if profile.startswith("main_") else "BK370_Remote"
+if "no_ina226" in profile:
+    role += "_No_INA226"
+settings = project / "Arduino IDE" / role / f"{role}.ino"
 
-match = re.search(r'constexpr\s+char\s+OtaPassword\s*\[\s*\]\s*=\s*"([^"\r\n]*)"\s*;', settings.read_text(encoding="utf-8"))
+match = re.search(r'^\s*#define\s+BK370_OTA_PASSWORD\s+"([^"\r\n]*)"', settings.read_text(encoding="utf-8"), re.MULTILINE)
 if not match or not re.fullmatch(r"[A-Za-z0-9._-]{12,64}", match.group(1)):
-    raise RuntimeError("Set OtaPassword in src/ota_settings.local.h to 12-64 letters, digits, dot, underscore or hyphen")
+    raise RuntimeError(f"Set BK370_OTA_PASSWORD in {settings} to 12-64 letters, digits, dot, underscore or hyphen")
 
 env.Append(UPLOAD_FLAGS=["--auth=" + match.group(1)])

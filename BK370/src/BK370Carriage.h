@@ -210,7 +210,7 @@ class Firmware {
   void startOta() {
     if constexpr (!HomeWifi) return;
     if (!OtaPassword[0]) {
-      log("OTA", "disabled: set OtaPassword in src/ota_settings.local.h and flash once over USB");
+      log("OTA", "disabled: set BK370_OTA_PASSWORD at the top of this sketch; flash once over USB");
       return;
     }
     ArduinoOTA.setHostname(Role == 2 ? RemoteHostName : MainHostName);

@@ -50,11 +50,10 @@ constexpr uint16_t EmptyMv = 10000, FullMv = 12400;
 constexpr uint16_t CutoffMv = EmptyMv + (FullMv - EmptyMv + 9) / 10;
 constexpr uint16_t RecoveryMv = CutoffMv + 260;
 constexpr uint8_t Channel = 6;
-#if __has_include("ota_settings.local.h")
-#include "ota_settings.local.h"
-#else
-constexpr char OtaPassword[] = ""; // OTA stays disabled until the local password is set.
+#ifndef BK370_OTA_PASSWORD
+#define BK370_OTA_PASSWORD ""
 #endif
+constexpr char OtaPassword[] = BK370_OTA_PASSWORD;
 constexpr char SSID[] = "Motor-Control";
 constexpr char Password[] = "motor8266";
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
