@@ -1,6 +1,8 @@
 #pragma once
 #include <ArduinoJson.h>
+#include <ArduinoOTA.h>
 #include <ESPmDNS.h>
+#include <mdns.h>
 #include <WebServer.h>
 #include <WebSocketsServer.h>
 #include <WiFi.h>
@@ -17,7 +19,10 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b370f;
+constexpr uint32_t RadioMagic = 0x424b3710;
+constexpr char MainHostName[] = "carriage-main-01";
+constexpr char RemoteHostName[] = "carriage-01";
+constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
 constexpr bool HomeWifi = true;
 #else
@@ -61,6 +66,7 @@ class Firmware {
     log("BOOT", "role=%d Wi-Fi=%s INA226=%s serial=115200", Role, HomeWifi ? "STA" : "AP", UseIna226 ? "on" : "off");
     local_.begin(SharedCable && Role != 0 ? (Role == 1 ? -1 : 1) : 0, Role == 2);
     boot_ = esp_random() | 1U;
+    if constexpr (HomeWifi) WiFi.setHostname(Role == 2 ? RemoteHostName : MainHostName);
     WiFi.mode(HomeWifi || Role == 2 ? WIFI_STA : WIFI_AP_STA);
     WiFi.setSleep(false);
     const String mac = WiFi.macAddress();
@@ -95,7 +101,10 @@ class Firmware {
   }
 
   void tick() {
-    if constexpr (HomeWifi) serviceHomeWifi();
+    if constexpr (HomeWifi) {
+      serviceHomeWifi();
+      if (otaReady_) ArduinoOTA.handle();
+    }
     if constexpr (Role != 2) {
       server_.handleClient();
       socket_.loop();
@@ -172,18 +181,72 @@ class Firmware {
  private:
   bool networkReady() const { return !HomeWifi || WiFi.status() == WL_CONNECTED; }
   void startMdns() {
-    if (MDNS.begin("motor-control")) MDNS.addService("http", "tcp", 80);
+    const char *host = HomeWifi ? (Role == 2 ? RemoteHostName : MainHostName) : SiteHostName;
+    if (!MDNS.begin(host)) {
+      log("WIFI", "mDNS failed for %s.local; use the IP address", host);
+      return;
+    }
+    if constexpr (Role != 2) {
+      MDNS.addService("http", "tcp", 80);
+      if constexpr (HomeWifi) {
+        mdns_ip_addr_t address{};
+        address.addr.type = ESP_IPADDR_TYPE_V4;
+        address.addr.u_addr.ip4.addr = uint32_t(WiFi.localIP());
+        if (mdns_delegate_hostname_add(SiteHostName, &address) != ESP_OK) {
+          log("WIFI", "motor-control.local alias failed; use the main IP address");
+        }
+      }
+    }
+    if constexpr (HomeWifi) {
+      if (OtaPassword[0]) MDNS.enableArduino(3232, true);
+    }
+  }
+  void startOta() {
+    if constexpr (!HomeWifi) return;
+    if (!OtaPassword[0]) {
+      log("OTA", "disabled: set OtaPassword in src/ota_settings.local.h and flash once over USB");
+      return;
+    }
+    ArduinoOTA.setHostname(Role == 2 ? RemoteHostName : MainHostName);
+    ArduinoOTA.setPassword(OtaPassword);
+    ArduinoOTA.setMdnsEnabled(false); // The HTTP server and OTA share the mDNS instance above.
+    ArduinoOTA.onStart([this] {
+      const uint32_t now = millis();
+      if constexpr (Role == 2) {
+        local_.stop(now, "OTA update");
+        remoteArmed_ = false;
+      } else {
+        stopBoth(now, "OTA update");
+      }
+      log("OTA", "update started; motors stopped");
+    });
+    ArduinoOTA.onEnd([] { log("OTA", "update complete; restarting"); });
+    ArduinoOTA.onError([](ota_error_t error) { log("OTA", "update failed, error=%u", unsigned(error)); });
+    ArduinoOTA.begin();
+    otaReady_ = true;
+    log("OTA", "ready on %s:3232", WiFi.localIP().toString().c_str());
   }
   void serviceHomeWifi() {
     const IPAddress current = networkReady() ? WiFi.localIP() : IPAddress();
     if (current == homeIp_) return;
-    if constexpr (Role != 2) {
-      if (homeIp_ != IPAddress()) MDNS.end();
-      if (current != IPAddress()) startMdns();
+    if (homeIp_ != IPAddress()) {
+      if (otaReady_) {
+        ArduinoOTA.end();
+        otaReady_ = false;
+      }
+      MDNS.end();
+    }
+    if (current != IPAddress()) {
+      startMdns();
+      startOta();
     }
     homeIp_ = current;
-    if (current == IPAddress()) log("WIFI", "home Wi-Fi disconnected");
-    else log("WIFI", "home Wi-Fi channel=%ld IP=%s", WiFi.channel(), current.toString().c_str());
+    if (current == IPAddress()) log("WIFI", "BK%d home Wi-Fi disconnected", Role == 2 ? 2 : 1);
+    else {
+      log("WIFI", "BK%d IP=%s SSID=%s channel=%ld", Role == 2 ? 2 : 1,
+          current.toString().c_str(), WiFi.SSID().c_str(), WiFi.channel());
+      if constexpr (Role != 2) log("WEB", "main site http://motor-control.local/ or http://%s/", current.toString().c_str());
+    }
   }
   static constexpr uint8_t NoOwner = 255;
   static constexpr const uint8_t *peer() {
@@ -307,6 +370,8 @@ class Firmware {
               continue;
             }
           }
+          if (p.accepted && pending_.op == Op::TrackLength)
+            trackLengthM_[1] = pending_.metres;
           pending_ = Command{};
           sequence_++;
         }
@@ -502,6 +567,12 @@ class Firmware {
       c.duration = uint32_t(finish);
       c.metres = rampCm / 100.0f;
     }
+    else if (!strcmp(type, "current_limit")) {
+      if (!current.hasIna226 || (!d["amps"].is<float>() && !d["amps"].is<int>())) return;
+      c.metres = d["amps"].as<float>();
+      if (!isfinite(c.metres) || c.metres < MinMotorOverCurrentTripA || c.metres > MaxMotorOverCurrentTripA) return;
+      c.op = Op::CurrentLimit;
+    }
     else if (!strcmp(type, "target")) {
       c.op = Op::Target;
       if (!d["position"].is<float>()) return;
@@ -522,6 +593,11 @@ class Firmware {
       c.op = Op::ServoTiming;
       c.servoOpenTicks = uint8_t(openMs / 100);
       c.servoClosedTicks = uint8_t(closedMs / 100);
+    } else if (!strcmp(type, "track_length")) {
+      if (SharedCable || !d["metres"].is<float>()) return;
+      c.metres = d["metres"].as<float>();
+      if (!isfinite(c.metres) || c.metres < MinTrackLengthM || c.metres > MaxTrackLengthM) return;
+      c.op = Op::TrackLength;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
     else if (!strcmp(type, "light_test")) {
@@ -585,15 +661,16 @@ class Firmware {
       }
     }
     const bool synchronized = c.op == Op::Survey || (linked_ && c.op != Op::LightTest && c.op != Op::RampPwm &&
-        c.op != Op::ServoTiming &&
+        c.op != Op::ServoTiming && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         !(MixedGan && c.op == Op::PwmLimit) &&
         (!SharedCable || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
     const bool settingCommand = c.op == Op::Speed || c.op == Op::PwmLimit ||
-        c.op == Op::RampPwm || c.op == Op::ServoTiming;
+        c.op == Op::RampPwm || c.op == Op::ServoTiming || c.op == Op::TrackLength || c.op == Op::CurrentLimit;
     if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit ||
-        pending_.op == Op::RampPwm || pending_.op == Op::ServoTiming) &&
+        pending_.op == Op::RampPwm || pending_.op == Op::ServoTiming || pending_.op == Op::TrackLength ||
+        pending_.op == Op::CurrentLimit) &&
         c.op != Op::Stop && c.op != Op::MotorStop && !settingCommand) {
       notifyClient("Дочекайтеся підтвердження налаштування від другої каретки.");
       return;
@@ -689,7 +766,8 @@ class Firmware {
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;
     obj["overCurrent"] = s.overCurrent;
-    if (s.overCurrent) obj["tripAmps"] = s.tripAmps;
+    if (s.hasIna226) obj["currentLimitA"] = s.currentLimitA;
+    if (s.tripAmps > 0) obj["tripAmps"] = s.tripAmps;
     if (s.fault != MotorFault::None) {
       obj["fault"] = motorFaultMessage(s.fault);
       obj["faultMotor"] = s.faultMotor;
@@ -731,6 +809,9 @@ class Firmware {
     }
     d["limitM"] = LimitM;
     d["railM"] = TrackHalfLengthM;
+    auto trackLengths = d["trackLengths"].to<JsonArray>();
+    trackLengths.add(local_.trackLength());
+    trackLengths.add(trackLengthM_[1]);
     d["wheelbaseM"] = WheelbaseMm / 1000.0f;
     if (SharedCable) {
       d["outerM"] = SharedOuterM;
@@ -764,11 +845,13 @@ class Firmware {
   bool parkArmed_ = false;
   uint32_t parkIdleAt_ = 0;
   uint32_t remoteLogSequence_ = 0, acknowledgedLogSequence_ = 0;
+  float trackLengthM_[2] = {2 * TrackHalfLengthM, 2 * TrackHalfLengthM};
   PowerPoint powerHistory_[Role == 2 ? 1 : PowerCapacity]{};
   uint32_t powerEnd_ = 0;
   uint16_t powerSeq_[2]{};
   bool remoteHandshake_ = false;
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
+  bool otaReady_ = false;
 };
 
 template<int Role, bool UseIna226> inline Firmware<Role, UseIna226> instance;

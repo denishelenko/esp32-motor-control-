@@ -42,6 +42,8 @@ constexpr uint16_t MinServoDwellMs = 100, MaxServoDwellMs = 10000;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
 constexpr float MotorOverCurrentTripA = 5.4f; // Total current through this INA226, not per motor.
+constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f;
+constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentAlertMs = 50000;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
 constexpr uint16_t EmptyMv = 10000, FullMv = 12400;
@@ -50,12 +52,18 @@ constexpr uint16_t RecoveryMv = CutoffMv + 260;
 constexpr uint8_t Channel = 6;
 constexpr char HOME_WIFI_SSID[] = "";
 constexpr char HOME_WIFI_PASSWORD[] = "";
+#if __has_include("ota_settings.local.h")
+#include "ota_settings.local.h"
+#else
+constexpr char OtaPassword[] = ""; // OTA stays disabled until the local password is set.
+#endif
 constexpr char SSID[] = "Motor-Control";
 constexpr char Password[] = "motor8266";
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {};
 constexpr uint8_t RemoteMac[6] = {};
 constexpr float TrackHalfLengthM = 9.5f;
+constexpr float MinTrackLengthM = 1.0f, MaxTrackLengthM = 100.0f;
 constexpr float OuterWheelLimitM = 9.5f;
 constexpr float SharedCableM = 2 * TrackHalfLengthM;
 constexpr float SharedEdgeReserveM = 0.5f;

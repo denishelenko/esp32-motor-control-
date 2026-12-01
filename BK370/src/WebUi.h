@@ -22,7 +22,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .servoPanel{display:flex;flex-direction:column;align-items:stretch;padding:8px 6px}
 .servoButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .servoButtons button{width:100%;min-height:68px;font-size:1.05rem;padding:8px 3px}
-.servoArc{display:grid;justify-items:center;gap:3px;margin-top:4px;color:var(--muted);font-size:.75rem}.servoArc svg{width:min(192px,100%);height:auto;pointer-events:none}.servoArcTrack{fill:none;stroke:var(--mid);stroke-width:5}.servoArcRange{fill:none;stroke:#F28C28;stroke-width:6}.servoArc circle{stroke:var(--ink);stroke-width:2}.servoArc #servoCloseMarker{fill:#fff}.servoArc #servoOpenMarker{fill:var(--accent)}.servoArc text{fill:var(--muted);font-size:10px;font-weight:700}.servoArc #servoZeroPreview{fill:var(--paper);font-size:9px}.servoArc input{width:100%;accent-color:var(--accent)}.servoArc output{color:var(--paper);font-weight:750}
+.servoArc{display:block;width:100%;margin-top:4px;color:var(--muted);font-size:.75rem}.servoArc svg{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair;border-radius:10px}.servoArc svg:focus-visible{outline:2px solid var(--paper);outline-offset:2px}.servoArcTrack{fill:none;stroke:var(--mid);stroke-width:5;stroke-linecap:round}.servoArcRange{fill:none;stroke:#F28C28;stroke-width:7;stroke-linecap:round}.servoArc circle{stroke:var(--ink);stroke-width:2}.servoArc #servoCloseMarker{fill:#fff}.servoArc #servoOpenMarker{fill:#F28C28}.servoArc text{fill:var(--muted);font-size:10px;font-weight:700;pointer-events:none}.servoArc .servoValue{fill:var(--paper);font-size:10px}.servoArc .servoValue.secondary{fill:var(--muted)}
 .servoVisual,.servoState{display:none}
 .calibrationPanel{margin-top:14px;padding:11px;border:1px solid var(--line);border-radius:12px}.calibrationPanel p{margin:0 0 9px;color:var(--muted);font-size:.76rem;line-height:1.4}.calibrationPanel .testRow{display:flex;gap:8px;margin:8px 0}.calibrationPanel button{flex:1;min-height:42px;border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);font-weight:750}
 .telemetry{font-size:.8rem;color:var(--muted);padding:.6rem 0;line-height:1.45}.telemetry button{margin:.4rem 0}[hidden]{display:none!important}
@@ -51,10 +51,10 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .pwmLimitRow input{flex:1;min-width:7rem;min-height:44px}
 #speedControls[hidden],#speedPresets[hidden],#pwmLimitRow[hidden]{display:none}
 .tick.metre{height:11px}
-#rampSettings,#servoTimingSettings{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
-#rampSettings label,#servoTimingSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
-#rampSettings input,#servoTimingSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
-#rampStatus,#servoTimingStatus{margin:.5rem 0 0}
+#rampSettings,#servoTimingSettings,#trackSettings,#currentLimitSettings{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+#rampSettings label,#servoTimingSettings label,#trackSettings label,#currentLimitSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
+#rampSettings input,#servoTimingSettings input,#trackSettings input,#currentLimitSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
+#rampStatus,#servoTimingStatus,#trackStatus,#currentLimitStatus{margin:.5rem 0 0}
 @media(max-width:520px){.ticks .wideTickLabel{display:none}}
 @media(min-width:521px){.ticks .narrowTickLabel{display:none}}
 .logLink{color:var(--paper);font-size:.85rem}
@@ -68,7 +68,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedPresets" class="speed" role="group" aria-label="Максимальна швидкість у кілометрах за годину" hidden><button type="button" data-speed="5">5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
 <label id="pwmLimitRow" class="pwmLimitRow">ШІМ <input id="pwmLimit" type="range" min="1" max="100" step="1" value="35"><output id="pwmValue" for="pwmLimit">35%</output></label>
 </div><button id="stop" class="stop">СТАРТ</button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
-<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 130" role="img" aria-label="Півколо кутів серво від 0 до 180 градусів"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange"/><circle id="servoCloseMarker" r="7"/><circle id="servoOpenMarker" r="6"/><text x="9" y="128">0°</text><text x="8" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="168" y="128">180°</text><text id="servoZeroPreview" x="30" y="120">0 → 0°</text></svg><label for="servoClosed">Нуль / закрито: <output id="servoClosedValue">0°</output></label><input id="servoClosed" type="range" min="0" max="90" step="1" value="0"><div>Відкрито: <output id="servoOpen">90°</output> (+90°)</div></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
+<div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 170" role="slider" tabindex="0" aria-label="Нуль серво від 0 до 90 градусів" aria-valuemin="0" aria-valuemax="90" aria-valuenow="0"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange" d="M 16 116 A 84 84 0 0 1 100 32"/><circle id="servoCloseMarker" r="8" cx="16" cy="116"/><circle id="servoOpenMarker" r="7" cx="100" cy="32"/><text x="7" y="132">0°</text><text x="7" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="165" y="132">180°</text><text class="servoValue" x="100" y="88" text-anchor="middle">Нуль / закрито: <tspan id="servoClosedValue">0°</tspan></text><text class="servoValue secondary" x="100" y="103" text-anchor="middle">Відкрито: <tspan id="servoOpen">90°</tspan></text></svg></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="rampPanel" class="calibrationPanel"><p>ШІМ на початку й наприкінці руху</p><form id="rampSettings">
 <label>Початок руху, %<input id="startPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
 <label>Кінець руху, %<input id="finishPwm" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="M1 / M2" required></label>
@@ -78,6 +78,12 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <label>Відкрито, с<input id="servoOpenSeconds" type="number" min="0.1" max="10" step="0.1" inputmode="decimal" required></label>
 <label>Закрито, с<input id="servoClosedSeconds" type="number" min="0.1" max="10" step="0.1" inputmode="decimal" required></label>
 <button id="applyServoTiming" type="submit">Застосувати</button></form><p id="servoTimingStatus" role="status"></p></section>
+<section id="trackSettingsPanel" class="calibrationPanel"><p>Загальна довжина троса · вибрана каретка</p><form id="trackSettings">
+<label>Довжина, м<input id="trackLength" type="number" min="1" max="100" step="0.1" inputmode="decimal" value="19.0" required></label>
+<button id="applyTrackLength" type="submit">Застосувати</button></form><p id="trackStatus" role="status">Стандартна довжина: 19,0 м. Після зміни повторно позначте центр.</p></section>
+<section id="currentLimitPanel" class="calibrationPanel" hidden><p>Захист за струмом INA226 · вибрана каретка</p><form id="currentLimitSettings">
+<label>Поріг, А<input id="currentLimit" type="number" min="0.5" max="8" step="0.1" inputmode="decimal" value="5.4" required></label>
+<button id="applyCurrentLimit" type="submit">Застосувати</button></form><p id="currentLimitStatus" role="status">Стандартний поріг: 5,4 А. Діє до перезавантаження.</p></section>
 <section class="calibrationPanel"><p>Перевірка підсвітки</p><div class="testRow"><button data-light="red">Червоний</button><button data-light="green">Зелений</button><button data-light="mosfet">Строб 12 В</button></div><p id="lightStatus" role="status">Кожен тест блимає 3 секунди.</p></section></details>
 </main><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку</strong></div><script>
 (()=>{
@@ -91,9 +97,9 @@ carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каре
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false;
 let ws,selected=1,linked=false,drag=false,jogTimer,jogPointer=null,state=[];
-const lastSpeedPreset=[5,5], rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null];
+const lastSpeedPreset=[5,5], rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null], trackDraft=[null,null], currentLimitDraft=[null,null], trackLengths=[19,19];
 const rampFields=["startPwm","finishPwm","finalPwmRampCm"];
-let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
+let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,compiledLimit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="";
 $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
@@ -102,13 +108,24 @@ const active=()=>state[selected-1]||{position:0,target:0,speed:0,maxPwm:30,progr
 function arcPoint(degrees){const radians=Math.PI*(1-degrees/180);return {x:100+84*Math.cos(radians),y:116-84*Math.sin(radians)}}
 function showServoAngles(){
  const close=Number(servoDraft[selected-1]??active().servoClosed)||0,open=close+90;
- $("servoClosed").value=close;$("servoClosedValue").value=close+"°";$("servoOpen").value=open+"°";
+ $("servoClosedValue").textContent=close+"°";$("servoOpen").textContent=open+"°";
  const a=arcPoint(close),b=arcPoint(open);
  $("servoCloseMarker").setAttribute("cx",a.x);$("servoCloseMarker").setAttribute("cy",a.y);
  $("servoOpenMarker").setAttribute("cx",b.x);$("servoOpenMarker").setAttribute("cy",b.y);
- $("servoZeroPreview").setAttribute("x",a.x+14);$("servoZeroPreview").setAttribute("y",a.y+4);
- $("servoZeroPreview").textContent=`0 → ${close}°`;
  $("servoArcRange").setAttribute("d",`M ${a.x} ${a.y} A 84 84 0 0 1 ${b.x} ${b.y}`);
+ $("servoArc").setAttribute("aria-valuenow",close);
+ $("servoArc").setAttribute("aria-valuetext",`Нуль серво ${close} градусів`);
+}
+function selectTrackGeometry(){
+ if(shared)return;
+ const total=Number(trackDraft[selected-1]?.metres??trackLengths[selected-1]);
+ if(!Number.isFinite(total))return;
+ rail=total/2;limit=Math.max(0,rail-wheelbase/2);geometry="";
+ const scale=Math.max(.05,limit/Math.max(.001,compiledLimit));
+ const metres=value=>(value*scale).toFixed(value*scale<1?1:0);
+ document.querySelector('[data-program="2"] small').textContent=`від центра, розмах ${metres(2)}–${metres(4)}–${metres(6)} м і назад`;
+ document.querySelector('[data-program="3"] small').textContent=`переходи ${metres(6)}–${metres(14)} м у межах троса`;
+ document.querySelector('[data-program="4"] small').textContent=`довгі переходи від ${metres(4)} м`;
 }
 function readServoAngles(){
  const close=Number(servoDraft[selected-1]??active().servoClosed)||0;
@@ -209,6 +226,27 @@ function redraw(){
  $("servoTimingStatus").textContent=!c.online?"Каретка офлайн.":pendingTiming?
    (pendingTiming.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
    "Діє на вибраній каретці до перезавантаження.";
+ const pendingTrack=trackDraft[selected-1];
+ if(pendingTrack&&Math.abs(pendingTrack.metres-trackLengths[selected-1])<.001)trackDraft[selected-1]=null;
+ const currentTrack=trackDraft[selected-1];
+ $("trackSettingsPanel").hidden=gan||shared;
+ $("applyTrackLength").disabled=!c.online||gan||shared||c.moving;
+ $("trackLength").disabled=$("applyTrackLength").disabled;
+ if(document.activeElement!==$("trackLength"))$("trackLength").value=Number(currentTrack?.metres??trackLengths[selected-1]).toFixed(1);
+ $("trackStatus").textContent=!c.online?"Каретка офлайн.":c.moving?"Спочатку зупиніть каретку.":currentTrack?
+   (currentTrack.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
+   `Стандартна довжина: ${trackLengths[selected-1].toFixed(1)} м. Межі та режими масштабуються автоматично.`;
+ const draftLimit=currentLimitDraft[selected-1];
+ if(draftLimit&&Math.abs(draftLimit.amps-Number(c.currentLimitA))<.001)currentLimitDraft[selected-1]=null;
+ const pendingLimit=currentLimitDraft[selected-1];
+ $("currentLimitPanel").hidden=!c.hasIna226||gan;
+ $("applyCurrentLimit").disabled=!c.online||!c.hasIna226||c.moving||c.servoEnabled||c.locked;
+ $("currentLimit").disabled=$("applyCurrentLimit").disabled;
+ if(document.activeElement!==$("currentLimit"))$("currentLimit").value=Number(pendingLimit?.amps??c.currentLimitA??5.4).toFixed(1);
+ $("currentLimitStatus").textContent=!c.online?"Каретка офлайн.":c.moving||c.servoEnabled?"Спочатку зупиніть мотори й серво.":c.locked?"Дочекайтеся зняття блокування.":pendingLimit?
+   (pendingLimit.sent?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
+   "Поріг для вибраної каретки діє до перезавантаження.";
+ selectTrackGeometry();
  const ganLimit=Number(c.estimatedTravelLimit)||0;
  drawRail();
  if(!shared){
@@ -279,14 +317,22 @@ function redraw(){
    c.moving||c.servoEnabled?"Зупини рух і вимкни серво, щоб перевірити підсвітку.":"";
  $("lightStatus").textContent=lightBlock||(lightNames[c.lightTest]?lightNames[c.lightTest]+" блимає…":"Кожен тест блимає 3 секунди.");
  all("[data-light]").forEach(button=>button.disabled=Boolean(lightBlock));
- const faults=state.flatMap((item,i)=>item.online&&item.fault?
-   [(single?"":"Каретка "+(i+1)+" · ")+(item.faultMotor?"M"+item.faultMotor+" · ":"")+item.fault]:[]);
+ const faults=state.flatMap((item,i)=>{
+  if(!item.online)return [];
+  const prefix=single?"":"Каретка "+(i+1)+" · ";
+  const alerts=[];
+  if(item.fault)alerts.push(prefix+(item.faultMotor?"M"+item.faultMotor+" · ":"")+item.fault);
+  if(Number(item.tripAmps)>0)alerts.push(prefix+"Струм "+Number(item.tripAmps).toFixed(2)+" А перевищував встановлений поріг. Рух зупинено."+
+    (item.overCurrent?" Дочекайтеся нормального струму.":" Нова команда доступна; перевірте навантаження."));
+  if(item.locked&&!item.overCurrent)alerts.push(prefix+"Низька напруга батареї. Зарядіть її та скиньте блокування.");
+  return alerts;
+ });
  const message=faults.join("\n");
  if($("driveFault").textContent!==message)$("driveFault").textContent=message;
  $("driveFault").hidden=!faults.length;
- $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · струм "+Number(c.tripAmps||0).toFixed(2)+" А перевищив 5,4 А. Перевірте навантаження перед скиданням.":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
- $("batteryReset").hidden=c.hasIna226===false||!c.locked;
- $("batteryReset").textContent=c.overCurrent?"Скинути захист після перевірки струму":"Скинути блокування після заряджання";
+ $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · перевищено поріг струму "+Number(c.currentLimitA||5.4).toFixed(1)+" А. Автоматичне відновлення після 1 с за нормального струму.":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
+ $("batteryReset").hidden=!c.fault&&(!c.locked||c.overCurrent);
+ $("batteryReset").textContent=c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
@@ -314,10 +360,11 @@ function redraw(){
 }
 function setState(s){
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
+ if(Array.isArray(s.trackLengths))for(let i=0;i<2;i++)if(Number.isFinite(Number(s.trackLengths[i])))trackLengths[i]=Number(s.trackLengths[i]);
  state.forEach((c,i)=>{if(servoDraft[i]===null&&c.online)servoDraft[i]=Math.max(0,Math.min(90,Number(c.servoClosed)||0))});
  showServoAngles();
  if(Number.isFinite(s.railM))rail=s.railM;
- if(Number.isFinite(s.limitM))limit=s.limitM;
+ if(Number.isFinite(s.limitM)){limit=s.limitM;compiledLimit=s.limitM;}
  if(Number.isFinite(s.wheelbaseM))wheelbase=s.wheelbaseM;
  if(shared&&Number.isFinite(s.outerM)&&Number.isFinite(s.innerM)){outer=s.outerM;inner=s.innerM;}
  const nodeConnected=!!s.nodeOnline;
@@ -374,6 +421,22 @@ $("servoTimingSettings").onsubmit=event=>{
  servoTimingDraft[selected-1]={...timing,sent:true};
  send({type:"servo_timing",...timing});
 };
+$("trackLength").oninput=()=>{trackDraft[selected-1]={metres:$("trackLength").valueAsNumber};selectTrackGeometry();drawRail()};
+$("trackSettings").onsubmit=event=>{
+ event.preventDefault();
+ if(!event.currentTarget.checkValidity())return;
+ const metres=$("trackLength").valueAsNumber;
+ trackDraft[selected-1]={metres,sent:true};
+ send({type:"track_length",metres});
+};
+$("currentLimit").oninput=()=>{currentLimitDraft[selected-1]={amps:$("currentLimit").valueAsNumber}};
+$("currentLimitSettings").onsubmit=event=>{
+ event.preventDefault();
+ if(!event.currentTarget.checkValidity())return;
+ const amps=$("currentLimit").valueAsNumber;
+ currentLimitDraft[selected-1]={amps,sent:true};
+ send({type:"current_limit",amps});
+};
 $("target").onpointerdown=()=>drag=true;
 $("target").onpointercancel=()=>{drag=false;redraw()};
 $("target").oninput=()=>$("targetDot").style.left=targetPct(+$("target").value);
@@ -385,8 +448,51 @@ all("[data-light]").forEach(b=>b.onclick=()=>send({type:"light_test",output:b.da
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("zero").onclick=()=>send({type:"zero"});
 all("[data-program]").forEach(b=>b.onclick=()=>{const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
-$("servoClosed").oninput=()=>{servoDraft[selected-1]=$("servoClosed").valueAsNumber;showServoAngles();previewServoZero()};
-$("servoClosed").onchange=()=>previewServoZero(true);
+function setServoZero(value,force=false){
+ servoDraft[selected-1]=Math.max(0,Math.min(90,Math.round(Number(value)||0)));
+ showServoAngles();previewServoZero(force);
+}
+function setServoZeroFromArc(event){
+ const bounds=$("servoArc").getBoundingClientRect();
+ const x=Math.max(0,Math.min(200,(event.clientX-bounds.left)*200/bounds.width));
+ const rawY=Math.max(0,Math.min(170,(event.clientY-bounds.top)*170/bounds.height));
+ // Project below the arc onto its baseline so dragging under 0° stays at 0°.
+ const y=Math.min(rawY,116);
+ const angle=180-Math.atan2(116-y,x-100)*180/Math.PI;
+ setServoZero(angle);
+}
+function finishServoArc(event){
+ const arc=$("servoArc");
+ if(arc.hasPointerCapture(event.pointerId))arc.releasePointerCapture(event.pointerId);
+ previewServoZero(true);
+}
+$("servoArc").onpointerdown=event=>{
+ if(event.button!==undefined&&event.button!==0)return;
+ const bounds=$("servoArc").getBoundingClientRect();
+ const x=(event.clientX-bounds.left)*200/bounds.width;
+ const y=(event.clientY-bounds.top)*170/bounds.height;
+ const close=Number(servoDraft[selected-1]??active().servoClosed)||0;
+ const point=arcPoint(close);
+ const nearWhite=Math.hypot(x-point.x,y-point.y)<=30;
+ const belowZero=x<=55&&y>=95;
+ if(!nearWhite&&!belowZero)return;
+ event.preventDefault();
+ $("servoArc").setPointerCapture(event.pointerId);
+ setServoZeroFromArc(event);
+};
+$("servoArc").onpointermove=event=>{if($("servoArc").hasPointerCapture(event.pointerId))setServoZeroFromArc(event)};
+$("servoArc").onpointerup=finishServoArc;
+$("servoArc").onpointercancel=finishServoArc;
+$("servoArc").onkeydown=event=>{
+ const current=Number(servoDraft[selected-1]??active().servoClosed)||0;
+ let next=current;
+ if(event.key==="ArrowLeft"||event.key==="ArrowDown")next--;
+ else if(event.key==="ArrowRight"||event.key==="ArrowUp")next++;
+ else if(event.key==="Home")next=0;
+ else if(event.key==="End")next=90;
+ else return;
+ event.preventDefault();setServoZero(next,true);
+};
 $("servoOff").onclick=()=>sendServo(false);
 $("servoOn").onclick=()=>sendServo(true);
 function stopJog(event){

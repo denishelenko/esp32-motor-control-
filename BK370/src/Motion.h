@@ -5,7 +5,7 @@
 namespace bk370 {
 enum class Direction : int8_t { Left = -1, Right = 1 };
 enum class Mode : uint8_t { Idle, Target, Program, Jog, Timed, Survey, Park };
-enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, RampPwm, ServoTiming };
+enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, RampPwm, ServoTiming, TrackLength, CurrentLimit };
 enum class LightTest : uint8_t { Off, Red, Green, Strobe };
 struct Command {
   Op op = Op::Idle;
@@ -17,9 +17,9 @@ struct Command {
   float metres = 0;
 };
 
-inline float nextProgramTarget(uint8_t program, float position, float low, float high) {
+inline float nextProgramTarget(uint8_t program, float position, float low, float high, float distanceScale) {
   if (program == 1) return position >= high - 0.1f ? low : high;
-  const float distance = program == 3 ? random(60, 141) / 10.0f : random(40, 71) / 10.0f;
+  const float distance = (program == 3 ? random(60, 141) / 10.0f : random(40, 71) / 10.0f) * distanceScale;
   float step = random(2) ? distance : -distance;
   if (position + step < low || position + step > high) step = -step;
   // A 14 m manoeuvre may not fit from the centre; use the available rail on that side.
@@ -121,6 +121,19 @@ class MotorGroup {
     finalPwmRampCm = rampCm;
     return true;
   }
+  bool setTrackLength(float totalMetres) {
+    if (side_ || mode != Mode::Idle || !isfinite(totalMetres) ||
+        totalMetres < MinTrackLengthM || totalMetres > MaxTrackLengthM) return false;
+    const float centreLimit = totalMetres * 0.5f - HalfWheelbaseM;
+    if (centreLimit <= 0 || (centered && (wheelPosition(false) < -totalMetres * 0.5f ||
+        wheelPosition(true) > totalMetres * 0.5f))) return false;
+    low_ = -centreLimit;
+    high_ = centreLimit;
+    target = constrain(target, low_, high_);
+    log("TRACK", "total=%.3f m centre limits=%+.3f..%+.3f m", totalMetres, low_, high_);
+    return true;
+  }
+  float trackLength() const { return side_ ? SharedCableM : (high_ - low_) + WheelbaseMm / 1000.0f; }
   uint8_t startPwm = 0, finishPwm = 0;  // Zero uses each motor's compiled calibration.
   uint8_t finalPwmRampCm = DefaultFinalPwmRampCm;
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
@@ -168,7 +181,45 @@ class MotorGroup {
     referenceM_ = side_ * SharedOuterM;
     position = target = referenceM_;
     stopPending_ = false;
+    if (fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun) {
+      log("FAULT", "reference reset cleared %s", motorFaultMessage(fault));
+      fault = MotorFault::None;
+      faultMotor = 0;
+    }
     log("ENCODER", "reference established at %.3f m; M1=0 M2=0", referenceM_);
+    return true;
+  }
+  bool resetFault(uint32_t now) {
+    if (!faulted()) return true;
+    if (mode != Mode::Idle || now - faultAt_ < 500 || !wheelsQuiet(now, 350) || !hardwareReady_) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+      int64_t current;
+      if (!encoder_[i].read(current)) return false;
+      count[i] = current;
+    }
+    encodersReady = true;
+    if (fault == MotorFault::WheelMismatch && centered &&
+        fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
+              float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) return false;
+    if (fault == MotorFault::TrackOverrun && centered &&
+        (wheelPosition(false) + HalfWheelbaseM < low_ ||
+         wheelPosition(true) - HalfWheelbaseM > high_)) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+      if (pwmReady_[i]) continue;
+      const auto &cfg = settings_[i];
+      const bool a = ledcAttachChannel(cfg.pwmA, 1000, 10, i * 2);
+      const bool b = ledcAttachChannel(cfg.pwmB, 1000, 10, i * 2 + 1);
+      pwmReady_[i] = a && b && ledcWrite(cfg.pwmA, 0) && ledcWrite(cfg.pwmB, 0);
+      if (!pwmReady_[i]) {
+        if (a) ledcDetach(cfg.pwmA);
+        if (b) ledcDetach(cfg.pwmB);
+        return false;
+      }
+    }
+    log("FAULT", "cleared %s after motor outputs and encoders became quiet", motorFaultMessage(fault));
+    fault = MotorFault::None;
+    faultMotor = 0;
+    wheelBalance_.reset();
     return true;
   }
   void setSpeed(uint8_t kmh) {
@@ -200,7 +251,8 @@ class MotorGroup {
     if (id == 2) {
       ladderCenterM_ = (low_ + high_) * 0.5f;
       ladderMaxRadiusM_ = min(ladderCenterM_ - low_, high_ - ladderCenterM_);
-      ladderMaxLevel_ = uint16_t(ceilf(ladderMaxRadiusM_ / 2.0f) - 1.0f);
+      ladderStepM_ = 2.0f * distanceScale();
+      ladderMaxLevel_ = uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
       ladderLevel_ = 0;
       ladderAscending_ = true;
       ladderNextRight_ = false;
@@ -252,6 +304,7 @@ class MotorGroup {
       if (count[i] != current) lastEncoderChange_ = now;
       count[i] = current;
     }
+    encodersReady = true;
     const uint32_t sampleMs = now - sampledAt_;
     const bool freshSpeed = sampleMs >= 50;
     if (freshSpeed) {
@@ -513,6 +566,7 @@ class MotorGroup {
     if (faulted()) return;
     fault = reason;
     faultMotor = motor;
+    faultAt_ = millis();
     log("FAULT", "motor=%u %s", motor, motorFaultMessage(reason));
   }
   bool start(Mode modeWanted, Direction direction, uint32_t now, uint32_t duration = 0) {
@@ -550,9 +604,9 @@ class MotorGroup {
     return true;
   }
   float nextTarget() {
-    if (program != 2) return nextProgramTarget(program, position, low_, high_);
+    if (program != 2) return nextProgramTarget(program, position, low_, high_, distanceScale());
     if (ladderCentering_) ladderCentering_ = false;
-    const float radius = min(ladderMaxRadiusM_, 2.0f * (ladderLevel_ + 1));
+    const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
     const float mark = ladderCenterM_ + (ladderNextRight_ ? radius : -radius);
     if (ladderNextRight_) {
       if (ladderAscending_) {
@@ -564,6 +618,7 @@ class MotorGroup {
     ladderNextRight_ = !ladderNextRight_;
     return mark;
   }
+  float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
   void write(unsigned i, int val, uint32_t now) {
     if (!pwmReady_[i] || val == applied[i]) return;
     const auto &cfg = settings_[i];
@@ -588,6 +643,7 @@ class MotorGroup {
     applied[i] = val;
   }
   uint8_t parkCorrections_ = 0;
+  uint32_t faultAt_ = 0;
   bool stopPending_ = false;
   uint32_t stopAt_ = 0;
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
@@ -595,7 +651,7 @@ class MotorGroup {
   int side_ = 0;
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, referenceM_ = 0;
-  float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0;
+  float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0, ladderStepM_ = 2.0f;
   uint16_t ladderLevel_ = 0, ladderMaxLevel_ = 0;
   bool ladderCentering_ = false, ladderAscending_ = true, ladderNextRight_ = false;
   float segmentStartM_ = 0, segmentLength_ = 0, speedSampleSeconds_ = 0;
@@ -628,7 +684,7 @@ struct Status {
   float amps = 0;
   InaPeaks inaPeaks;
   bool currentValid = false, hasIna226 = false, overCurrent = false;
-  float tripAmps = 0;
+  float tripAmps = 0, currentLimitA = MotorOverCurrentTripA;
   uint32_t remainingMs = 0;
   Mode mode = Mode::Idle;
   LightTest lightTest = LightTest::Off;
@@ -675,11 +731,19 @@ class Carriage {
     if (cmd.op == Op::Zero) return motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (cmd.op == Op::Reset) {
-      if constexpr (UseIna226) return battery.reset(now);
-      return false;
+      if constexpr (UseIna226) {
+        if ((battery.locked || battery.overCurrent) && !battery.reset(now)) return false;
+      }
+      return motors.resetFault(now);
     }
     if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
     if (cmd.op == Op::RampPwm) return motors.setRampPwm(cmd.value, cmd.duration, cmd.metres);
+    if (cmd.op == Op::TrackLength) return motors.setTrackLength(cmd.metres);
+    if (cmd.op == Op::CurrentLimit) {
+      if constexpr (UseIna226) return motors.mode == Mode::Idle && !servo.enabled &&
+          battery.setOverCurrentLimit(cmd.metres);
+      return false;
+    }
     if (cmd.op == Op::ServoTiming) return servo.setCycleTiming(uint16_t(cmd.servoOpenTicks) * 100,
         uint16_t(cmd.servoClosedTicks) * 100);
     if (cmd.op == Op::Speed) { motors.setSpeed(cmd.speed); return true; }
@@ -769,6 +833,7 @@ class Carriage {
       s.locked = battery.locked;
       s.overCurrent = battery.overCurrent;
       s.tripAmps = battery.tripAmps;
+      s.currentLimitA = battery.overCurrentLimit();
     }
     s.mode = motors.mode; s.speed = motors.speed; s.program = motors.program;
     s.remainingMs = motors.remainingMs(now);
@@ -783,6 +848,7 @@ class Carriage {
     s.centered = motors.centered; s.calibrated = motors.calibrated();
     return s;
   }
+  float trackLength() const { return motors.trackLength(); }
  private:
   bool powerAllowed(uint32_t now) const {
     if constexpr (UseIna226) return battery.allowed(now);

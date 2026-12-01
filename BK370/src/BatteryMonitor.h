@@ -20,6 +20,15 @@ class BatteryMonitor {
   bool valid = false, locked = false, currentValid = false, overCurrent = false;
   float amps = 0, tripAmps = 0;
   InaPeaks peaks;
+  float overCurrentLimit() const { return limitMilliamp_.load(std::memory_order_acquire) / 1000.0f; }
+  bool setOverCurrentLimit(float amps) {
+    if (!isfinite(amps) || amps < MinMotorOverCurrentTripA || amps > MaxMotorOverCurrentTripA ||
+        locked || overCurrent) return false;
+    const uint16_t milliamps = uint16_t(lroundf(amps * 1000.0f));
+    limitMilliamp_.store(milliamps, std::memory_order_release);
+    log("POWER", "INA226 current limit set to %.2f A (until reboot)", milliamps / 1000.0f);
+    return true;
+  }
   void begin() {
     if (!Wire.begin(SdaPin, SclPin, 100000)) return;
     Wire.setTimeOut(4);
@@ -45,10 +54,20 @@ class BatteryMonitor {
   void tick(uint32_t now) {
     if (currentTrip_.load(std::memory_order_acquire) && !overCurrent) {
       overCurrent = locked = true;
+      trippedAt_ = alertAt_ = now;
       tripAmps = tripMilliamp_.load(std::memory_order_relaxed) / 1000.0f;
-      log("POWER", "INA226 overcurrent %.3f A > %.1f A; motors and servo stopped, reset required",
-          tripAmps, MotorOverCurrentTripA);
+      log("POWER", "INA226 overcurrent %.3f A > %.1f A for 500 ms; motors and servo stopped",
+          tripAmps, overCurrentLimit());
     }
+    if (overCurrent && now - trippedAt_ >= OverCurrentHoldMs &&
+        !currentTrip_.load(std::memory_order_acquire) &&
+        !currentOverLimit_.load(std::memory_order_acquire) && valid && currentValid &&
+        now - freshAt_ <= 750) {
+      overCurrent = false;
+      locked = voltageLocked_;
+      log("POWER", "INA226 current below %.2f A; one-second hold ended, ready for a new command", overCurrentLimit());
+    }
+    if (tripAmps > 0 && !overCurrent && now - alertAt_ >= OverCurrentAlertMs) tripAmps = 0;
     if (now - readAt_ < 100) return;
     readAt_ = now;
     portENTER_CRITICAL(&sampleLock_);
@@ -72,7 +91,7 @@ class BatteryMonitor {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
       freshAt_ = now;
       if (InaMeasuresBatteryFeed && millivolts <= CutoffMv) {
-        if (++lowSamples_ >= 3) { locked = true; lowSamples_ = 3; }
+        if (++lowSamples_ >= 3) { voltageLocked_ = locked = true; lowSamples_ = 3; }
       } else {
         lowSamples_ = 0;
       }
@@ -81,10 +100,18 @@ class BatteryMonitor {
     }
   }
   bool reset(uint32_t now) {
-    if (!InaMeasuresBatteryFeed || !valid || now - freshAt_ > 750 || millivolts < RecoveryMv) return false;
+    if (!valid || now - freshAt_ > 750 || !currentValid ||
+        currentTrip_.load(std::memory_order_acquire) ||
+        currentOverLimit_.load(std::memory_order_acquire) ||
+        (overCurrent && now - trippedAt_ < OverCurrentHoldMs) ||
+        (voltageLocked_ && (!InaMeasuresBatteryFeed || millivolts < RecoveryMv))) return false;
+    voltageLocked_ = false;
     locked = false;
     overCurrent = false;
-    tripAmps = 0;
+    if (!tripAmps || now - alertAt_ >= OverCurrentAlertMs) {
+      tripAmps = 0;
+      alertAt_ = 0;
+    }
     currentTrip_.store(false, std::memory_order_release);
     lowSamples_ = 0;
     log("POWER", "INA226 protection reset");
@@ -116,12 +143,24 @@ class BatteryMonitor {
       const bool shuntValid = busValid && ShuntOhms > 0 && readRegister(1, shunt);
       const bool clipped = shuntValid && (shunt == 0x7fff || shunt == 0x8000);
       const float current = shuntValid ? int16_t(shunt) * 0.0000025f / ShuntOhms : 0;
-      if (shuntValid && fabsf(current) > MotorOverCurrentTripA &&
-          !currentTrip_.load(std::memory_order_relaxed)) {
-        tripMilliamp_.store(uint16_t(fabsf(current) * 1000.0f + 0.5f), std::memory_order_relaxed);
-        currentTrip_.store(true, std::memory_order_release);
-      }
       const uint32_t now = millis();
+      const uint16_t limit = limitMilliamp_.load(std::memory_order_acquire);
+      const bool above = shuntValid && (clipped || fabsf(current) * 1000.0f > limit);
+      currentOverLimit_.store(!shuntValid || above, std::memory_order_release);
+      if (above) {
+        belowSince_ = 0;
+        if (!aboveSince_) aboveSince_ = now;
+        if (now - aboveSince_ >= 500 && !currentTrip_.load(std::memory_order_relaxed)) {
+          tripMilliamp_.store(uint16_t(fabsf(current) * 1000.0f + 0.5f), std::memory_order_relaxed);
+          currentTrip_.store(true, std::memory_order_release);
+        }
+      } else {
+        aboveSince_ = 0;
+        if (shuntValid && !clipped && currentTrip_.load(std::memory_order_relaxed)) {
+          if (!belowSince_) belowSince_ = now;
+          if (now - belowSince_ >= 500) currentTrip_.store(false, std::memory_order_release);
+        } else belowSince_ = 0;
+      }
       portENTER_CRITICAL(&sampleLock_);
       if (busValid) {
         batch_.busRaw = bus;
@@ -168,9 +207,13 @@ class BatteryMonitor {
   float startPeak_ = 0;
   uint32_t startAt_ = 0, lastPwmAt_ = 0;
   bool seenPwm_ = false, capturingStart_ = false, startValid_ = false, startClipped_ = false;
-  uint32_t readAt_ = 0, freshAt_ = 0;
+  uint32_t readAt_ = 0, freshAt_ = 0, trippedAt_ = 0, alertAt_ = 0;
+  uint32_t aboveSince_ = 0, belowSince_ = 0;
   uint8_t lowSamples_ = 0;
+  bool voltageLocked_ = false;
   std::atomic<bool> currentTrip_{false};
+  std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};
+  std::atomic<uint16_t> limitMilliamp_{uint16_t(MotorOverCurrentTripA * 1000.0f + 0.5f)};
 };
 }
