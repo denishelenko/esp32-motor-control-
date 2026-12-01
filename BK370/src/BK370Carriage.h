@@ -11,6 +11,12 @@
 #include "Motion.h"
 #include "WebUi.h"
 #include "LogPage.h"
+#ifndef BK370_HOME_WIFI_SSID
+#define BK370_HOME_WIFI_SSID ""
+#endif
+#ifndef BK370_HOME_WIFI_PASSWORD
+#define BK370_HOME_WIFI_PASSWORD ""
+#endif
 #ifdef BK_MIXED_GAN
 #include <PairSettings.h>
 #if BK_ROLE == 2
@@ -39,8 +45,8 @@ constexpr auto &StationSsid = pair::WifiSsid;
 constexpr auto &StationPassword = pair::WifiPassword;
 #else
 constexpr bool MixedGan = false;
-constexpr auto &StationSsid = HOME_WIFI_SSID;
-constexpr auto &StationPassword = HOME_WIFI_PASSWORD;
+constexpr const char *StationSsid = BK370_HOME_WIFI_SSID;
+constexpr const char *StationPassword = BK370_HOME_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
 constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0);
@@ -75,7 +81,7 @@ class Firmware {
       WiFi.setAutoReconnect(true);
       if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
       else log("WIFI", "%s", MixedGan ? "set WifiSsid and WifiPassword in PairSettings.h" :
-          "set HOME_WIFI_SSID and HOME_WIFI_PASSWORD in Settings.h");
+          "set BK370_HOME_WIFI_SSID and BK370_HOME_WIFI_PASSWORD at the top of this sketch");
     } else {
       // AP profiles keep STA enabled for ESP-NOW, but must not reuse saved home credentials.
       WiFi.setAutoReconnect(false);
@@ -181,7 +187,7 @@ class Firmware {
  private:
   bool networkReady() const { return !HomeWifi || WiFi.status() == WL_CONNECTED; }
   void startMdns() {
-    const char *host = HomeWifi ? (Role == 2 ? RemoteHostName : MainHostName) : SiteHostName;
+    const char *host = HomeWifi && Role == 2 ? RemoteHostName : SiteHostName;
     if (!MDNS.begin(host)) {
       log("WIFI", "mDNS failed for %s.local; use the IP address", host);
       return;
@@ -192,8 +198,8 @@ class Firmware {
         mdns_ip_addr_t address{};
         address.addr.type = ESP_IPADDR_TYPE_V4;
         address.addr.u_addr.ip4.addr = uint32_t(WiFi.localIP());
-        if (mdns_delegate_hostname_add(SiteHostName, &address) != ESP_OK) {
-          log("WIFI", "motor-control.local alias failed; use the main IP address");
+        if (mdns_delegate_hostname_add(MainHostName, &address) != ESP_OK) {
+          log("WIFI", "carriage-main-01.local alias failed; use the main IP for OTA");
         }
       }
     }
