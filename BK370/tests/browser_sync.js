@@ -1,0 +1,56 @@
+// Run the actual embedded UI in two independent simulated browser contexts.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=require('node:path').resolve(__dirname,'..');
+function script(name){return fs.readFileSync(`${root}/src/${name}.h`,'utf8').split('<script>')[1].split('</script>')[0].replaceAll('__SINGLE__','false').replaceAll('__SHARED__','false').replaceAll('__MIXED_GAN__','false')}
+class Element {
+ constructor(){this.value='0';this.style={};this.dataset={};this.attributes={};this.flags=new Set();this.classList={toggle:(k,on)=>on?this.flags.add(k):this.flags.delete(k)};this.validity={valid:true};this.children=[];this.open=false;this.checked=false;this.type='number';this.disabled=false;}
+ get valueAsNumber(){return this.value===''?NaN:Number(this.value)}
+ setAttribute(k,v){this.attributes[k]=String(v)}
+ querySelector(){return this.label??=new Element()}
+ addEventListener(){} replaceChildren(){this.children=[]} append(v){this.children.push(v)} blur(){} setPointerCapture(){} hasPointerCapture(){return false} releasePointerCapture(){} checkValidity(){return true} reportValidity(){}
+}
+function browser(name){
+ const nodes=new Map(),e=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
+ const list=(prefix,values,key)=>values.map(v=>{const b=e(prefix+v);b.dataset[key]=String(v);return b});
+ const buttons={'.carriage':list('carriage',[1,2],'carriage'),'[data-speed]':list('speed',[1,2,5,7.5,10,15,20,25],'speed'),'[data-program]':list('program',[1,2,3,4],'program'),'[data-light]':list('light',['red','green','mosfet'],'light'),'[data-direction]':list('dir',['left','right'],'direction')};
+ e('units').type='select-one';e('units').value='turns';e('motors').type='select-one';e('smooth').type=e('balance').type='checkbox';e('speed').type='range';
+ const sockets=[],messages=[],intervals=[];
+ const document={getElementById:e,querySelector:e,querySelectorAll:s=>buttons[s]||[],createElement:()=>new Element(),activeElement:null,addEventListener(){}};
+ class WebSocket{static OPEN=1;constructor(){this.readyState=1;sockets.push(this)}send(msg){messages.push(JSON.parse(msg))}close(){this.readyState=3}}
+ const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>1000},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
+ vm.runInContext(script(name),context);
+ return {e,sockets,messages,intervals,context,buttons,send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
+}
+const a=browser('WebUi'),b=browser('WebUi');
+const sample={online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:35,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:false,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:1,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startPwm:35,risePct:50,startTime:.5,accelRate:6.3,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:33,hasIna226:true,currentLimitA:8,maxSpeed:1.9};
+const data={type:'state',linked:false,nodeOnline:true,trackLengths:[19,19],railM:9.5,limitM:9.3584195,wheelbaseM:.283161,carriages:[{...sample},{...sample}],ui:{selected:1,calibration:false,telemetryDetails:false,metricPresets:[5,5],drafts:[{},{}]},notice:''};
+const feed=()=>{a.send(data);b.send(data)};
+data.carriages[0].run={seen:true,active:false,peakKmh:5.1,goalAtPeak:5.2,peakGoal:5.2,elapsed:2300,samples:23,peakA:4.2,wheels:[{speedAtPeak:5.0,rpmAtPeak:380,pwmAtPeak:30,capAtPeak:35,peakKmh:5.2,peakRpm:390,peakPwm:35,peakUse:100},{speedAtPeak:5.2,rpmAtPeak:390,pwmAtPeak:25,capAtPeak:35,peakKmh:5.3,peakRpm:395,peakPwm:31,peakUse:88.6}]};
+Object.assign(data.carriages[0],{volts:11.8,amps:2.6,watts:30.68,charge:75,enc1:100,enc2:98,wheelSpeed1:1.2,wheelSpeed2:1.1,wheelRpm1:300,wheelRpm2:280,wheelPwm1:30,wheelPwm2:25});
+feed();for(const tab of [a,b]){assert.equal(tab.e('runMean').textContent,'5.10');assert.equal(tab.e('runPwm1').textContent,'30.0');assert.equal(tab.e('runReserve1').textContent,'5.0');assert.equal(tab.e('liveA').textContent,'2.60');assert.equal(tab.e('livePwm2').textContent,'25.0');assert.equal(tab.e('batteryPct1').textContent,'75%');assert.equal(tab.e('batteryPct2').textContent,'—');}
+
+feed();assert.equal(a.e('status').textContent,'Сайт онлайн · керування вільне');assert.equal(b.e('zero').disabled,false);
+a.e('startKmh').value='2.4';a.e('startKmh').oninput();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'ui_draft',key:'startKmh',value:2.4});
+data.ui.drafts[0]={startKmh:2.4,metres:12,openMs:2000,amps:4.5};feed();
+for(const tab of [a,b]){assert.equal(Number(tab.e('startKmh').value),2.4);assert.equal(Number(tab.e('trackLength').value),12);assert.equal(Number(tab.e('target').max),9.5);assert.equal(Number(tab.e('servoOpenSeconds').value),2);assert.equal(Number(tab.e('currentLimit').value),4.5)}
+a.e('startPwm').value='45';a.e('startPwm').oninput();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'ui_draft',key:'startPwm',value:45});
+data.ui.drafts[0].startPwm=45;data.ui.drafts[0].stopM=.03;data.ui.drafts[0].accelShare=30;data.ui.drafts[0].brakeShare=35;feed();assert.equal(Number(b.e('startPwm').value),45);assert.equal(Number(b.e('stopM').value),.03);assert.equal(Number(b.e('accelShare').value),30);assert.equal(Number(b.e('brakeShare').value),35);
+a.e('rampSettings').onsubmit({preventDefault(){},currentTarget:a.e('rampSettings')});assert.equal(a.messages.at(-1).type,'speed_profile');assert.equal(a.messages.at(-1).startPwm,45);assert.equal(a.messages.at(-1).stopM,.03);assert.equal(a.messages.at(-1).accelShare,30);assert.equal(a.messages.at(-1).brakeShare,35);assert.ok(JSON.stringify(a.messages.at(-1)).length<384);
+a.e('speed7.5').onclick();assert.equal(a.messages.at(-1).speed,7.5);
+data.carriages[0].startPwm=45;data.carriages[0].stopM=.03;delete data.ui.drafts[0].startPwm;delete data.ui.drafts[0].stopM;
+data.carriages[0].startKmh=2.4;data.trackLengths[0]=12;delete data.ui.drafts[0].metres;delete data.ui.drafts[0].startKmh;feed();assert.equal(Number(a.e('target').max),6);assert.equal(Number(b.e('target').max),6);
+data.carriages[0].speed=15;data.carriages[0].servoClosed=12;data.carriages[0].servoAngle=102;data.ui.metricPresets[0]=15;data.ui.calibration=true;data.ui.telemetryDetails=true;feed();
+for(const tab of [a,b]){assert.equal(tab.e('speed15').attributes['aria-pressed'],'true');assert.equal(tab.e('speed5').attributes['aria-pressed'],'false');assert.equal(tab.e('servoClosedValue').textContent,'12°');assert.equal(tab.e('calibration').open,true);assert.equal(tab.e('telemetryDetails').open,true)}
+data.carriages[0].speed=7.5;feed();for(const tab of [a,b]){assert.equal(tab.e('speed7.5').attributes['aria-pressed'],'true');assert.equal(tab.e('speed15').attributes['aria-pressed'],'false');assert.equal(tab.e('speedPresets').hidden,undefined);}
+data.carriages[0].ready=false;data.carriages[0].fault='Розбіжність';data.carriages[0].referenceFault=true;data.carriages[0].canZero=false;feed();assert.equal(a.e('zero').disabled,true);assert.equal(b.e('zero').disabled,true);
+data.carriages[0].canZero=true;feed();assert.equal(a.e('zero').disabled,false);assert.equal(b.e('zero').disabled,false);
+a.e('zero').onclick();assert.equal(a.messages.at(-1).type,'zero');data.carriages[0].ready=true;delete data.carriages[0].fault;data.carriages[0].referenceFault=false;data.notice='Центр встановлено';feed();assert.equal(a.e('notice').textContent,b.e('notice').textContent);
+a.e('left').onpointerdown({button:0,pointerId:1,preventDefault(){}});assert.deepEqual(a.messages.at(-1),{carriage:1,type:'jog',direction:'left'});
+b.buttons['.carriage'][1].onclick();assert.deepEqual(b.messages.at(-1),{carriage:2,type:'ui_select'});data.ui.selected=2;feed();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'jog',direction:'stop'});assert.equal(a.e('which').textContent,'каретка 2');assert.equal(b.e('which').textContent,'каретка 2');
+console.log('PASS two independent UI contexts: drafts, confirmed geometry, metric speed presets, PWM telemetry, servo, panels, zero, notice, selection and pinned jog');
+const c=browser('MotorCalibration'),d=browser('MotorCalibration');
+const cu={session:7,revision:10,motors:3,units:1,turns:2,metres:4,speed:55,smooth:1,balance:1,startM1:30,startM2:40,approachM1:25,approachM2:25,ticksM1:409.2,ticksM2:410,settings:1,encoderDetails:1};
+for(const tab of [c,d]){tab.context.nextUi=cu;vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('motors').value),3);assert.equal(tab.e('units').value,'metres');assert.equal(Number(tab.e('speed').value),55);assert.equal(Number(tab.e('startM2').value),40);assert.equal(tab.e('balance').checked,true);assert.equal(tab.e('settings').open,true);assert.equal(tab.e('encoderDetails').open,true);}
+// Delayed old response cannot overwrite a newer revision; a board reboot permits revision 1 again.
+for(const tab of [c,d]){tab.context.nextUi={...cu,revision:9,speed:12};vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('speed').value),55);tab.context.nextUi={...cu,session:8,revision:1,speed:35};vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('speed').value),35)}
+console.log('PASS two calibration UI contexts: shared parameters, stale revision, reboot');

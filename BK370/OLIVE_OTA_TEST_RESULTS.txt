@@ -1,0 +1,8 @@
+PASS tests/test_ota_profiles.py (20 profiles, OTA, password, USB)
+PASS tests/test_olive_identity.py (target validation, provisioning token, task list, layout)
+PASS host simulated NVS identity (tests/device_identity.cpp)
+PASS tests/test_reference_recovery.py
+PASS tests/test_motion_sync.py
+PASS tests/test_tuning_packet.py (248-byte packet)
+PASS tests/network_preview_browser.py (both pages at 320/390/720 px, no errors or overflow, battery and CSV)
+NOT RUN: full ESP32-S3 PlatformIO build, physical OTA, NVS retention on hardware.

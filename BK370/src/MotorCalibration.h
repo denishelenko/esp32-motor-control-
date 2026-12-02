@@ -1,12 +1,14 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <ArduinoOTA.h>
+#include "DeviceIdentity.h"
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include "WheelBalance.h"
 #include <esp_timer.h>
 #include "Hardware.h"
+#include "SharedUiState.h"
 
 namespace bk370 {
 constexpr char MotorCalibrationHtml[] PROGMEM = R"HTML(
@@ -14,17 +16,17 @@ constexpr char MotorCalibrationHtml[] PROGMEM = R"HTML(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BK370 · Калібрування моторів</title>
 <style>
-body{margin:0;background:#1a1f1b;color:#eff0e9;font:16px system-ui,sans-serif}
-main{max-width:680px;margin:20px auto;padding:18px;background:#303a32;border-radius:16px}
+body{margin:0;background:#171D19;color:#F2EDE3;font:16px system-ui,sans-serif}
+main{max-width:680px;margin:20px auto;padding:18px;background:#29332B;border-radius:16px}
 h1{margin-top:0;font-size:1.5rem}p{line-height:1.5}.buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-button{min-height:48px;border:1px solid #829081;border-radius:11px;background:#222a24;color:inherit;font:inherit;font-weight:700}
+button{min-height:48px;border:1px solid #536153;border-radius:11px;background:#171D19;color:inherit;font:inherit;font-weight:700}
 button:disabled{opacity:.45}#stop{width:100%;margin-top:12px;background:#78382e}
 .settings{display:grid;gap:10px;margin:16px 0}.settings label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 [hidden]{display:none!important}
-.settings input[type=range]{flex:1;min-width:60px;accent-color:#b0c6ad}
-.settings input[type=number],.settings select{width:100px;padding:8px;border:1px solid #829081;border-radius:8px;background:#222a24;color:inherit;font:inherit}
-table{width:100%;border-collapse:collapse;text-align:right}th,td{padding:7px 3px;border-bottom:1px solid #5e6a61}
-th:first-child{text-align:left}small{color:#d1dacd}
+.settings input[type=range]{flex:1;min-width:60px;accent-color:#D99A50}
+.settings input[type=number],.settings select{width:100px;padding:8px;border:1px solid #536153;border-radius:8px;background:#171D19;color:inherit;font:inherit}
+table{width:100%;border-collapse:collapse;text-align:right}th,td{padding:7px 3px;border-bottom:1px solid #465649}
+th:first-child{text-align:left}small{color:#BAC2B2}
 @media(max-width:450px){main{margin:8px;padding:12px}}
 #noConnection[hidden],.driveFault[hidden]{display:none!important}
 #noConnection{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#3d4240a9;backdrop-filter:blur(5px) grayscale(.8);color:#fff;text-align:center}
@@ -70,12 +72,12 @@ th:first-child{text-align:left}small{color:#d1dacd}
 </div>
 <p><small>Стартовий і кінцевий ШІМ діють із «Плавністю» та підпорядковуються загальному ліміту ШІМ.</small></p>
 </details>
-<details><summary>Відліки енкодера</summary>
+<details id="encoderDetails"><summary>Відліки енкодера</summary>
 <table aria-label="Відліки енкодера"><thead><tr><th scope="col">Параметр</th><th scope="col">M1</th><th scope="col">M2</th></tr></thead>
 <tbody><tr><th scope="row">Поточні відліки</th><td id="count0">—</td><td id="count1">—</td></tr>
 <tr><th scope="row">Ціль на хід</th><td id="goal0">—</td><td id="goal1">—</td></tr>
 <tr><th scope="row">Поточні об/хв</th><td id="rpm0">—</td><td id="rpm1">—</td></tr>
-<tr><th scope="row">Фактичний ШІМ, %</th><td id="pwm0">—</td><td id="pwm1">—</td></tr>
+<tr><th scope="row">Команда ШІМ, %</th><td id="pwm0">—</td><td id="pwm1">—</td></tr>
 <tr><th scope="row">Фактичний відлік гальма</th><td id="brakeCount0">—</td><td id="brakeCount1">—</td></tr>
 <tr><th scope="row">Швидкість перед гальмом, об/хв</th><td id="brakeRpm0">—</td><td id="brakeRpm1">—</td></tr>
 <tr><th scope="row">Пройдено від старту, відл.</th><td id="offset0">—</td><td id="offset1">—</td></tr>
@@ -86,6 +88,39 @@ th:first-child{text-align:left}small{color:#d1dacd}
 <script>
 const el=id=>document.getElementById(id), buttons=[...document.querySelectorAll("[data-direction]")];
 let token=0,busy=false,active=false,readyMotors=0,lastStateAt=0,connected=false;
+let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0,speedDragging=false;
+const uiFields=["motors","units","turns","metres","speed","smooth","balance","startM1","startM2","approachM1","approachM2","ticksM1","ticksM2"];
+const panelIds=["settings","encoderDetails"];
+function applySharedUi(ui){
+ if(!ui)return;
+ if(Number(ui.session)!==uiSession){uiSession=Number(ui.session);revision=0}
+ if(Number(ui.revision)<revision)return;
+ revision=Number(ui.revision);
+ for(const id of uiFields){
+  const field=el(id),value=ui[id];
+  if(!Number.isFinite(value)||(id==="speed"&&speedDragging)||(document.activeElement===field&&(pendingUi||!field.validity.valid)))continue;
+  if(field.type==="checkbox")field.checked=!!value;
+  else field.value=id==="units"?(value?"metres":"turns"):String(value);
+ }
+ for(const id of panelIds){
+  if(el(id).open!==!!ui[id]){el(id).dataset.serverOpen=String(!!ui[id]);el(id).open=!!ui[id]}
+ }
+ updateUnits();updateSpeed();
+}
+function shareField(id,value){
+ if(!connected||!Number.isFinite(value))return;
+ const session=uiSession;
+ pendingUi++;updateButtons();
+ uiQueue=uiQueue.then(async()=>{
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),1500);
+  try{
+   const res=await fetch("/ui?"+new URLSearchParams({field:id,value:String(value),session:String(session)}),{method:"POST",signal:controller.signal});
+   const data=await res.json();
+   applySharedUi(data.ui);
+   if(!res.ok)el("status").textContent=data.message;
+  }finally{clearTimeout(timeout)}
+ }).catch(()=>{el("status").textContent="Не вдалося синхронізувати параметр";}).finally(()=>{pendingUi--;updateButtons()});
+}
 function setConnected(value){
  connected=value;
  el("noConnection").hidden=value;
@@ -94,8 +129,9 @@ function setConnected(value){
 const format=(value,digits)=>Number.isFinite(value)?value.toFixed(digits):"—";
 function updateButtons(){
  const selected=+el("motors").value;
- el("balance").disabled=selected!==3||busy||active;
- buttons.forEach(button=>button.disabled=!connected||busy||active||+el("speed").value===0||(readyMotors&selected)!==selected);
+ for(const id of uiFields)el(id).disabled=busy||active||
+  (id==="balance"&&selected!==3)||(id==="turns"&&el("units").value==="metres")||(id==="metres"&&el("units").value!=="metres");
+ buttons.forEach(button=>button.disabled=!connected||busy||active||pendingUi>0||!revision||+el("speed").value===0||(readyMotors&selected)!==selected);
 }
 function updateUnits(){
  const distance=el("units").value==="metres";
@@ -106,7 +142,7 @@ async function poll(){
  const requestedToken=token,controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),1500);
  try{
-  const response=await fetch("/status",{cache:"no-store",signal:controller.signal});
+  const response=await fetch("/status?run="+requestedToken,{cache:"no-store",signal:controller.signal});
   if(!response.ok)throw Error();
   const state=await response.json();
   lastStateAt=performance.now();
@@ -130,6 +166,7 @@ async function poll(){
    if(!state.active)token=0;
    if(!busy)el("status").textContent=state.message;
   }
+  if(!pendingUi)applySharedUi(state.ui);
   for(const key of ["count","goal","offset","error","brakeTravel","brakeCount"])
    for(let i=0;i<2;i++)el(key+i).textContent=state[key]?.[i]??"—";
   for(let i=0;i<2;i++){
@@ -149,17 +186,11 @@ async function poll(){
  setTimeout(poll,250);
 }
 buttons.forEach(button=>button.onclick=async()=>{
+ if(pendingUi||active||!revision)return;
  const fields=[el("units").value,"speed","motors","startM1","startM2","ticksM1","ticksM2","approachM1","approachM2"];
  const invalid=fields.map(el).find(field=>!field.validity.valid);
- if(invalid){
-  if(invalid.closest("details"))el("settings").open=true;
-  invalid.reportValidity();
-  return;
- }
- const params=new URLSearchParams(fields.map(key=>[key,el(key).value]));
- params.set("direction",button.dataset.direction);
- params.set("smooth",el("smooth").checked?"1":"0");
- params.set("balance",el("motors").value==="3"&&el("balance").checked?"1":"0");
+ if(invalid){invalid.reportValidity();return}
+ const params=new URLSearchParams({direction:button.dataset.direction,revision:String(revision),session:String(uiSession)});
  busy=true;updateButtons();
  try{
   const response=await fetch("/start?"+params,{method:"POST"});
@@ -169,14 +200,32 @@ buttons.forEach(button=>button.onclick=async()=>{
  }catch{readyMotors=0;el("status").textContent="Не вдалося надіслати команду";}
  finally{busy=false;updateButtons()}
 });
-el("motors").onchange=updateButtons;
-el("units").onchange=updateUnits;
+for(const id of uiFields){
+ const field=el(id);
+ const commit=()=>{
+  if(!field.validity.valid)return;
+  if(id==="units")updateUnits();
+  updateButtons();
+  const value=field.type==="checkbox"?Number(field.checked):id==="units"?Number(field.value==="metres"):Number(field.value);
+  shareField(id,value);
+ };
+ field.onchange=commit;
+ if(field.type==="number")field.oninput=commit;
+}
+for(const id of panelIds)el(id).ontoggle=()=>{
+ const panel=el(id),expected=panel.dataset.serverOpen;
+ delete panel.dataset.serverOpen;
+ if(expected!==String(panel.open))shareField(id,Number(panel.open));
+};
 function updateSpeed(){
  const speed=+el("speed").value;
  const pwm=speed===0?0:5+95*(speed-1)/99;
  el("speedValue").textContent=speed+"% · ШІМ "+pwm.toFixed(1)+"%";
  updateButtons();
 }
+el("speed").onpointerdown=()=>speedDragging=true;
+el("speed").onpointerup=()=>speedDragging=false;
+el("speed").onpointercancel=()=>speedDragging=false;
 el("speed").oninput=updateSpeed;
 el("stop").onclick=()=>fetch("/stop",{method:"POST"}).catch(()=>{el("status").textContent="Немає зв’язку з ESP32"});
 setConnected(false);
@@ -207,7 +256,7 @@ class MotorCalibration {
     log("BOOT", "motor calibration, serial 115200");
     homeWifi_ = homeSsid != nullptr;
     homeSsidConfigured_ = homeWifi_ && *homeSsid;
-    log("BOOT", "%s", homeWifi_ ? "motor_calibration_home (STA)" : "motor_calibration (AP)");
+    log("BOOT", "%s", homeWifi_ ? "motor_calibration_ota (STA)" : "motor_calibration (AP)");
     for (unsigned i = 0; i < 2; ++i) {
       const auto &cfg = settings_[i];
       // Start both driver inputs LOW and attach separate channels.
@@ -218,7 +267,7 @@ class MotorCalibration {
       const bool a = ledcAttachChannel(cfg.pwmA, 1000, 10, i * 2);
       const bool b = ledcAttachChannel(cfg.pwmB, 1000, 10, i * 2 + 1);
       pwmReady_[i] = a && b;
-      if (pwmReady_[i]) pwmReady_[i] = ledcWrite(cfg.pwmA, 0) && ledcWrite(cfg.pwmB, 0);
+      if (pwmReady_[i]) pwmReady_[i] = writeDirectionalPwm(cfg, 0, [](uint8_t pin, int duty) { return ledcWrite(pin, duty); });
       if (!pwmReady_[i]) {
         if (a) ledcDetach(cfg.pwmA);
         if (b) ledcDetach(cfg.pwmB);
@@ -228,8 +277,10 @@ class MotorCalibration {
       if (!pwmReady_[i]) hardwareFault(i, MotorFault::PwmOutput);
       else if (!encoderReady_[i]) hardwareFault(i, MotorFault::EncoderRead);
     }
+    deviceName_ = loadDeviceName("motor-control");
+    log("OTA", "device=%s.local", deviceName_.c_str());
     if (homeWifi_) {
-      WiFi.setHostname("motor-control");
+      WiFi.setHostname(deviceName_.c_str());
       WiFi.mode(WIFI_STA);
       WiFi.setSleep(false);
       WiFi.setAutoReconnect(true);
@@ -241,9 +292,20 @@ class MotorCalibration {
       WiFi.mode(WIFI_AP);
       WiFi.setSleep(false);
       apStarted_ = WiFi.softAP(SSID, Password, Channel);
-      if (apStarted_) announceSite(WiFi.softAPIP());
+      if (apStarted_) {
+        announceSite(WiFi.softAPIP());
+        startOta(WiFi.softAPIP());
+      }
       else log("WIFI", "Failed to start Motor-Control AP");
     }
+    calibrationBoot_ = esp_random() | 1U;
+    calUi_.values[CalibrationUiState::Speed] = DefaultMaxPwmPercent;
+    calUi_.values[CalibrationUiState::StartM1] = CalibratedStartPwmPercent[0];
+    calUi_.values[CalibrationUiState::StartM2] = CalibratedStartPwmPercent[1];
+    calUi_.values[CalibrationUiState::ApproachM1] = CalibratedApproachPwmPercent[0];
+    calUi_.values[CalibrationUiState::ApproachM2] = CalibratedApproachPwmPercent[1];
+    calUi_.values[CalibrationUiState::TicksM1] = defaultCountsPerTurn(0);
+    calUi_.values[CalibrationUiState::TicksM2] = defaultCountsPerTurn(1);
     server_.on("/", HTTP_GET, [this] {
       String html(MotorCalibrationHtml);
       html.replace("__MAX_PWM__", String(DefaultMaxPwmPercent));
@@ -257,7 +319,11 @@ class MotorCalibration {
       server_.send(200, "text/html; charset=utf-8", html);
     });
     server_.on("/start", HTTP_POST, [this] { startRequested(); });
-    server_.on("/status", HTTP_GET, [this] { sendStatus(); });
+    server_.on("/status", HTTP_GET, [this] {
+      if (active() && server_.arg("run") == String(token_)) calibrationHeartbeatAt_ = millis();
+      sendStatus();
+    });
+    server_.on("/ui", HTTP_POST, [this] { updateSharedUi(); });
     server_.on("/stop", HTTP_POST, [this] {
       if (active()) finish(Phase::Failed, "Тест зупинено");
       for (auto &hasTarget : hasDistanceTarget_) hasTarget = false;
@@ -268,10 +334,8 @@ class MotorCalibration {
 
   void tick() {
     const uint32_t now = millis();
-    if (homeWifi_) {
-      serviceHomeWifi();
-      if (otaReady_) ArduinoOTA.handle();
-    }
+    if (homeWifi_) serviceHomeWifi();
+    if (otaReady_) ArduinoOTA.handle();
     for (unsigned i = 0; i < 2; ++i) {
       if (!encoderReady_[i]) continue;
       int64_t value;
@@ -285,7 +349,8 @@ class MotorCalibration {
     }
     sampleTelemetry(now);
     if (active()) {
-      if ((readyMotors() & selected_) != selected_) finish(Phase::Failed, selectedFault(selected_));
+      if (now - calibrationHeartbeatAt_ >= 2500) finish(Phase::Failed, "Втрачено зв’язок з оператором. Тест зупинено.");
+      else if ((readyMotors() & selected_) != selected_) finish(Phase::Failed, selectedFault(selected_));
       else serviceMove(now);
     }
     if (!active() && now - wifiReportAt_ >= WifiReportMs) {
@@ -297,11 +362,32 @@ class MotorCalibration {
 
  private:
   void announceSite(IPAddress ip) {
-    mdnsReady_ = MDNS.begin("motor-control");
-    if (mdnsReady_) MDNS.addService("http", "tcp", 80);
-    log("WEB", "http://%s/ | motor-control.local %s", ip.toString().c_str(),
+    mdnsReady_ = MDNS.begin(deviceName_.c_str());
+    if (mdnsReady_) {
+      MDNS.addService("http", "tcp", 80);
+      if (OtaPassword[0]) MDNS.enableArduino(3232, true);
+    }
+    log("WEB", "http://%s/ | %s.local %s", ip.toString().c_str(), deviceName_.c_str(),
         mdnsReady_ ? "OK" : "failed");
     wifiReportAt_ = millis();
+  }
+  void startOta(IPAddress ip) {
+    if (OtaPassword[0]) {
+      ArduinoOTA.setHostname(deviceName_.c_str());
+      ArduinoOTA.setPort(3232);
+      ArduinoOTA.setPassword(OtaPassword);
+      ArduinoOTA.setMdnsEnabled(false);
+      ArduinoOTA.onStart([this] {
+        if (active()) finish(Phase::Failed, "OTA update");
+        else brake();
+        log("OTA", "update started; motors stopped");
+      });
+      ArduinoOTA.onEnd([] { log("OTA", "update complete; restarting"); });
+      ArduinoOTA.onError([](ota_error_t error) { log("OTA", "update failed, error=%u", unsigned(error)); });
+      ArduinoOTA.begin();
+      otaReady_ = true;
+      log("OTA", "ready on %s:3232", ip.toString().c_str());
+    } else log("OTA", "disabled: set BK370_OTA_PASSWORD in MainOtaSettings.h; flash via USB first");
   }
   void serviceHomeWifi() {
     const IPAddress ip = WiFi.status() == WL_CONNECTED ? WiFi.localIP() : IPAddress();
@@ -317,21 +403,7 @@ class MotorCalibration {
     homeIp_ = ip;
     if (uint32_t(ip)) {
       announceSite(ip);
-      if (OtaPassword[0]) {
-        ArduinoOTA.setHostname("motor-control");
-        ArduinoOTA.setPassword(OtaPassword);
-        ArduinoOTA.setMdnsEnabled(false);
-        ArduinoOTA.onStart([this] {
-          if (active()) finish(Phase::Failed, "OTA update");
-          else brake();
-          log("OTA", "update started; motors stopped");
-        });
-        ArduinoOTA.onEnd([] { log("OTA", "update complete; restarting"); });
-        ArduinoOTA.onError([](ota_error_t error) { log("OTA", "update failed, error=%u", unsigned(error)); });
-        ArduinoOTA.begin();
-        otaReady_ = true;
-        log("OTA", "ready on %s:3232", ip.toString().c_str());
-      } else log("OTA", "disabled: set BK370_OTA_PASSWORD in the calibration sketch; flash via USB first");
+      startOta(ip);
     }
     else log("WIFI", "Home Wi-Fi disconnected");
   }
@@ -343,7 +415,7 @@ class MotorCalibration {
     const IPAddress ip = homeWifi_ ? homeIp_ : apStarted_ ? WiFi.softAPIP() : IPAddress();
     if (uint32_t(ip)) {
       if (!mdnsReady_) announceSite(ip);
-      else log("WEB", "%s http://%s/ | motor-control.local OK", homeWifi_ ? "STA" : "AP", ip.toString().c_str());
+      else log("WEB", "%s http://%s/ | %s.local OK", homeWifi_ ? "STA" : "AP", ip.toString().c_str(), deviceName_.c_str());
       return;
     }
     if (!homeWifi_) {
@@ -419,8 +491,9 @@ class MotorCalibration {
     if (!pwmReady_[i] || pwm == applied_[i]) return;
     const auto &cfg = settings_[i];
     const int physical = cfg.reverseMotor ? -pwm : pwm;
-    const bool ok = physical > 0 ? ledcWrite(cfg.pwmB, 0) && ledcWrite(cfg.pwmA, physical) :
-                                  ledcWrite(cfg.pwmA, 0) && ledcWrite(cfg.pwmB, -physical);
+    const bool ok = writeDirectionalPwm(cfg, pwm, [](uint8_t pin, int duty) { return ledcWrite(pin, duty); });
+    if ((pwm > 0) != (applied_[i] > 0) || (pwm < 0) != (applied_[i] < 0))
+      log("PWM", "M%u command GPIO%u=%d GPIO%u=%d", i + 1, cfg.pwmA, max(0, physical), cfg.pwmB, max(0, -physical));
     if (!ok) {
       ledcDetach(cfg.pwmA);
       ledcDetach(cfg.pwmB);
@@ -599,30 +672,40 @@ class MotorCalibration {
     }
     finish(Phase::Done, exact ? "Ціль досягнуто за енкодером · звір мітки" : "Зупинка з похибкою · перевір відліки й мітки");
   }
+  void serializeUi(JsonObject ui) const {
+    ui["revision"] = calUi_.revision;
+    ui["session"] = calibrationBoot_;
+    for (unsigned i = 0; i < CalibrationUiState::Count; ++i)
+      ui[CalibrationUiState::keys[i]] = calUi_.values[i];
+  }
+  void updateSharedUi() {
+    const String field = server_.arg("field"), value = server_.arg("value");
+    char *end = nullptr;
+    const double v = strtod(value.c_str(), &end);
+    JsonDocument d;
+    const bool ok = server_.arg("session") == String(calibrationBoot_) && value.length() && end && !*end &&
+        calUi_.set(CalibrationUiState::field(field.c_str()), v, active());
+    serializeUi(d["ui"].to<JsonObject>());
+    if (!ok) d["message"] = "Параметр недоступний або поза межами. Зупиніть тест.";
+    sendJson(ok ? 200 : 409, d);
+  }
   void startRequested() {
-    const int turns = boundedValue("turns", MaxTurns);
-    const String metresArgument = server_.arg("metres");
-    char *metresEnd = nullptr;
-    const double metres = metresArgument.isEmpty() ? 0 : strtod(metresArgument.c_str(), &metresEnd);
-    const int speed = boundedValue("speed", MaxSpeedPercent);
-    const uint8_t motors = boundedValue("motors", 3);
-    const double ticksPerTurn[2] = {ticksPerTurnArgument("ticksM1"), ticksPerTurnArgument("ticksM2")};
-    const int startPercent[2] = {boundedValue("startM1", 100), boundedValue("startM2", 100)};
-    const int approachPercent[2] = {boundedValue("approachM1", 100), boundedValue("approachM2", 100)};
-    const String smooth = server_.arg("smooth");
-    const String balance = server_.arg("balance");
     const String direction = server_.arg("direction");
     const uint32_t now = millis();
     JsonDocument d;
-    const bool validDistance = metresArgument.isEmpty() ||
-      (metresEnd && !*metresEnd && isfinite(metres) && metres >= 0.01 && metres <= 100000);
-    if (!validDistance || (!metres && !turns) || !speed || !motors ||
-        startPercent[0] < MinDrivePercent || startPercent[1] < MinDrivePercent ||
-        !ticksPerTurn[0] || !ticksPerTurn[1] || approachPercent[0] < MinDrivePercent || approachPercent[1] < MinDrivePercent ||
-        (smooth != "0" && smooth != "1") || (balance != "0" && balance != "1") ||
-        (balance == "1" && motors != 3) || (direction != "right" && direction != "left")) {
-      d["message"] = "Перевір відстань або оберти, мотор, ШІМ та тіки за оберт";
-      sendJson(400, d);
+    const auto &v = calUi_.values;
+    const int turns = int(v[CalibrationUiState::Turns]);
+    const double metres = v[CalibrationUiState::Units] ? v[CalibrationUiState::Metres] : 0;
+    const int speed = int(v[CalibrationUiState::Speed]);
+    const uint8_t motors = uint8_t(v[CalibrationUiState::Motors]);
+    const double ticksPerTurn[2] = {v[CalibrationUiState::TicksM1], v[CalibrationUiState::TicksM2]};
+    const int startPercent[2] = {int(v[CalibrationUiState::StartM1]), int(v[CalibrationUiState::StartM2])};
+    const int approachPercent[2] = {int(v[CalibrationUiState::ApproachM1]), int(v[CalibrationUiState::ApproachM2])};
+    if (server_.arg("session") != String(calibrationBoot_) ||
+        server_.arg("revision") != String(calUi_.revision) || !speed ||
+        (direction != "right" && direction != "left")) {
+      d["message"] = "Налаштування змінилися або ШІМ дорівнює нулю. Перевірте актуальні значення.";
+      sendJson(409, d);
       return;
     }
     if (active() || (readyMotors() & motors) != motors) {
@@ -656,28 +739,18 @@ class MotorCalibration {
       runStartDuty_[i] = (1023 * startPercent[i] + 50) / 100;
       runApproachDuty_[i] = (1023 * approachPercent[i] + 50) / 100;
     }
-    smooth_ = smooth == "1";
-    balance_ = balance == "1";
+    smooth_ = v[CalibrationUiState::Smooth] != 0;
+    balance_ = motors == 3 && v[CalibrationUiState::Balance] != 0;
     direction_ = directionSign;
     token_ = esp_random() | 1U;
+    calibrationHeartbeatAt_ = now;
     startMove(metres > 0 ? 0 : turns, metres, speed, goals, now);
     d["run"] = token_;
     sendJson(200, d);
   }
-  static constexpr double MaxTicksPerTurn = 1000000;
-  double ticksPerTurnArgument(const char *name) {
-    const String value = server_.arg(name);
-    char *end = nullptr;
-    const double ticks = strtod(value.c_str(), &end);
-    return end && !*end && ticks >= 1 && ticks <= MaxTicksPerTurn ? ticks : 0;
-  }
-  int boundedValue(const char *name, int maxValue) {
-    const String value = server_.arg(name);
-    const long number = value.toInt();
-    return number >= 1 && number <= maxValue && value == String(number) ? int(number) : 0;
-  }
   void sendStatus() {
     JsonDocument d;
+    serializeUi(d["ui"].to<JsonObject>());
     d["readyMotors"] = readyMotors();
     d["active"] = active();
     d["balanceEnabled"] = active() && balance_;
@@ -765,7 +838,10 @@ class MotorCalibration {
   }
 
   WebServer server_{80};
+  CalibrationUiState calUi_;
+  uint32_t calibrationHeartbeatAt_ = 0, calibrationBoot_ = 0;
   IPAddress homeIp_{};
+  String deviceName_;
   bool homeWifi_ = false, homeSsidConfigured_ = false, apStarted_ = false, mdnsReady_ = false, otaReady_ = false;
   uint32_t wifiReportAt_ = 0;
   const MotorSettings (&settings_)[2];

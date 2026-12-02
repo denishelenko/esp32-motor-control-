@@ -1,13 +1,11 @@
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <WiFi.h>
-#if !defined(BK_MOTOR_CALIBRATION) && !defined(BK_MOTOR_CALIBRATION_HOME)
+#if !defined(BK_MOTOR_CALIBRATION)
 #include <Wire.h>
 #endif
 
-#if defined(BK_MOTOR_CALIBRATION_HOME)
-#include "../Arduino IDE/BK370_Motor_Calibration_Home/BK370_Motor_Calibration_Home.ino"
-#elif defined(BK_MOTOR_CALIBRATION)
+#if defined(BK_MOTOR_CALIBRATION)
 #include "../Arduino IDE/BK370_Motor_Calibration/BK370_Motor_Calibration.ino"
 #elif defined(BK_NO_INA226) && BK_ROLE == 1
 #include "../Arduino IDE/BK370_Main_No_INA226/BK370_Main_No_INA226.ino"

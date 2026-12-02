@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <initializer_list>
 
 namespace bk370 {
 struct MotorSettings {
@@ -41,7 +42,7 @@ constexpr uint16_t ServoClosedDwellMs = 2000;
 constexpr uint16_t MinServoDwellMs = 100, MaxServoDwellMs = 10000;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
-constexpr float MotorOverCurrentTripA = 5.4f; // Total current through this INA226, not per motor.
+constexpr float MotorOverCurrentTripA = 8.0f; // Total current through this INA226, not per motor.
 constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f;
 constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentAlertMs = 50000;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
@@ -55,6 +56,7 @@ constexpr uint8_t Channel = 6;
 #endif
 constexpr char OtaPassword[] = BK370_OTA_PASSWORD;
 constexpr char SSID[] = "Motor-Control";
+constexpr char RemoteSSID[] = "Motor-Control-Remote";
 constexpr char Password[] = "motor8266";
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {};
@@ -84,9 +86,14 @@ constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;
 constexpr float DefaultSpeedKmh = 5.0f;
-constexpr uint8_t SpeedByPercent = 0;
-constexpr bool speedPreset(int kmh) { return kmh == 5 || kmh == 10 || kmh == 15 || kmh == 20; }
-constexpr float DutyRisePerSec = 0.50f;
+constexpr uint8_t DefaultSpeedPreset = uint8_t(DefaultSpeedKmh);
+constexpr bool speedPreset(int code) { return code == 1 || code == 2 || code == 5 || code == 75 || code == 10 || code == 15 || code == 20 || code == 25; }
+constexpr float presetKmh(uint8_t code) { return code == 75 ? 7.5f : float(code); }
+inline int presetCode(float kmh) {
+  for (uint8_t code : {uint8_t(1), uint8_t(2), uint8_t(5), uint8_t(75), uint8_t(10), uint8_t(15), uint8_t(20), uint8_t(25)})
+    if (kmh == presetKmh(code)) return code;
+  return -1;
+}
 // Initial estimate of the duty needed to overcome drivetrain friction.
 constexpr uint8_t CalibratedStartPwmPercent[2] = {35, 35};
 constexpr uint8_t CalibratedApproachPwmPercent[2] = {25, 25};
@@ -102,18 +109,17 @@ constexpr float AccelTurnsPerSecondSquared = 8.0f;
 constexpr float DecelTurnsPerSecondSquared = 5.0f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
-constexpr uint32_t RampUpMs = 500, RampDownMs = 450;
-constexpr uint8_t DefaultFinalPwmRampCm = 15;
-constexpr uint8_t MinFinalPwmRampCm = 2, MaxFinalPwmRampCm = 100;
+constexpr uint32_t RampDownMs = 450;
+constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 10;
+constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
+constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;
 constexpr float TargetToleranceM = 0.01f;
 constexpr float ProgramOvershootToleranceM = 0.05f;
-constexpr float ApproachMinScale = 0.12f;
 constexpr float FinalCreepMps = 0.10f;
 constexpr float FinalApproachMaxMps = 0.30f;
 constexpr uint32_t BrakeQuietMs = 200, FinalApproachTimeoutMs = 5000;
-static_assert(MinFinalPwmRampCm <= DefaultFinalPwmRampCm && DefaultFinalPwmRampCm <= MaxFinalPwmRampCm);
-static_assert(MinFinalPwmRampCm / 100.0f > FinalBrakeM &&
+static_assert(MinDecelDm <= DefaultDecelDm && DefaultDecelDm <= MaxDecelDm);
+static_assert(MinDecelDm / 10.0f > FinalBrakeM &&
               FinalBrakeM > TargetToleranceM && TargetToleranceM > 0);
-static_assert(ApproachMinScale > 0 && ApproachMinScale < 1);
 }

@@ -1,0 +1,692 @@
+#pragma once
+#include "MotionTypes.h"
+#include "WheelBalance.h"
+#include "MotorOutput.h"
+#include "SpeedProfile.h"
+#include "SpeedController.h"
+#include "DriveDiagnostics.h"
+
+namespace bk370 {
+class MotorGroup {
+ public:
+  int64_t count[2]{};
+  float countsPerSecond[2]{};
+  uint8_t speed = DefaultSpeedPreset, program = 1, maxPwm = DefaultMaxPwmPercent;
+  Mode mode = Mode::Idle;
+  float position = 0, target = 0;
+  int16_t targetCentiKmh = 0;
+  int16_t applied[2]{};
+  bool centered = false, encodersReady = false;
+  float fromReference() const { return side_ ? -side_ * (position - referenceM_) : position - referenceM_; }
+  int64_t countFromReference(unsigned index) const { return count[index] - origin_[index]; }
+  float wheelPosition(bool right) const {
+    const unsigned index = right == Motor1OnRight ? 0 : 1;
+    return referenceM_ + float(count[index] - origin_[index]) * metersPerCount_[index] +
+        (right ? HalfWheelbaseM : -HalfWheelbaseM);
+  }
+  bool faulted() const { return fault != MotorFault::None; }
+  MotorFault fault = MotorFault::None;
+  uint8_t faultMotor = 0;
+
+  void begin(int side, bool carriage2) {
+    settings_ = motorSettingsFor(carriage2);
+    side_ = side;
+    if (side_) {
+      low_ = side_ < 0 ? -SharedOuterM : SharedInnerM;
+      high_ = side_ < 0 ? -SharedInnerM : SharedOuterM;
+    }
+    bool ready = true;
+    encodersReady = true;
+    for (unsigned i = 0; i < 2; ++i) {
+      const auto &cfg = settings_[i];
+      const float measuredCounts = cfg.effectiveCountsPerMeter();
+      countsPerMeter_[i] = measuredCounts > 0 ? measuredCounts :
+          (cfg.wheelCircumferenceMm > 0 ? NominalCountsPerWheel * 1000.0 / cfg.wheelCircumferenceMm : 0);
+      metersPerCount_[i] = countsPerMeter_[i] > 0 ? 1.0f / countsPerMeter_[i] : 0;
+      const double countsPerTurn = cfg.countsPerWheelTurn > 0 ? cfg.countsPerWheelTurn : NominalCountsPerWheel;
+      referenceCountsPerSecond_[i] = cfg.maxCountsPerSecond > 0 ? cfg.maxCountsPerSecond : NominalWheelRpm * countsPerTurn / 60.0;
+      wheelTurnMetres_[i] = countsPerTurn * metersPerCount_[i];
+      log("MOTOR", "M%u reverseMotor=%d reverseEncoder=%d counts/m=%.1f", i + 1,
+          cfg.reverseMotor, cfg.reverseEncoder, countsPerMeter_[i]);
+      pinMode(cfg.pwmA, OUTPUT);
+      pinMode(cfg.pwmB, OUTPUT);
+      digitalWrite(cfg.pwmA, LOW);
+      digitalWrite(cfg.pwmB, LOW);
+      // MDD3A requires one PWM input per direction. Startup is LOW/LOW.
+      const bool a = ledcAttachChannel(cfg.pwmA, 1000, 10, i * 2);
+      const bool b = ledcAttachChannel(cfg.pwmB, 1000, 10, i * 2 + 1);
+      pwmReady_[i] = a && b;
+      if (pwmReady_[i]) pwmReady_[i] = writeDirectionalPwm(cfg, 0, [](uint8_t pin, int duty) { return ledcWrite(pin, duty); });
+      if (!pwmReady_[i]) {
+        if (a) ledcDetach(cfg.pwmA);
+        if (b) ledcDetach(cfg.pwmB);
+        pinMode(cfg.pwmA, OUTPUT);
+        pinMode(cfg.pwmB, OUTPUT);
+        digitalWrite(cfg.pwmA, LOW);
+        digitalWrite(cfg.pwmB, LOW);
+      }
+      if (!pwmReady_[i]) latch(MotorFault::PwmOutput, i + 1);
+      ready &= pwmReady_[i];
+      const bool encoderReady = encoder_[i].begin(cfg);
+      if (!encoderReady) latch(MotorFault::EncoderRead, i + 1);
+      encodersReady &= encoderReady;
+    }
+    hardwareReady_ = encodersReady && ready;
+    lastEncoderChange_ = lastPowered_ = sampledAt_ = millis();
+    log("MOTOR", "output=%d encoders=%d", ready, encodersReady);
+  }
+  bool calibrated() const {
+    return countsPerMeter_[0] > 0 && countsPerMeter_[1] > 0;
+  }
+  bool speedCalibrated() const { return maxSpeedMps() > 0; }
+  float maxSpeedMps() const {
+    return min(referenceCountsPerSecond_[0] * metersPerCount_[0] * pwmCeiling(0),
+               referenceCountsPerSecond_[1] * metersPerCount_[1] * pwmCeiling(1));
+  }
+  bool setPwmLimit(uint8_t percent) {
+    if (!percent || percent > 100) return false;
+    if (maxPwm != percent)
+      log("MOTOR", "PWM cap: %u -> %u%%", maxPwm, percent);
+    maxPwm = percent;
+    return true;
+  }
+  bool setSpeedProfile(uint8_t start, uint32_t finish, float rampMetres, const MotionTuning& nextTuning = MotionTuning{}) {
+    if (mode != Mode::Idle || applied[0] || applied[1] || !wheelsQuiet(millis(),ReferenceQuietMs) || start < MinProfileSpeedDkmh || start > MaxProfileSpeedDkmh ||
+        finish < MinProfileSpeedDkmh || finish > MaxProfileSpeedDkmh || !nextTuning.valid()) return false;
+    if (nextTuning.finalCm/100.f >= rampMetres) return false;
+    if (!(rampMetres >= MinDecelDm / 10.0f && rampMetres <= MaxDecelDm / 10.0f)) return false;
+    const uint8_t dm = uint8_t(lroundf(rampMetres * 10.0f));
+    startSpeedDkmh = start;
+    finishSpeedDkmh = uint8_t(finish);
+    decelDm = dm;
+    tuning = nextTuning;
+    log("SPEED", "start=%.1f km/h finish=%.1f km/h decel=%.1f m", start / 10.0f, finish / 10.0f, dm / 10.0f);
+    return true;
+  }
+  bool setTrackLength(float totalMetres) {
+    if (side_ || mode != Mode::Idle || !isfinite(totalMetres) ||
+        totalMetres < MinTrackLengthM || totalMetres > MaxTrackLengthM) return false;
+    const float centreLimit = totalMetres * 0.5f - HalfWheelbaseM;
+    if (centreLimit <= 0 || (centered && (wheelPosition(false) < -totalMetres * 0.5f ||
+        wheelPosition(true) > totalMetres * 0.5f))) return false;
+    low_ = -centreLimit;
+    high_ = centreLimit;
+    target = constrain(target, low_, high_);
+    log("TRACK", "total=%.3f m centre limits=%+.3f..%+.3f m", totalMetres, low_, high_);
+    return true;
+  }
+  float trackLength() const { return side_ ? SharedCableM : (high_ - low_) + WheelbaseMm / 1000.0f; }
+  uint8_t startSpeedDkmh = DefaultStartSpeedDkmh, finishSpeedDkmh = DefaultFinishSpeedDkmh;
+  uint8_t decelDm = DefaultDecelDm;
+  MotionTuning tuning{};
+  float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
+  bool ready() const { return hardwareReady_ && encodersReady && !faulted(); }
+  bool wheelsQuiet(uint32_t now, uint32_t duration) const {
+    return encodersReady && now - lastEncoderChange_ >= duration;
+  }
+  static constexpr uint32_t ReferenceQuietMs = 350;
+  bool referenceFault() const {
+    return fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun;
+  }
+  bool canResetReference(uint32_t now) const {
+    return hardwareReady_ && pwmReady_[0] && pwmReady_[1] && calibrated() &&
+        (!faulted() || referenceFault()) && mode == Mode::Idle && !applied[0] && !applied[1] &&
+        now - lastPowered_ >= ReferenceQuietMs && wheelsQuiet(now, ReferenceQuietMs);
+  }
+  bool canZero(uint32_t now) const {
+    return canResetReference(now) && (!side_ || !centered || (!referenceFault() && atOuterMark()));
+  }
+  bool surveyed() const { return surveyed_; }
+  bool clearReference(uint32_t now) {
+    if (!side_ || mode != Mode::Idle || applied[0] || applied[1] || !refreshEncoders(now) || !canResetReference(now)) return false;
+    centered = surveyed_ = false;
+    stopPending_ = false;
+    log("ENCODER", "shared cable reference cleared");
+    return true;
+  }
+  bool atOuterMark() const {
+    const float mark = side_ * SharedOuterM;
+    return centered && mode == Mode::Idle && fabsf(positionForTarget(mark) - mark) <= TargetToleranceM;
+  }
+  bool parked(uint32_t now) const {
+    return side_ && centered && mode == Mode::Idle && now - lastEncoderChange_ >= BrakeQuietMs &&
+           fabsf(positionForTarget(side_ * SharedOuterM) - side_ * SharedOuterM) <= ParkToleranceM;
+  }
+  bool park(uint32_t now) {
+    if (!side_ || !surveyed_ || mode != Mode::Idle) return false;
+    if (parked(now)) return true;
+    parkCorrections_ = 0;
+    return beginTarget(side_ * SharedOuterM, Mode::Park, now);
+  }
+  bool survey(uint32_t now) {
+    if (!side_ || !atOuterMark() || now - lastEncoderChange_ < BrakeQuietMs) return false;
+    surveyed_ = false;
+    return beginTarget(side_ * SharedInnerM, Mode::Survey, now);
+  }
+  bool zero(uint32_t now) {
+    if (mode != Mode::Idle || applied[0] || applied[1] || !refreshEncoders(now) || !canZero(now)) return false;
+    log("ENCODER", "old reference: M1=%lld M2=%lld", (long long)countFromReference(0), (long long)countFromReference(1));
+    for (unsigned i = 0; i < 2; ++i) {
+      origin_[i] = sampledCounts_[i] = count[i];
+      countsPerSecond[i] = integral_[i] = 0;
+      feedback_[i].update(0, count[i], now);
+    }
+    sampledAt_ = now;
+    speedSampleSeconds_ = 0;
+    waiting_ = false;
+    wheelBalance_.reset();
+    centered = true;
+    surveyed_ = false;
+    referenceM_ = side_ * SharedOuterM;
+    position = target = referenceM_;
+    stopPending_ = false;
+    if (fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun) {
+      log("FAULT", "reference reset cleared %s", motorFaultMessage(fault));
+      fault = MotorFault::None;
+      faultMotor = 0;
+    }
+    log("ENCODER", "reference established at %.3f m; M1=0 M2=0", referenceM_);
+    return true;
+  }
+  bool resetFault(uint32_t now) {
+    if (!faulted()) return true;
+    if (mode != Mode::Idle || applied[0] || applied[1] || now - faultAt_ < 500 || !hardwareReady_ ||
+        !refreshEncoders(now) || !wheelsQuiet(now, ReferenceQuietMs) || now - lastPowered_ < ReferenceQuietMs) return false;
+    if (referenceFault() && !centered) return false;
+    if (fault == MotorFault::WheelMismatch && centered &&
+        fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
+              float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) return false;
+    if (fault == MotorFault::TrackOverrun && centered &&
+        (wheelPosition(false) + HalfWheelbaseM < low_ ||
+         wheelPosition(true) - HalfWheelbaseM > high_)) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+      if (pwmReady_[i]) continue;
+      const auto &cfg = settings_[i];
+      const bool a = ledcAttachChannel(cfg.pwmA, 1000, 10, i * 2);
+      const bool b = ledcAttachChannel(cfg.pwmB, 1000, 10, i * 2 + 1);
+      pwmReady_[i] = a && b && writeDirectionalPwm(cfg, 0, [](uint8_t pin, int duty) { return ledcWrite(pin, duty); });
+      if (!pwmReady_[i]) {
+        if (a) ledcDetach(cfg.pwmA);
+        if (b) ledcDetach(cfg.pwmB);
+        for (uint8_t pin : {cfg.pwmA, cfg.pwmB}) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
+        return false;
+      }
+    }
+    log("FAULT", "cleared %s after motor outputs and encoders became quiet", motorFaultMessage(fault));
+    fault = MotorFault::None;
+    faultMotor = 0;
+    wheelBalance_.reset();
+    return true;
+  }
+  void setSpeed(uint8_t kmh) {
+    if (!speedPreset(kmh) || speed == kmh) return;
+    log("MOTOR", "speed limit: %.1f km/h", presetKmh(kmh));
+    speed = kmh;
+  }
+  bool moveFor(Direction direction, uint32_t ms, uint32_t now) {
+    if (side_ || !ms || ms > 10000 || !validDirection(direction)) return false;
+    if (!start(Mode::Timed, direction, now, ms)) return false;
+    log("MOVE", "START %s timed %lu ms", directionName(), (unsigned long)ms);
+    return true;
+  }
+  bool moveDistanceM(Direction direction, float metres, uint32_t now) {
+    if (!validDirection(direction) || !isfinite(metres) || metres <= 0) return false;
+    return moveTo(position + int8_t(direction) * metres, now);
+  }
+  bool moveDistanceCm(Direction direction, float cm, uint32_t now) {
+    return moveDistanceM(direction, cm / 100.0f, now);
+  }
+  bool moveTo(float metres, uint32_t now) {
+    return beginTarget(metres, Mode::Target, now);
+  }
+  bool startProgram(uint8_t id, uint32_t now) {
+    if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
+    program = id;
+    ladderCentering_ = false;
+    if (id == 2) {
+      ladderCenterM_ = (low_ + high_) * 0.5f;
+      ladderMaxRadiusM_ = min(ladderCenterM_ - low_, high_ - ladderCenterM_);
+      ladderStepM_ = 2.0f * distanceScale();
+      ladderMaxLevel_ = uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
+      ladderLevel_ = 0;
+      ladderAscending_ = true;
+      ladderNextRight_ = false;
+      ladderCentering_ = fabsf(position - ladderCenterM_) > TargetToleranceM;
+    }
+    const float first = id == 1 ? (positionForTarget(high_) < high_ - 0.1f ? high_ : low_) :
+        ladderCentering_ ? ladderCenterM_ : nextTarget();
+    return beginTarget(first, Mode::Program, now);
+  }
+  bool jog(Direction direction, uint32_t now) {
+    if (!validDirection(direction)) return false;
+    if (side_ && !surveyed_ && (centered || int8_t(direction) != side_)) return false;
+    if (mode != Mode::Jog || direction_ != direction) {
+      if (!start(Mode::Jog, direction, now, 650)) return false;
+      target = direction == Direction::Right ? high_ : low_;
+      log("MOVE", "START %s jog from=%+.3f m", directionName(), position);
+    }
+    jogAt_ = now;
+    return true;
+  }
+  uint32_t remainingMs(uint32_t now) const {
+    return mode == Mode::Timed && now - started_ < duration_ ? duration_ - (now - started_) : 0;
+  }
+  void stop(uint32_t now, const char *reason) {
+    if (mode != Mode::Idle && !waiting_) logMoveEnd(now, reason);
+    if (positionCommand() && !waiting_) {
+      stoppedTarget_ = target;
+      stoppedOrigin_ = segmentStartM_;
+      stoppedDirection_ = int8_t(direction_);
+      stopAt_ = now;
+      stopPending_ = true;
+    }
+    if (applied[0] || applied[1]) lastPowered_ = now;
+    mode = Mode::Idle;
+    targetCentiKmh = 0;
+    waiting_ = false;
+    reversalWaiting_ = false;
+    diagnostics_.reset();
+    finalPhase_ = FinalPhase::Drive;
+    for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
+  }
+  void tick(uint32_t now, bool permit) {
+    permitted_ = permit;
+    if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
+    const uint32_t sampleMs = now - sampledAt_;
+    const bool freshSpeed = sampleMs >= 50;
+    if (freshSpeed) {
+      for (unsigned i = 0; i < 2; ++i) {
+        countsPerSecond[i] = float(count[i] - sampledCounts_[i]) * 1000.0f / sampleMs;
+        sampledCounts_[i] = count[i];
+      }
+      sampledAt_ = now;
+      speedSampleSeconds_ = min<uint32_t>(sampleMs, 100) / 1000.0f;
+    }
+    float wheel[2]{};
+    if (centered && calibrated()) {
+      for (unsigned i = 0; i < 2; ++i)
+        wheel[i] = referenceM_ + float(count[i] - origin_[i]) * metersPerCount_[i];
+      position = (wheel[0] + wheel[1]) * 0.5f;
+      if (stopPending_ && now - stopAt_ >= BrakeQuietMs && now - lastEncoderChange_ >= BrakeQuietMs) {
+        saveStop(stoppedTarget_, stoppedOrigin_, stoppedDirection_);
+        stopPending_ = false;
+      }
+    }
+    const bool positionKnown = centered && calibrated();
+    const float leftAxleCentre = wheel[Motor1OnRight ? 1 : 0];
+    const float rightAxleCentre = wheel[Motor1OnRight ? 0 : 1];
+    const float overrunM = side_ ? SharedOverrunM : 0.0f;
+    if (positionKnown && !faulted() &&
+        (leftAxleCentre < low_ - overrunM || rightAxleCentre > high_ + overrunM)) {
+      surveyed_ = false;
+      latch(MotorFault::TrackOverrun);
+      stop(now, "track boundary overrun");
+      return;
+    }
+    if (!permit || faulted()) { stop(now, "interlock"); return; }
+    if (mode == Mode::Idle) return;
+    if (reversalWaiting_) {
+      if ((mode == Mode::Jog && now - jogAt_ >= 500U) || now - reversalAt_ >= 2000U) {
+        stop(now, "reversal quiet timeout");
+        return;
+      }
+      if (now - lastPowered_ < ReferenceQuietMs || !wheelsQuiet(now, ReferenceQuietMs)) return;
+      reversalWaiting_ = false;
+      started_ = now;
+      lastUpdate_ = now;
+      log("MOVE", "reversal: wheels quiet, starting");
+    }
+    const uint32_t elapsed = now - started_;
+    if ((mode == Mode::Timed && elapsed >= duration_) || (mode == Mode::Jog && now - jogAt_ >= 500U) ||
+        (mode != Mode::Timed && elapsed >= ((mode == Mode::Survey || mode == Mode::Park) ? 65000U : 30000U) && !waiting_)) {
+      stop(now, "time limit");
+      return;
+    }
+    const int sign = int8_t(direction_);
+    const float boundaryLeft = sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_;
+    const bool nearEdge=positionKnown && boundaryLeft<=decelDm/10.f;
+    if (centered && calibrated() && fabsf(wheel[0] - wheel[1]) > 0.5f) {
+      log("FAULT", "M1=%+.3f m M2=%+.3f m difference=%+.3f m PWM=%d/%d",
+          wheel[0], wheel[1], wheel[0] - wheel[1], applied[0], applied[1]);
+      const unsigned ahead = int8_t(direction_)*(wheel[0]-wheel[1])>0 ? 0 : 1;
+      log("SLIP", "M%u leads M%u %s%s; slip?",ahead+1,2-ahead,directionName(),nearEdge?" edge":"");
+      latch(MotorFault::WheelMismatch, ahead+1);
+      stop(now, "encoders disagree");
+      return;
+    }
+    if (positionKnown && boundaryLeft <= stopLeadM() &&
+        (mode == Mode::Timed || mode == Mode::Jog)) { stop(now, "track limit"); return; }
+
+    const float remaining = sign * (target - (positionKnown ? positionForTarget(target) : position));
+    const bool positioning = positionCommand();
+    if (positioning) {
+      if (waiting_) {
+        if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
+          const float next = program == 1 ? (target == high_ ? low_ : high_) : nextTarget();
+          if (!beginTarget(next, Mode::Program, now)) stop(now, "program ended");
+        }
+        return;
+      }
+
+      if (serviceFinalApproach(remaining, now)) return;
+      if (positionKnown && boundaryLeft <= 0) {
+        stop(now, "track limit");
+        return;
+      }
+    }
+    const bool creeping = finalPhase_ == FinalPhase::Creep;
+    const unsigned stalled=diagnostics_.update(now,sign,applied,wheelMps(0),wheelMps(1));
+    if(stalled) log("WARN", "M%u slow M%u moves %s%s PWM=%d/%d",stalled,3-stalled,directionName(),nearEdge?" edge":"",applied[0],applied[1]);
+    for (unsigned i = 0; i < 2; ++i) {
+      int64_t progress;
+      if (feedback_[i].sample(count[i], now, progress) && progress <= 0) {
+        latch(progress < 0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
+        const auto &cfg = settings_[i];
+        const int physical = cfg.reverseMotor ? -applied[i] : applied[i];
+        log("FAULT", "M%u dir=%d ticks=%lld PWM=%d", i + 1, sign, (long long)progress, applied[i]);
+        if (progress==0 && sign*wheelMps(1-i)>.05f)
+          log("SLIP", "M%u stall M%u moves %s%s; load/slip/encoder?",i+1,2-i,directionName(),nearEdge?" edge":"");
+        log("PWM", "M%u GPIO%u=%d GPIO%u=%d cmd", i + 1,
+            cfg.pwmA, max(0, physical), cfg.pwmB, max(0, -physical));
+        stop(now, "motor feedback fault");
+        return;
+      }
+    }
+    if (now - lastPowered_ < 100) return;
+    if (now - lastUpdate_ < 10) return;
+    const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
+    lastUpdate_ = now;
+    bool startAssist=false;
+    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping,startAssist);
+    targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
+    float progressDifference=0;
+    if (!driveBalancedWheels(sign,targetMps,creeping,startAssist,updateSeconds,now,progressDifference)) return;
+    reportDrive(now,targetMps,progressDifference);
+  }
+ private:
+  float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
+                           uint32_t elapsed,bool creeping,bool& startAssist) const {
+    const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
+    float limitMps = maxSpeedMps();
+    if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
+    else limitMps = min(limitMps, presetKmh(speed) / 3.6f);
+    const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
+    const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
+        max(0.0f, sign * (position - segmentStartM_));
+    const MotionZones zones=motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
+    // For known target distances, reserve enough braking room before accelerating.
+    if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
+    float targetMps = tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    float distanceLeft = positioning ? remaining : INFINITY;
+    if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
+    startAssist=travelled<=zones.hold && !creeping;
+    if (isfinite(distanceLeft)) {
+      const float approach=tunedEnd(limitMps,finishMps,distanceLeft,zones,tuning,stopLeadM());
+      if (approach<targetMps || distanceLeft<=zones.brake) startAssist=false;
+      targetMps=min(targetMps,approach);
+    }
+    if (mode == Mode::Timed && RampDownMs)
+      targetMps = min(targetMps, limitMps * min(1.0f, (duration_ - elapsed) / float(RampDownMs)));
+    if (creeping) targetMps = min(limitMps, FinalCreepMps);
+    return targetMps;
+  }
+  bool driveBalancedWheels(int sign,float targetMps,bool creeping,bool startAssist,float updateSeconds,
+                           uint32_t now,float& progressDifference) {
+    const float controlSeconds = speedSampleSeconds_;
+    speedSampleSeconds_ = 0;
+    if (creeping) wheelBalance_.reset();
+    else if (controlSeconds > 0) {
+      wheelBalance_.updateLinear(sign*wheelMps(0),sign*wheelMps(1),controlSeconds,tuning.balancePct/100.f);
+    }
+    progressDifference = 0;
+    if (centered && calibrated()) {
+      const float first = float(count[0] - origin_[0]) * metersPerCount_[0];
+      const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
+      progressDifference = sign * (first - second);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      // Reduce output on the leading wheel without increasing the other wheel's duty.
+      const float correction=wheelBalance_.correction(i,progressDifference,tuning.balancePct/100.f);
+      // Do not reduce available torque just because the speed setpoint is low.
+      const float ceiling = pwmCeiling(i);
+      const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
+      const float duty=wheelDuty(targetMps,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
+          correction,controlSeconds,startAssist,fabsf(applied[i])/1023.f,updateSeconds,tuning,integral_[i]);
+      write(i,sign*int(duty*1023.f),now);
+      if (faulted()) { stop(now, "motor PWM error"); return false; }
+    }
+    return true;
+  }
+  void reportDrive(uint32_t now,float targetMps,float progressDifference) {
+    if (now - telemetryAt_ >= 500) {
+      telemetryAt_ = now;
+      log("MOTOR", "PWM=%d/%d goal=%.2f km/h M1=%.2f M2=%.2f", applied[0], applied[1], targetMps*3.6f,
+          wheelMps(0)*3.6f, wheelMps(1)*3.6f);
+      if (wheelBalance_.trim(0) > 0 || wheelBalance_.trim(1) > 0)
+        log("BALANCE", "M1 trim=%.1f%% M2 trim=%.1f%%", 100 * wheelBalance_.trim(0), 100 * wheelBalance_.trim(1));
+      if (fabsf(progressDifference) >= 0.005f)
+        log("BALANCE", "travel difference=%+.1f cm from reference", progressDifference * 100.0f);
+    }
+  }
+  float positionForTarget(float metres) const {
+    if (metres == low_) return wheelPosition(false) + HalfWheelbaseM;
+    if (metres == high_) return wheelPosition(true) - HalfWheelbaseM;
+    return position;
+  }
+  float stopLeadM() const { return tuning.stopMm/1000.f; }
+  float pwmCeiling(unsigned i) const {
+    const float requestedCeiling = maxPwm / 100.0f;
+    return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
+  }
+  enum class FinalPhase : uint8_t { Drive, Brake, Creep };
+  bool serviceFinalApproach(float remaining, uint32_t now) {
+    if (finalPhase_ == FinalPhase::Drive && remaining > stopLeadM()) return false;
+    if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
+    if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
+      stop(now, "braking or creep timed out");
+      return true;
+    }
+    const float tolerance = mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
+    if (finalPhase_ == FinalPhase::Drive || (finalPhase_ == FinalPhase::Creep && remaining <= tolerance)) {
+      targetCentiKmh = 0;
+      finalPhase_ = FinalPhase::Brake;
+      lastPowered_ = brakeAt_ = now;
+      for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
+      log("BRAKE", "LOW/LOW remaining=%.3f m", remaining);
+      if (faulted()) stop(now, "motor PWM error");
+      return true;
+    }
+    if (finalPhase_ == FinalPhase::Creep) return false;
+    if (now - brakeAt_ < BrakeQuietMs || now - lastEncoderChange_ < BrakeQuietMs) return true;
+    if (mode == Mode::Park && fabsf(remaining) > tolerance) {
+      if (parkCorrections_ >= ParkCorrectionLimit) {
+        stop(now, "park correction limit");
+        return true;
+      }
+      ++parkCorrections_;
+      direction_ = target > positionForTarget(target) ? Direction::Right : Direction::Left;
+      finalPhase_ = FinalPhase::Creep;
+      brakeAt_ = now;
+      log("PARK", "correction=%u remaining=%+.3f m", parkCorrections_, target - position);
+      return true;
+    }
+    if (remaining > tolerance && (mode == Mode::Park || mode == Mode::Survey)) {
+      finalPhase_ = FinalPhase::Creep;
+      brakeAt_ = now;
+      log("BRAKE", "wheels stopped short; creep remaining=%.3f m", remaining);
+      return true;
+    }
+    if (mode == Mode::Survey && fabsf(remaining) <= TargetToleranceM) {
+      surveyed_ = true;
+      log("ENCODER", "shared cable survey complete at %.3f m", position);
+    }
+    if (fabsf(remaining) > ProgramOvershootToleranceM || mode != Mode::Program) {
+      stop(now, remaining < -TargetToleranceM ? "target overshot" : remaining > tolerance ? "stopped short; no automatic restart" : "at target, wheels stopped");
+      return true;
+    }
+    saveStop(target, segmentStartM_, int8_t(direction_));
+    logMoveEnd(now, "segment complete");
+    waiting_ = true;
+    waitAt_ = now;
+    return true;
+  }
+  const char *directionName() const { return direction_ == Direction::Right ? "RIGHT" : "LEFT"; }
+  void logMoveEnd(uint32_t now, const char *reason) {
+    log("MOVE", "END at=%+.3f m %lu ms (%s)", position, (unsigned long)(now - started_), reason);
+  }
+  bool positionCommand() const { return mode == Mode::Target || mode == Mode::Program || mode == Mode::Survey || mode == Mode::Park; }
+  void saveStop(float commanded, float origin, int8_t direction) {
+    log("POSITION", "target=%.3f m measured=%.3f m error=%+.1f cm travel=%+.3f m",
+        commanded, position, direction * (position - commanded) * 100.0f, position - origin);
+    if (commanded == low_ || commanded == high_) {
+      const bool right = commanded == high_;
+      const float axleTarget = commanded + (right ? HalfWheelbaseM : -HalfWheelbaseM);
+      const float axlePosition = wheelPosition(right);
+      log("AXLE", "%s target=%+.3f m measured=%+.3f m error=%+.1f cm",
+          right ? "RIGHT" : "LEFT", axleTarget, axlePosition, (axlePosition - axleTarget) * 100.0f);
+    }
+  }
+  bool validDirection(Direction d) const { return d == Direction::Left || d == Direction::Right; }
+  bool refreshEncoders(uint32_t now) {
+    int64_t current[2];
+    for (unsigned i = 0; i < 2; ++i) {
+      if (!encoder_[i].read(current[i])) {
+        encodersReady = false;
+        lastEncoderChange_ = now;
+        latch(MotorFault::EncoderRead, i + 1);
+        return false;
+      }
+    }
+    if (!encodersReady || count[0] != current[0] || count[1] != current[1]) lastEncoderChange_ = now;
+    count[0] = current[0]; count[1] = current[1];
+    encodersReady = true;
+    return true;
+  }
+  void latch(MotorFault reason, uint8_t motor = 0) {
+    if (faulted()) return;
+    fault = reason;
+    faultMotor = motor;
+    faultAt_ = millis();
+    log("FAULT", "motor=%u %s", motor, motorFaultMessage(reason));
+  }
+  bool start(Mode modeWanted, Direction direction, uint32_t now, uint32_t duration = 0) {
+    if (!refreshEncoders(now)) { stop(now, "encoder read error before start"); return false; }
+    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered)) return false;
+    if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
+                          float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) {
+      latch(MotorFault::WheelMismatch);
+      stop(now, "encoders disagree before start");
+      return false;
+    }
+    const bool reversing = direction != direction_;
+    if (mode != Mode::Idle && !waiting_) stop(now, "replaced");
+    reversalWaiting_ = reversing && (now - lastPowered_ < ReferenceQuietMs || !wheelsQuiet(now, ReferenceQuietMs));
+    reversalAt_ = now;
+    if (reversalWaiting_) log("MOVE", "reversal: waiting for quiet wheels");
+    stopPending_ = false;
+    mode = modeWanted;
+    targetCentiKmh = 0;
+    direction_ = direction;
+    started_ = now;
+    segmentStartM_ = position;
+    duration_ = duration;
+    waiting_ = false;
+    finalPhase_ = FinalPhase::Drive;
+    wheelBalance_.reset();
+    diagnostics_.reset();
+    for (unsigned i = 0; i < 2; ++i) {
+      integral_[i] = 0;
+    }
+    return true;
+  }
+  bool beginTarget(float metres, Mode m, uint32_t now) {
+    if (!centered || !calibrated() || (side_ && !surveyed_ && m != Mode::Survey) ||
+        !isfinite(metres) || metres < low_ - RailCommandToleranceM || metres > high_ + RailCommandToleranceM) return false;
+    if (metres <= low_ + RailCommandToleranceM) metres = low_;
+    else if (metres >= high_ - RailCommandToleranceM) metres = high_;
+    const float current = positionForTarget(metres);
+    if (fabsf(metres - current) <= (m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
+      stop(now, "already at target");
+      return true;
+    }
+    if (!start(m, metres > current ? Direction::Right : Direction::Left, now)) return false;
+    segmentStartM_ = position;
+    segmentLength_ = fabsf(metres - current);
+    target = metres;
+    log("MOVE", "START %s from=%+.3f m target=%+.3f m distance=%.3f m",
+        directionName(), segmentStartM_, target, segmentLength_);
+    return true;
+  }
+  float nextTarget() {
+    if (program != 2) return nextProgramTarget(program, position, low_, high_, distanceScale());
+    if (ladderCentering_) ladderCentering_ = false;
+    const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
+    const float mark = ladderCenterM_ + (ladderNextRight_ ? radius : -radius);
+    if (ladderNextRight_) {
+      if (ladderAscending_) {
+        if (ladderLevel_ < ladderMaxLevel_) ++ladderLevel_;
+        else { ladderAscending_ = false; if (ladderLevel_) --ladderLevel_; }
+      } else if (ladderLevel_) --ladderLevel_;
+      else { ladderAscending_ = true; if (ladderMaxLevel_) ++ladderLevel_; }
+    }
+    ladderNextRight_ = !ladderNextRight_;
+    return mark;
+  }
+  float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
+  void write(unsigned i, int val, uint32_t now) {
+    if (!pwmReady_[i] || val == applied[i]) return;
+    const auto &cfg = settings_[i];
+    const int physical = cfg.reverseMotor ? -val : val;
+    // Clear the opposite input before applying duty to the selected input.
+    const bool ok = writeDirectionalPwm(cfg, val, [](uint8_t pin, int duty) { return ledcWrite(pin, duty); });
+    if (!ok) {
+      for (uint8_t pin : {cfg.pwmA, cfg.pwmB}) {
+        ledcDetach(pin);
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+      }
+      pwmReady_[i] = false;
+      latch(MotorFault::PwmOutput, i + 1);
+      feedback_[i].update(0, count[i], now);
+      applied[i] = 0;
+      return;
+    }
+    if ((val > 0) != (applied[i] > 0) || (val < 0) != (applied[i] < 0)) {
+      log("PWM", "M%u command GPIO%u=%d GPIO%u=%d", i + 1, cfg.pwmA, max(0, physical), cfg.pwmB, max(0, -physical));
+    }
+    feedback_[i].update(val, count[i], now);
+    applied[i] = val;
+  }
+  uint8_t parkCorrections_ = 0;
+  uint32_t faultAt_ = 0, reversalAt_ = 0;
+  bool reversalWaiting_ = false;
+  bool stopPending_ = false;
+  uint32_t stopAt_ = 0;
+  float stoppedTarget_ = 0, stoppedOrigin_ = 0;
+  int8_t stoppedDirection_ = 0;
+  int side_ = 0;
+  bool surveyed_ = false;
+  float low_ = -LimitM, high_ = LimitM, referenceM_ = 0;
+  float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0, ladderStepM_ = 2.0f;
+  uint16_t ladderLevel_ = 0, ladderMaxLevel_ = 0;
+  bool ladderCentering_ = false, ladderAscending_ = true, ladderNextRight_ = false;
+  float segmentStartM_ = 0, segmentLength_ = 0, speedSampleSeconds_ = 0;
+  const MotorSettings *settings_ = Motors;
+  float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
+  Encoder encoder_[2];
+  MotorFeedbackCheck feedback_[2];
+  WheelBalance wheelBalance_;
+  DriveDiagnostics diagnostics_;
+  int64_t origin_[2]{};
+  int64_t sampledCounts_[2]{};
+  float integral_[2]{};
+  bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
+  Direction direction_ = Direction::Right;
+  FinalPhase finalPhase_ = FinalPhase::Drive;
+  uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;
+  uint32_t lastPowered_ = 0, lastUpdate_ = 0, waitAt_ = 0, telemetryAt_ = 0;
+  uint32_t sampledAt_ = 0;
+  uint32_t finalStartedAt_ = 0, brakeAt_ = 0;
+};
+
+}

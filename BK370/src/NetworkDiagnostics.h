@@ -1,0 +1,38 @@
+#pragma once
+#include <atomic>
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <WiFi.h>
+namespace bk370 {
+// Event callbacks run on a separate FreeRTOS task.
+struct NetworkDiagnostics {
+  std::atomic<uint32_t> disconnects{0}, gotIp{0}, reason{0};
+  uint32_t wsOpened=0, wsClosed=0, leaseTimeouts=0, lastTick=0, maxLoopGap=0, frames=0, lastBroadcast=0, maxBroadcastGap=0;
+  void begin(bool station) {
+    if (!station) return;
+    WiFi.onEvent([this](WiFiEvent_t, WiFiEventInfo_t info) {
+      reason.store(info.wifi_sta_disconnected.reason); ++disconnects;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([this](WiFiEvent_t, WiFiEventInfo_t) { ++gotIp; }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  }
+  void tick(uint32_t now) {
+    if(lastTick && now-lastTick>maxLoopGap) maxLoopGap=now-lastTick;
+    lastTick=now;
+  }
+  void broadcast(uint32_t now) {
+    if(lastBroadcast && now-lastBroadcast>maxBroadcastGap) maxBroadcastGap=now-lastBroadcast;
+    lastBroadcast=now; ++frames;
+  }
+  void serialize(JsonDocument &d,bool station,uint32_t boot,unsigned clients) const {
+    d["boot"]=boot; d["uptime_ms"]=millis(); d["mode"]=station?"STA":"AP";
+    d["wifi_connected"]=station?WiFi.status()==WL_CONNECTED:true;
+    if(station && WiFi.status()==WL_CONNECTED) d["rssi_dbm"]=WiFi.RSSI();
+    d["channel"]=WiFi.channel(); d["ip"]=(station?WiFi.localIP():WiFi.softAPIP()).toString();
+    d["wifi_disconnects"]=disconnects.load(); d["got_ip"]=gotIp.load(); d["last_wifi_reason"]=reason.load();
+    d["ws_opened"]=wsOpened; d["ws_closed"]=wsClosed; d["ws_clients"]=clients;
+    d["operator_timeouts"]=leaseTimeouts; d["max_loop_gap_ms"]=maxLoopGap;
+    d["frames"]=frames; d["last_broadcast_ms"]=lastBroadcast; d["max_broadcast_gap_ms"]=maxBroadcastGap;
+    d["free_heap"]=ESP.getFreeHeap();
+  }
+};
+}

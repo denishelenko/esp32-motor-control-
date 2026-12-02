@@ -1,0 +1,59 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "BK370: OTA — вибрати каретку",
+      "type": "process",
+      "command": "python",
+      "args": [
+        "${workspaceFolder}/tools/upload_ota_target.py",
+        "${input:bkProfile}",
+        "${input:bkTarget}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "bkProfile",
+      "type": "pickString",
+      "description": "Профіль прошивки",
+      "options": [
+        "single",
+        "single_ota",
+        "main",
+        "main_ota",
+        "main_no_ina226",
+        "main_no_ina226_ota",
+        "remote",
+        "remote_ota",
+        "remote_no_ina226",
+        "remote_no_ina226_ota",
+        "motor_calibration",
+        "motor_calibration_ota",
+        "main_shared",
+        "main_shared_ota",
+        "main_shared_no_ina226",
+        "main_shared_no_ina226_ota",
+        "remote_shared",
+        "remote_shared_ota",
+        "remote_shared_no_ina226",
+        "remote_shared_no_ina226_ota"
+      ],
+      "default": "main_ota"
+    },
+    {
+      "id": "bkTarget",
+      "type": "promptString",
+      "description": "Поточне ім’я ESP32 або IP (без http://)",
+      "default": "motor-control.local"
+    }
+  ]
+}
