@@ -135,9 +135,13 @@ class Firmware {
         }
         if (type == WStype_TEXT) receiveUi(client, data, length);
         else if (type == WStype_DISCONNECTED && lease_.disconnected(client)) {
-          stopBoth(millis(), "operator disconnected");
-          lease_.release();
-          notifyClient("Оператор відключився. Рух зупинено.");
+          if (lease_.drop(client)) {
+            stopBoth(millis(), "operator disconnected");
+            lease_.release();
+            notifyClient("Ручне керування: оператор відключився. Рух зупинено.");
+          } else {
+            log("NET", "Autonomous run continues; remaining grace %lu ms", (unsigned long)lease_.remaining(millis()));
+          }
         }
       });
       if constexpr (!HomeWifi) log("WEB", "http://%s.local/ or http://192.168.4.1/", deviceName_.c_str());
@@ -222,16 +226,17 @@ class Firmware {
       }
       if constexpr (Role == 1 && SharedCable) serviceParking(now, online && remoteHandshake_);
       if (!motionActive(now)) lease_.release();
-      if (now - broadcastAt_ >= 100) broadcast(now);
+      if (now - broadcastAt_ >= 200) broadcast(now);
     }
     if constexpr (Role != 2) sampleNetwork(now, online && remoteHandshake_);
     wasOnline_ = online;
   }
  private:
   bool expireOperator(uint32_t now) {
+    if (lease_.expireOwner(now)) log("NET", "Command owner released; autonomous run continues");
     if (!lease_.expired(now)) return false;
     ++networkDiag_.leaseTimeouts;
-    stopBoth(now,"operator heartbeat timeout"); lease_.release();
+    stopBoth(now, lease_.autonomous ? "operator absence 120 s" : "operator heartbeat timeout"); lease_.release();
     notifyClient("Втрачено зв’язок з оператором. Рух зупинено.");
     return true;
   }
@@ -473,8 +478,9 @@ class Firmware {
     auto rows = result["power"].to<JsonArray>();
     uint32_t cursor = sameBoot ? strtoul(server_.arg("powerAfter").c_str(), nullptr, 10) : 0;
     const uint32_t oldest = powerEnd_ > PowerCapacity ? powerEnd_ - PowerCapacity : 0;
+    result["powerGap"] = sameBoot && (cursor < oldest || cursor > powerEnd_);
     cursor = cursor <= powerEnd_ ? max(cursor, oldest) : oldest;
-    for (uint8_t i = 0; i < 24 && cursor < powerEnd_; ++i, ++cursor) {
+    for (uint8_t i = 0; i < 48 && cursor < powerEnd_; ++i, ++cursor) {
       const auto &point = powerHistory_[cursor % PowerCapacity];
       auto row = rows.add<JsonArray>();
       row.add(point.at);
@@ -533,8 +539,10 @@ class Firmware {
   void serializePwm(JsonDocument &result, bool sameBoot) {
     result["pwmSources"] = 1 | (Role == 1 && remoteBoot_ ? 2 : 0);
     auto rows = result["pwm"].to<JsonArray>();
-    uint32_t cursor = pwmHistory_.resume(sameBoot ? strtoul(server_.arg("pwmAfter").c_str(), nullptr, 10) : 0);
-    for (uint8_t i = 0; i < 24 && cursor < pwmHistory_.end(); ++i, ++cursor) {
+    const uint32_t requested = sameBoot ? strtoul(server_.arg("pwmAfter").c_str(), nullptr, 10) : 0;
+    uint32_t cursor = pwmHistory_.resume(requested);
+    result["pwmGap"] = sameBoot && requested != cursor;
+    for (uint8_t i = 0; i < 48 && cursor < pwmHistory_.end(); ++i, ++cursor) {
       const auto &point = pwmHistory_.at(cursor);
       auto row = rows.add<JsonArray>();
       row.add(point.at);
@@ -564,13 +572,12 @@ class Firmware {
       uint16_t(socket_.connectedClients()),uint8_t(wifiUp),uint8_t(Role == 1 && radioOnline)};
     networkHistory_.push(point);
   }
-  void serveNetworkHistory() {
-    const uint32_t requestedBoot = strtoul(server_.arg("boot").c_str(), nullptr, 10);
-    uint32_t after = requestedBoot == boot_ ? strtoul(server_.arg("after").c_str(), nullptr, 10) : 0;
+  void serializeNetworkHistory(JsonObject d, uint32_t requestedBoot, uint32_t requestedAfter) {
+    uint32_t after = requestedBoot == boot_ ? requestedAfter : 0;
     const uint32_t first = networkHistory_.begin(), end = networkHistory_.end();
     const bool truncated = after < first || after > end;
     if (truncated) after = first;
-    JsonDocument d; d["boot"] = boot_; d["truncated"] = truncated; d["mode"] = HomeWifi ? "STA" : "AP"; d["radio"] = Role == 1;
+    d["boot"] = boot_; d["truncated"] = truncated; d["mode"] = HomeWifi ? "STA" : "AP"; d["radio"] = Role == 1;
     auto rows = d["rows"].to<JsonArray>();
     for (unsigned count=0; after<end && count<20; ++count,++after) {
       const auto &p = networkHistory_.at(after); auto r=rows.add<JsonArray>();
@@ -580,6 +587,11 @@ class Firmware {
       if(p.remoteAge != UINT32_MAX) r.add(p.remoteAge); else r.add(nullptr);
     }
     d["cursor"]=after; d["pending"]=after<end;
+  }
+  void serveNetworkHistory() {
+    JsonDocument d;
+    serializeNetworkHistory(d.to<JsonObject>(), strtoul(server_.arg("boot").c_str(), nullptr, 10),
+                            strtoul(server_.arg("after").c_str(), nullptr, 10));
     String body; serializeJson(d,body); server_.sendHeader("Cache-Control","no-store"); server_.send(200,"application/json; charset=utf-8",body);
   }
   void serveEventLog() {
@@ -588,8 +600,9 @@ class Firmware {
     if (cursor > eventLog.latest()) cursor = 0;
     JsonDocument result;
     result["boot"] = boot_;
+    result["eventGap"] = requestedBoot == boot_ && eventLog.latest() > EventLogCapacity && cursor < eventLog.latest() - EventLogCapacity;
     auto lines = result["lines"].to<JsonArray>();
-    for (uint8_t i = 0; i < 12; ++i) {
+    for (uint8_t i = 0; i < 24; ++i) {
       const char *line = nullptr;
       const uint32_t next = eventLog.next(cursor, line);
       if (!next) break;
@@ -597,6 +610,11 @@ class Firmware {
       cursor = next;
     }
     result["cursor"] = cursor;
+    result["eventPending"] = cursor < eventLog.latest();
+    if (server_.arg("network") == "1") {
+      serializeNetworkHistory(result["network"].to<JsonObject>(), requestedBoot,
+                              strtoul(server_.arg("networkAfter").c_str(), nullptr, 10));
+    }
     serializePower(result, requestedBoot == boot_);
     serializePwm(result, requestedBoot == boot_);
     String body;
@@ -723,7 +741,6 @@ class Firmware {
     ui_.reconcile(index, SharedUiState::StartTime, s.tuning.startDs/10.0f);
     ui_.reconcile(index, SharedUiState::AccelRate, s.tuning.accelDkmh/10.0f);
     ui_.reconcile(index, SharedUiState::DecelRate, s.tuning.decelDkmh/10.0f);
-    ui_.reconcile(index, SharedUiState::BalancePct, s.tuning.balancePct/1.0f);
     ui_.reconcile(index, SharedUiState::StopMm, s.tuning.stopMm/1000.f);
     ui_.reconcile(index, SharedUiState::AccelShare, s.tuning.accelShare);
     ui_.reconcile(index, SharedUiState::BrakeShare, s.tuning.brakeShare);
@@ -743,7 +760,10 @@ class Firmware {
       notifyClient("Аварійна зупинка з браузера."); return;
     }
     if (expireOperator(now)) return;
-    if (!strcmp(type, "heartbeat")) { lease_.heartbeat(client, now); return; }
+    if (!strcmp(type, "heartbeat")) {
+      if (lease_.heartbeat(client, now)) log("NET", "Control page presence restored; autonomous run retained");
+      return;
+    }
     if (!strcmp(type, "ping")) {
       JsonDocument reply; reply["type"]="pong"; reply["id"]=d["id"] | 0U;
       String body; serializeJson(reply,body); socket_.sendTXT(client,body); return;
@@ -804,9 +824,8 @@ class Firmware {
       const float decelRate = d["decelRate"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::DecelRate, decelRate)) return;
       c.tuning.decelDkmh=uint8_t(lroundf(decelRate*10));
-      const float balancePct = d["balancePct"] | -1.f;
-      if (!SharedUiState::valid(SharedUiState::BalancePct, balancePct)) return;
-      c.tuning.balancePct=uint8_t(lroundf(balancePct*1));
+      // Keep balance enabled; no browser-adjustable duty correction.
+      c.tuning.balancePct=MotionTuning{}.balancePct;
       const float stopM=d["stopM"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::StopMm,stopM)) return;
       c.tuning.stopMm=uint8_t(lroundf(stopM*1000.f));
@@ -937,7 +956,6 @@ class Firmware {
     }
     const bool synchronized = c.op == Op::Survey || (linked_ && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
         c.op != Op::ServoTiming && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
-        !(MixedGan && c.op == Op::PwmLimit) &&
         (!SharedCable || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
@@ -946,9 +964,9 @@ class Firmware {
       notifyClient("Дочекайтеся підтвердження зміни мітки другої каретки.");
       return;
     }
-    const bool settingCommand = c.op == Op::Speed || c.op == Op::PwmLimit ||
+    const bool settingCommand = c.op == Op::Speed ||
         c.op == Op::SpeedProfile || c.op == Op::ServoTiming || c.op == Op::TrackLength || c.op == Op::CurrentLimit;
-    if (remote && (pending_.op == Op::Speed || pending_.op == Op::PwmLimit ||
+    if (remote && (pending_.op == Op::Speed ||
         pending_.op == Op::SpeedProfile || pending_.op == Op::ServoTiming || pending_.op == Op::TrackLength ||
         pending_.op == Op::CurrentLimit) &&
         c.op != Op::Stop && c.op != Op::MotorStop) {
@@ -997,7 +1015,8 @@ class Firmware {
     }
     const bool startsMotion = programCommand || c.op == Op::Target || c.op == Op::Jog ||
         c.op == Op::Timed || c.op == Op::Survey || (c.op == Op::Servo && c.direction);
-    if (startsMotion) lease_.acquire(client, now);
+    if (startsMotion) lease_.acquire(client, now, programCommand || c.op == Op::Target ||
+        (c.op == Op::Servo && lease_.active && lease_.autonomous));
     if (SharedCable && (programCommand || manualCommand) && lease_.owner != MotionLease::None)
       armParking(true);
     if (remote) {
@@ -1045,7 +1064,6 @@ class Firmware {
       obj["startTime"] = s.tuning.startDs/10.0f;
       obj["accelRate"] = s.tuning.accelDkmh/10.0f;
       obj["decelRate"] = s.tuning.decelDkmh/10.0f;
-      obj["balancePct"] = s.tuning.balancePct/1.0f;
       obj["stopM"] = s.tuning.stopMm/1000.f;
       obj["accelShare"] = s.tuning.accelShare;
       obj["brakeShare"] = s.tuning.brakeShare;
@@ -1113,7 +1131,10 @@ class Firmware {
     d["type"] = "state";
     d["linked"] = linked_;
     d["notice"] = notice_;
-    d["motionOwned"] = lease_.owner != MotionLease::None;
+    d["motionOwned"] = lease_.active;
+    d["autonomous"] = lease_.active && lease_.autonomous;
+    d["operatorAgeMs"] = lease_.age(now);
+    d["operatorGraceMs"] = lease_.remaining(now);
     d["boot"] = boot_; d["uptimeMs"] = now; d["resetReason"] = int(esp_reset_reason());
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
     const bool systemStopNewer = lastSystemStop_[0] && (!local_.lastStopReason()[0] || int32_t(lastSystemStopAt_-local_.lastStopAt())>=0);

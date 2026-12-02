@@ -45,19 +45,19 @@ canvas{display:block;width:100%;height:clamp(145px,24vh,230px);touch-action:pan-
   <section class="chart chart-current" id="pwmSection">
    <h3>Командний ШІМ M1 / M2</h3><p id="pwmValues">Очікування даних…</p>
    <div class="plot"><canvas id="pwmPlot" tabindex="0" aria-label="Командний ШІМ моторів. Стрілки гортатимуть історію."></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>M1 — бурштинова лінія, M2 — піщана пунктирна. + вправо, − вліво, 0 — команда зупинки. Це командний PWM, не фізичний вимір GPIO.</p>
+   <p>M1 — блакитна лінія, M2 — жовта пунктирна. + вправо, − вліво, 0 — команда зупинки. Це командний PWM, не фізичний вимір GPIO.</p>
   </section>
   <section class="chart chart-current" id="speedSection">
    <h3>Задана та фактична швидкість коліс</h3><p id="speedValues">Очікування даних…</p>
    <div class="plot"><canvas id="speedPlot" tabindex="0" aria-label="Швидкість коліс, км/год"></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>M1 — бурштинова, M2 — піщана, ціль — зелена. Швидкість за енкодерами, не незалежний вимір переміщення.</p>
+   <p>M1 — блакитна, M2 — жовта, ціль — зелена. Швидкість за енкодерами, не незалежний вимір переміщення.</p>
   </section>
   <section class="chart chart-current" id="currentSection">
    <h3>Сумарний струм каретки</h3><p id="values">Очікування вимірів…</p>
    <p id="quality" hidden>Датчик досяг межі вимірювання. Справжній пік може бути вищим.</p>
    <p id="axisOverflow" hidden>Є виміри понад 10 А: графік обмежено шкалою, числові дані збережено.</p>
    <div class="plot"><canvas id="currentPlot" tabindex="0" aria-label="Струм. Стрілки гортатимуть історію. End повертає до нових даних."></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>Середній струм — зелена лінія. Пік інтервалу — помаранчева. Автомасштаб до 10 А; значення понад шкалу залишаються у вимірах.</p>
+   <p>Середній струм — бірюзова лінія. Пік інтервалу — помаранчева. Автомасштаб до 10 А; значення понад шкалу залишаються у вимірах.</p>
   </section>
   <section class="chart" id="voltageSection">
    <h3 id="voltageTitle">Напруга</h3><p id="voltageValue">—</p>
@@ -69,11 +69,11 @@ canvas{display:block;width:100%;height:clamp(145px,24vh,230px);touch-action:pan-
   </section>
  </div>
 </section>
-<details id="networkLog" class="net" open><summary>Зв’язок · Wi-Fi / ESP-NOW / WebSocket</summary>
+<details id="networkLog" class="net"><summary>Зв’язок · Wi-Fi / ESP-NOW / WebSocket</summary>
 <p id="netState" role="status">Відкрийте для перегляду історії.</p><div class="netGrid" id="netMetrics"></div>
 <h3>Рівень сигналу, dBm</h3><canvas id="netRssi" aria-label="Історія RSSI"></canvas><p>Бурштиновий — Wi-Fi BK1 → роутер (STA); піщаний — прийняті ESP-NOW пакети BK2 → BK1. Пропуски не домальовуються.</p>
 <h3>Максимальні паузи ESP32, мс</h3><canvas id="netGaps" aria-label="Максимальні паузи циклу та broadcast"></canvas><p>Накопичені максимуми від запуску: цикл — бурштиновий, broadcast — піщаний. Це не затримка браузера.</p>
-<div class="netControls"><button id="netCsv" type="button">Експорт CSV</button><a href="#networkLog">Живий тест (у прошивці)</a></div>
+<div class="netControls"><button id="netCsv" type="button">Експорт CSV</button><a href="/network">Живий тест HTTP / WebSocket</a></div>
 <h3>Зміни зв’язку</h3><div id="netEvents" class="netEvents"></div><p>1 вимір/с, до 10 хвилин у RAM. Лічильники від запуску; кілька подій за секунду можуть бути об’єднані. У режимі AP RSSI роутера відсутній. HTTP RTT цієї вкладки вимірюється лише під час перегляду; інтервали кадрів WebSocket доступні у живому тесті.</p></details>
 <section class="terminal" aria-label="Консоль ESP32">
  <div class="terminalBar">Рух і серво · BK1 / BK2</div>
@@ -82,19 +82,21 @@ canvas{display:block;width:100%;height:clamp(145px,24vh,230px);touch-action:pan-
 <script>
 // Offline preview: synthetic data only.
 window.fetch=async (url)=>{const u=new URL(url,'http://preview.invalid'),a=Number(u.searchParams.get('after')||0);let body;
-if(u.pathname==='/logs/network'){
-const all=Array.from({length:180},(_,i)=>{const drop=i>=95,radioOff=i>=130&&i<136;return [i*1000, i>=95&&i<98?null:Math.round(-52-18*i/180+3*Math.sin(i/8)),radioOff?null:Math.round(-57-9*i/180+4*Math.cos(i/7)),i>=95&&i<98?0:1,radioOff?0:1,drop?1:0,drop?2:1,drop?3:2,drop?1:0,0,drop?200:0,drop?128:26,drop?610:130,128000-i*3,2,radioOff?750:Math.round(20+25*Math.abs(Math.sin(i)))];});body={boot:370,cursor:Math.min(a+60,all.length),rows:all.slice(a,a+60),mode:'STA',radio:true,pending:a+60<all.length,truncated:false};
-}else{const start=Number(u.searchParams.get('pwmAfter')||0),powerStart=Number(u.searchParams.get('powerAfter')||0);let pwm=[],power=[];for(let i=0;i<600;i++){const t=i/10,phase=t%15,v=phase<2?phase*2.5:phase<10?5:phase<14?(14-phase)*1.25:0,p=v?20+v*2+Math.sin(t)*3:0;for(let k=0;k<2;k++){pwm.push([i*100,k,p,p*.86,0,0,v,v*.97,v]);power.push([i*100,k,p/13,p/12,11.8,p/10,23,75-k*13])}}const run={seen:true,active:false,peakKmh:5.1,goalAtPeak:5.2,peakGoal:5.2,elapsed:2300,samples:23,peakA:4.2,wheels:[{speedAtPeak:5,rpmAtPeak:380,pwmAtPeak:30,capAtPeak:35,peakKmh:5.2,peakRpm:390,peakPwm:35,peakUse:100},{speedAtPeak:5.2,rpmAtPeak:390,pwmAtPeak:25,capAtPeak:35,peakKmh:5.3,peakRpm:395,peakPwm:31,peakUse:88.6}]};body={boot:370,cursor:3,lines:a?[]:['[00:00] BOOT · Демо, не фактичні логи','[01:35] WIFI · disconnect, reason 200','[02:16] RADIO · BK2 online'],inaSources:3,pwmSources:3,power:power.slice(powerStart,powerStart+300),powerCursor:Math.min(powerStart+300,power.length),powerPending:powerStart+300<power.length,pwm:pwm.slice(start,start+300),pwmCursor:Math.min(start+300,pwm.length),pwmPending:start+300<pwm.length,runs:[run,run]};}return {ok:true,json:async()=>body};};
+const networkAfter=Number(u.searchParams.get("networkAfter")||0);
+function makeNetwork(a){
+const all=Array.from({length:180},(_,i)=>{const drop=i>=95,radioOff=i>=130&&i<136;return [i*1000, i>=95&&i<98?null:Math.round(-52-18*i/180+3*Math.sin(i/8)),radioOff?null:Math.round(-57-9*i/180+4*Math.cos(i/7)),i>=95&&i<98?0:1,radioOff?0:1,drop?1:0,drop?2:1,drop?3:2,drop?1:0,0,drop?200:0,drop?128:26,drop?610:130,128000-i*3,2,radioOff?750:Math.round(20+25*Math.abs(Math.sin(i)))];});return {boot:370,cursor:Math.min(a+20,all.length),rows:all.slice(a,a+20),mode:'STA',radio:true,pending:a+20<all.length,truncated:false};
+}
+{const start=Number(u.searchParams.get('pwmAfter')||0),powerStart=Number(u.searchParams.get('powerAfter')||0);let pwm=[],power=[];for(let i=0;i<600;i++){const t=i/10,phase=t%15,v=phase<2?phase*2.5:phase<10?5:phase<14?(14-phase)*1.25:0,p=v?20+v*2+Math.sin(t)*3:0;for(let k=0;k<2;k++){pwm.push([i*100,k,p,p*.86,0,0,v,v*.97,v]);power.push([i*100,k,p/13,p/12,11.8,p/10,23,75-k*13])}}const run={seen:true,active:false,peakKmh:5.1,goalAtPeak:5.2,peakGoal:5.2,elapsed:2300,samples:23,peakA:4.2,wheels:[{speedAtPeak:5,rpmAtPeak:380,pwmAtPeak:30,capAtPeak:35,peakKmh:5.2,peakRpm:390,peakPwm:35,peakUse:100},{speedAtPeak:5.2,rpmAtPeak:390,pwmAtPeak:25,capAtPeak:35,peakKmh:5.3,peakRpm:395,peakPwm:31,peakUse:88.6}]};body={boot:370,cursor:3,lines:a?[]:['[00:00] BOOT · Демо, не фактичні логи','[01:35] WIFI · disconnect, reason 200','[02:16] RADIO · BK2 online'],inaSources:3,pwmSources:3,power:power.slice(powerStart,powerStart+48),powerCursor:Math.min(powerStart+48,power.length),powerPending:powerStart+48<power.length,pwm:pwm.slice(start,start+48),pwmCursor:Math.min(start+48,pwm.length),pwmPending:start+48<pwm.length,runs:[run,run],eventPending:false};if(u.searchParams.get("network")==="1")body.network=makeNetwork(networkAfter); }return {ok:true,json:async()=>body};};
 </script><script>
 const out=document.getElementById("log"),state=document.getElementById("state");
 const byId=id=>document.getElementById(id);
 const power=byId("power"),carriage=byId("carriage");
 const history=[[],[]], pwmHistory=[[],[]], charts=[
- {id:"pwmPlot",unit:"%",pwm:true,series:[[2,"#e3ae70"],[3,"#d9d3ba"]]},
- {id:"currentPlot",unit:"А",series:[[2,"#a6c96d"],[3,"#D99A50"]]},
- {id:"voltagePlot",unit:"В",series:[[4,"#e3ae70"]]},
+ {id:"pwmPlot",unit:"%",pwm:true,series:[[2,"#E3AE70"],[3,"#D9D3BA"]]},
+ {id:"currentPlot",unit:"А",series:[[2,"#A6C96D"],[3,"#D99A50"]]},
+ {id:"voltagePlot",unit:"В",series:[[4,"#E3AE70"]]},
  {id:"chargePlot",unit:"%",series:[[7,"#A3E635"]]},
- {id:"speedPlot",unit:"км/год",wheelSpeed:true,series:[[6,"#e3ae70"],[7,"#d9d3ba"],[8,"#a6c96d"]]}
+ {id:"speedPlot",unit:"км/год",wheelSpeed:true,series:[[6,"#E3AE70"],[7,"#D9D3BA"],[8,"#A6C96D"]]}
 ];
 const windowMs=60000, isNumber=Number.isFinite, currentAxisMax=10;
 const live=byId("live");
@@ -305,6 +307,8 @@ for(const chart of charts){
  });
 }
 function updatePower(data){
+ if(data.powerGap)history.forEach(points=>points.length=0);
+ if(data.pwmGap)pwmHistory.forEach(points=>points.length=0);
  const inaSources=Number(data.inaSources)||0,pwmSources=Number(data.pwmSources)||0,sources=inaSources|pwmSources;
  power.hidden=!sources;
  document.body.classList.toggle("withPower",Boolean(sources));
@@ -323,6 +327,8 @@ function updatePower(data){
   const points=pwmHistory[row[1]];
   if(points)points.push(row);
  }
+ for(const points of history)if(points.length>1280)points.splice(0,points.length-1280);
+ for(const points of pwmHistory)if(points.length>1600)points.splice(0,points.length-1600);
  powerCursor=Number(data.powerCursor)||0;
  pwmCursor=Number(data.pwmCursor)||0;
  drawPower();
@@ -330,11 +336,15 @@ function updatePower(data){
 carriage.addEventListener("change",()=>{for(const chart of charts)chart.at=null;drawPower()});
 addEventListener("resize",drawPower);
 async function poll(){
- let delay=600;
+ let delay=1500;
+ if(document.hidden){setTimeout(poll,3000);return;}
  const controller=new AbortController();
- const deadline=setTimeout(()=>controller.abort(),3000);
+ const deadline=setTimeout(()=>controller.abort(),5000);
+ const started=performance.now();
+ const net=window.bkNetworkHistory;
+ const extra=net?.query(session)||"";
  try{
-  const reply=await fetch("/logs/events?after="+cursor+"&boot="+session+"&powerAfter="+powerCursor+"&pwmAfter="+pwmCursor,{cache:"no-store",signal:controller.signal});
+  const reply=await fetch("/logs/events?after="+cursor+"&boot="+session+"&powerAfter="+powerCursor+"&pwmAfter="+pwmCursor+extra,{cache:"no-store",signal:controller.signal});
   if(!reply.ok)throw new Error();
   const data=await reply.json();
   if(session&&session!==data.boot){
@@ -344,29 +354,36 @@ async function poll(){
    showLive();
   }
   session=data.boot;cursor=data.cursor;
+  if(data.eventGap)out.textContent="[Журнал] Старі події вийшли за межі кільцевого буфера.\n";
   if(data.lines.length){
    const atBottom=out.scrollTop+out.clientHeight>=out.scrollHeight-20;
    out.textContent=(out.textContent+data.lines.join("\n")+"\n").slice(-32000);
    if(atBottom)out.scrollTop=out.scrollHeight;
   }
   updatePower(data);
-  if(data.powerPending||data.pwmPending)delay=250;
-  state.textContent="ДЕМО · синтетичні дані, без ESP32";
- }catch{state.textContent="Немає зв’язку з ESP32. Повторне підключення…";}
+  if(data.network)net?.accept(data.network,Math.round(performance.now()-started));
+  const pending=data.powerPending||data.pwmPending||data.eventPending||data.network?.pending;
+  if(pending)delay=750;
+  state.textContent=pending?"На зв’язку · довантаження історії…":"На зв’язку · лише нові записи";
+ }catch{delay=3000;if(extra)net?.error();state.textContent="Немає зв’язку з ESP32. Повторне підключення…";}
  finally{clearTimeout(deadline);setTimeout(poll,delay);}
 }
 poll();
 </script><script>
 (()=>{
 const $=id=>document.getElementById(id), panel=$('networkLog');
-let boot=0,cursor=0,rows=[],mode='',radio=false,active=false,timer=null,requests=0,failures=0,rtt=null,maxRtt=0;
+let boot=0,cursor=0,rows=[],mode='',radio=false,requests=0,failures=0,rtt=null,maxRtt=0;
 const names=['uptime_ms','wifi_rssi_dbm','espnow_rssi_dbm','wifi_up','radio_up','wifi_disconnects','got_ip','ws_opened','ws_closed','operator_timeouts','last_wifi_reason','max_loop_gap_ms','max_broadcast_gap_ms','free_heap','ws_clients','radio_age_ms'];
 const fmt=v=>v==null?'—':String(v), time=t=>`${Math.floor(t/60000)}:${String(Math.floor(t/1000)%60).padStart(2,'0')}`;
 function chart(id,indices,lo,hi){const c=$(id),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const d=devicePixelRatio||1;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);const L=43,R=w-10,T=10,B=h-24;x.font='11px system-ui';x.strokeStyle='#536153';x.fillStyle='#BAC2B2';for(let j=0;j<=4;j++){let y=T+(B-T)*j/4;x.beginPath();x.moveTo(L,y);x.lineTo(R,y);x.stroke();x.fillText(Math.round(hi-(hi-lo)*j/4),2,y+4)}if(!rows.length)return;const first=rows[0][0],last=rows.at(-1)[0],span=Math.max(1000,last-first);x.fillText(time(first),L,h-5);x.fillText(time(last),Math.max(L,R-40),h-5);indices.forEach((k,i)=>{x.strokeStyle=['#D99A50','#d9d3ba'][i];x.lineWidth=2;x.beginPath();let prev=null;for(const r of rows){const v=r[k];if(v==null||!Number.isFinite(v)){prev=null;continue}const px=L+(R-L)*(r[0]-first)/span,py=B-(B-T)*(Math.max(lo,Math.min(hi,v))-lo)/(hi-lo);if(prev==null||r[0]-prev>2200)x.moveTo(px,py);else x.lineTo(px,py);prev=r[0]}x.stroke()})}
 function draw(){const r=rows.at(-1);if(!r)return;const fields=[['Wi-Fi BK1',r[3]?'Доступний':'Немає зв’язку'],['RSSI Wi-Fi',r[1]==null?'—':r[1]+' dBm'],['ESP-NOW BK2',radio?(r[4]?'Доступний':'Немає зв’язку'):'Не використовується'],['RSSI BK2',r[2]==null?'—':r[2]+' dBm'],['Розриви Wi-Fi',r[5]],['Отримання IP',r[6]],['WS відкрито / закрито',r[7]+' / '+r[8]],['WS клієнти',r[14]],['Таймаути оператора',r[9]],['Причина Wi-Fi (код)',r[10]],['Макс. цикл, мс',r[11]],['Макс. broadcast, мс',r[12]],['Вік пакета BK2, мс',r[15]],['Вільна RAM, байт',r[13]],['HTTP RTT цієї вкладки, мс',rtt],['Макс. HTTP RTT, мс',maxRtt],['HTTP успішно / помилок',requests+' / '+failures]];$('netMetrics').replaceChildren();for(const [k,v] of fields){const a=document.createElement('div'),b=document.createElement('small'),c=document.createElement('strong');a.className='netMetric';b.textContent=k;c.textContent=fmt(v);a.append(b,c);$('netMetrics').append(a)}const ev=[];for(let i=1;i<rows.length;i++){const a=rows[i-1],b=rows[i],messages=[];for(const [k,label] of [[3,'Wi-Fi'],[4,'ESP-NOW']])if(a[k]!==b[k]&&(k!==4||radio))messages.push(label+': '+(b[k]?'відновлено':'втрачено'));for(const [k,label] of [[5,'розриви Wi-Fi'],[6,'IP'],[7,'WS відкрито'],[8,'WS закрито'],[9,'таймаути оператора']])if(b[k]>a[k])messages.push(label+' +'+(b[k]-a[k])+(k===5?' (код '+b[10]+')':''));if(messages.length)ev.push(time(b[0])+' · '+messages.join(' · '))}$('netEvents').replaceChildren();for(const msg of ev.slice(-100).reverse()){const e=document.createElement('div');e.textContent=msg;$('netEvents').append(e)}if(!ev.length)$('netEvents').textContent='Змін у збереженому інтервалі немає.';chart('netRssi',[1,2],-100,-20);chart('netGaps',[11,12],0,Math.max(500,...rows.map(r=>Math.max(r[11],r[12]))));}
-async function load(){if(!panel.open||active)return;active=true;let delay=1500;const ctl=new AbortController(),deadline=setTimeout(()=>ctl.abort(),3000);try{const started=performance.now();const res=await fetch('/logs/network?boot='+boot+'&after='+cursor,{cache:'no-store',signal:ctl.signal});if(!res.ok)throw Error();const d=await res.json();rtt=Math.round(performance.now()-started);maxRtt=Math.max(maxRtt,rtt);requests++;if(boot!==d.boot||d.truncated)rows=[];boot=d.boot;cursor=d.cursor;mode=d.mode;radio=d.radio;rows.push(...d.rows);rows=rows.slice(-600);draw();$('netState').textContent=`${mode} · ${rows.length} вимірів · запуск ${boot}`+(d.pending?' · отримання історії…':'');if(d.pending)delay=400}catch(_){failures++;rtt=null;draw();$('netState').textContent='Немає доступу до ESP32. Збережені показники можуть бути застарілими.'}finally{clearTimeout(deadline);active=false;if(panel.open)timer=setTimeout(load,delay)}}
-if(location.hash==='#networkLog')panel.open=true;
-if(panel.open)load();
-panel.addEventListener('toggle',()=>{clearTimeout(timer);if(panel.open)load()});addEventListener('resize',()=>{if(panel.open)draw()});$('netCsv').addEventListener('click',()=>{const csv=[names.join(','),...rows.map(r=>r.map(v=>v??'').join(','))].join('\n');const u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='bk370-network-'+boot+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});
+// The main log poll carries network history too; no second HTTP loop.
+window.bkNetworkHistory={
+ query(session){return panel.open?'&network=1&networkAfter='+(boot===session?cursor:0):''},
+ accept(d,ms){rtt=ms;maxRtt=Math.max(maxRtt,rtt);requests++;if(boot!==d.boot||d.truncated)rows=[];boot=d.boot;cursor=d.cursor;mode=d.mode;radio=d.radio;rows.push(...d.rows);rows=rows.slice(-600);if(panel.open)draw();$('netState').textContent=`${mode} · ${rows.length} вимірів · запуск ${boot}`+(d.pending?' · отримання історії…':'')},
+ error(){failures++;rtt=null;if(panel.open)draw();$('netState').textContent='Немає доступу до ESP32. Збережені показники можуть бути застарілими.'}
+};
+panel.open=true; // Preview only
+panel.addEventListener('toggle',()=>{if(panel.open)draw()});addEventListener('resize',()=>{if(panel.open)draw()});$('netCsv').addEventListener('click',()=>{const csv=[names.join(','),...rows.map(r=>r.map(v=>v??'').join(','))].join('\n');const u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='bk370-network-'+boot+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});
 })();
 </script></html>

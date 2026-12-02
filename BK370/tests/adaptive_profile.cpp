@@ -22,6 +22,6 @@ int main(){
  assert(plannedCruise(20/3.6f,2/3.6f,1/3.6f,z,t,.015f)*3.6f>7);
  assert(segmentTimeoutMs(20,1/3.6f)>72000);assert(segmentTimeoutMs(2,5/3.6f)==30000);
  MotionLease lease;assert(lease.acquire(1,100));lease.heartbeat(2,1000);assert(!lease.allowed(2));assert(!lease.disconnected(2));assert(!lease.expired(1599));lease.heartbeat(1,1600);assert(lease.expired(1600));lease.release();assert(lease.acquire(2,1700));
- assert(!SharedUiState::valid(SharedUiState::StartPwm,35));assert(!SharedUiState::valid(SharedUiState::RisePct,50));
+ assert(SharedUiState::field("startPwm")==-1);assert(SharedUiState::field("risePct")==-1);
  std::cout<<"PASS 56 adaptive distance/speed combinations, safety envelope, time budget, viewer isolation, expired heartbeat, legacy PWM disabled\n";
 }

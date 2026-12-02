@@ -87,7 +87,6 @@ class MotorGroup {
                referenceCountsPerSecond_[1] * metersPerCount_[1]);
   }
   // Reserved legacy command cannot alter the hardware ceiling.
-  bool setPwmLimit(uint8_t) { return false; }
   bool setSpeedProfile(uint8_t start, uint32_t finish, float rampMetres, const MotionTuning& nextTuning = MotionTuning{}) {
     if (mode != Mode::Idle || applied[0] || applied[1] || !wheelsQuiet(millis(),ReferenceQuietMs) || start < MinProfileSpeedDkmh || start > MaxProfileSpeedDkmh ||
         finish < MinProfileSpeedDkmh || finish > MaxProfileSpeedDkmh || !nextTuning.valid()) return false;
@@ -399,16 +398,15 @@ class MotorGroup {
     if (now - lastUpdate_ < 10) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
-    bool startAssist=false;
-    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping,startAssist);
+    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping);
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     float progressDifference=0;
-    if (!driveBalancedWheels(sign,targetMps,creeping,startAssist,updateSeconds,now,progressDifference)) return;
+    if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference)) return;
     reportDrive(now,targetMps,progressDifference);
   }
  private:
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
-                           uint32_t elapsed,bool creeping,bool& startAssist) const {
+                           uint32_t elapsed,bool creeping) const {
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
     float limitMps = presetKmh(speed) / 3.6f;
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
@@ -423,10 +421,8 @@ class MotorGroup {
     float targetMps = tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
     float distanceLeft = positioning ? remaining : INFINITY;
     if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
-    startAssist=travelled<=zones.hold && !creeping;
     if (isfinite(distanceLeft)) {
       const float approach=tunedEnd(limitMps,finishMps,distanceLeft,zones,tuning,stopLeadM());
-      if (approach<targetMps || distanceLeft<=zones.brake) startAssist=false;
       targetMps=min(targetMps,approach);
     }
     if (mode == Mode::Timed && RampDownMs)
@@ -434,7 +430,7 @@ class MotorGroup {
     if (creeping) targetMps = min(limitMps, FinalCreepMps);
     return targetMps;
   }
-  bool driveBalancedWheels(int sign,float targetMps,bool creeping,bool startAssist,float updateSeconds,
+  bool driveBalancedWheels(int sign,float targetMps,bool creeping,float updateSeconds,
                            uint32_t now,float& progressDifference) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
@@ -455,7 +451,7 @@ class MotorGroup {
       const float ceiling = pwmCeiling(i);
       const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       const float duty=wheelDuty(targetMps,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
-          correction,controlSeconds,startAssist,fabsf(applied[i])/1023.f,updateSeconds,tuning,integral_[i]);
+          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i]);
       write(i,sign*int(duty*1023.f),now);
       if (faulted()) { stop(now, "motor PWM error"); return false; }
     }

@@ -7,8 +7,8 @@
 namespace bk370 {
 // Drafts are shared by browsers but never drive hardware until Apply.
 struct SharedUiState {
-  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartPwm, RisePct, StartTime, AccelRate, DecelRate, BalancePct, StopMm, AccelShare, BrakeShare, FieldCount };
-  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startPwm", "risePct", "startTime", "accelRate", "decelRate", "balancePct", "stopM", "accelShare", "brakeShare"};
+  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartTime, AccelRate, DecelRate, StopMm, AccelShare, BrakeShare, FieldCount };
+  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startTime", "accelRate", "decelRate", "stopM", "accelShare", "brakeShare"};
   struct Draft {
     float values[FieldCount]{};
     uint32_t mask = 0;
@@ -34,10 +34,8 @@ struct SharedUiState {
       case HoldM: return v>=0 && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelM: return v>=.1f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case FinalM: return v>=.05f && v<=1 && std::fabs(v*100-std::round(v*100))<.001f;
-      case StartPwm: case RisePct: return false; // Reserved protocol fields.
       case StartTime: return v>=.1f && v<=3 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelRate: case DecelRate: return v>=.5f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
-      case BalancePct: return v>=5 && v<=50 && std::floor(v)==v;
       case AccelShare: case BrakeShare: return v>=10 && v<=70 && std::floor(v)==v;
       case StopMm: return v>=.011f && v<=.100f && std::fabs(v*1000-std::round(v*1000))<.001f;
       default: return false;
@@ -56,29 +54,48 @@ struct SharedUiState {
   }
 };
 
-// One motion lease; a viewer heartbeat never acquires it.
+// Autonomous run presence and exclusive command ownership are separate.
 struct MotionLease {
   static constexpr uint8_t None = 255;
-  static constexpr uint32_t TimeoutMs = 1500;
+  static constexpr uint32_t TimeoutMs = 1500, AutonomousTimeoutMs = 120000;
   uint8_t owner = None;
-  uint32_t at = 0;
+  uint32_t at = 0, ownerAt = 0;
+  bool active = false, autonomous = false;
   bool allowed(uint8_t client) const { return owner == None || owner == client; }
-  bool acquire(uint8_t client, uint32_t now) {
+  bool acquire(uint8_t client, uint32_t now, bool autoRun = false) {
     if (!allowed(client)) return false;
-    owner = client; at = now; return true;
+    owner = client; at = ownerAt = now; active = true; autonomous = autoRun; return true;
   }
-  void heartbeat(uint8_t client, uint32_t now) { if (owner == client && !expired(now)) at = now; }
-  bool expired(uint32_t now) const { return owner != None && now - at >= TimeoutMs; }
+  uint32_t age(uint32_t now) const { return active ? now - at : 0; }
+  uint32_t remaining(uint32_t now) const {
+    const uint32_t limit = autonomous ? AutonomousTimeoutMs : TimeoutMs;
+    return active && age(now) < limit ? limit - age(now) : 0;
+  }
+  bool expired(uint32_t now) const { return active && !remaining(now); }
+  bool heartbeat(uint8_t client, uint32_t now) {
+    if (!active || expired(now) || (!autonomous && owner != client)) return false;
+    const bool recovered = autonomous && age(now) >= TimeoutMs;
+    at = now;
+    if (owner == client) ownerAt = now;
+    return recovered;
+  }
+  bool expireOwner(uint32_t now) {
+    if (!active || !autonomous || owner == None || now - ownerAt < TimeoutMs) return false;
+    owner = None; return true;
+  }
   bool disconnected(uint8_t client) const { return owner == client; }
-  void release() { owner = None; }
+  bool drop(uint8_t client) {
+    if (!active || !disconnected(client)) return false;
+    if (!autonomous) return true;
+    owner = None; return false;
+  }
+  void release() { owner = None; active = autonomous = false; at = ownerAt = 0; }
 };
 
 struct CalibrationUiState {
-  enum Field : uint8_t { Motors, Units, Turns, Metres, Speed, Smooth, Balance, StartM1, StartM2,
-                         ApproachM1, ApproachM2, TicksM1, TicksM2, SettingsOpen, EncoderOpen, Count };
-  static constexpr const char *keys[Count] = {"motors", "units", "turns", "metres", "speed", "smooth", "balance",
-      "startM1", "startM2", "approachM1", "approachM2", "ticksM1", "ticksM2", "settings", "encoderDetails"};
-  double values[Count] = {1, 0, 1, 1, 35, 1, 1, 35, 35, 25, 25, 409.2, 409.2, 0, 0};
+  enum Field : uint8_t { Motors, Units, Turns, Metres, Speed, TicksM1, TicksM2, SettingsOpen, EncoderOpen, Count };
+  static constexpr const char *keys[Count] = {"motors", "units", "turns", "metres", "speed", "ticksM1", "ticksM2", "settings", "encoderDetails"};
+  double values[Count] = {1, 0, 1, 1, 2, 409.2, 409.2, 0, 0};
   uint32_t revision = 1;
   static int field(const char *key) {
     for (unsigned i = 0; i < Count; ++i) if (!strcmp(key, keys[i])) return i;
@@ -87,14 +104,13 @@ struct CalibrationUiState {
   static bool valid(unsigned i, double v) {
     if (!std::isfinite(v)) return false;
     if (i == Metres) return v >= .01 && v <= 100000;
+    if (i == Speed) return v == 1 || v == 2 || v == 5;
     if (i == TicksM1 || i == TicksM2) return v >= 1 && v <= 1000000;
     if (std::floor(v) != v) return false;
     switch (i) {
       case Motors: return v >= 1 && v <= 3;
-      case Units: case Smooth: case Balance: case SettingsOpen: case EncoderOpen: return v == 0 || v == 1;
+      case Units: case SettingsOpen: case EncoderOpen: return v == 0 || v == 1;
       case Turns: return v >= 1 && v <= 1000000;
-      case Speed: return v >= 0 && v <= 100;
-      case StartM1: case StartM2: case ApproachM1: case ApproachM2: return v >= 5 && v <= 100;
       default: return false;
     }
   }

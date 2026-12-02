@@ -1,0 +1,215 @@
+
+<!doctype html><html lang="uk"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BK370 · Калібрування моторів</title>
+<style>
+body{margin:0;background:#171D19;color:#F2EDE3;font:16px system-ui,sans-serif}
+main{max-width:680px;margin:20px auto;padding:18px;background:#29332B;border-radius:16px}
+h1{margin-top:0;font-size:1.5rem}p{line-height:1.5}.buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+button{min-height:48px;border:1px solid #536153;border-radius:11px;background:#171D19;color:inherit;font:inherit;font-weight:700}
+button:disabled{opacity:.45}#stop{width:100%;margin-top:12px;background:#78382e}
+.settings{display:grid;gap:10px;margin:16px 0}.settings label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+[hidden]{display:none!important}
+.settings input[type=range]{flex:1;min-width:60px;accent-color:#D99A50}
+.settings input[type=number],.settings select{width:100px;padding:8px;border:1px solid #536153;border-radius:8px;background:#171D19;color:inherit;font:inherit}
+table{width:100%;border-collapse:collapse;text-align:right}th,td{padding:7px 3px;border-bottom:1px solid #465649}
+th:first-child{text-align:left}small{color:#BAC2B2}
+@media(max-width:450px){main{margin:8px;padding:12px}}
+#noConnection[hidden],.driveFault[hidden]{display:none!important}
+#noConnection{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#3d4240a9;backdrop-filter:blur(5px) grayscale(.8);color:#fff;text-align:center}
+#noConnection strong{font-size:clamp(1.35rem,5vw,2rem);text-shadow:0 1px 7px #0008}
+.connectionPulse{position:absolute;top:22px;right:22px;width:13px;height:13px;border-radius:50%;background:#ff8989;animation:offlinePulse 1.8s ease-in-out infinite}
+@keyframes offlinePulse{50%{opacity:.3;box-shadow:0 0 13px 4px #ff898977}}
+@media(prefers-reduced-motion:reduce){.connectionPulse{animation:none}}
+.driveFault{padding:9px 11px;margin-top:6px;border:1px solid #ce6860;border-radius:9px;color:#ffaaaa;background:#4c2826;font-weight:700;white-space:pre-line}
+</style>
+<main><h1>BK370 · Калібрування моторів</h1>
+<p>Закріпи каретку, підніми колеса й познач початок оберту.</p>
+<div class="settings">
+ <label>Мотор <select id="motors"><option value="1">M1</option><option value="2">M2</option><option value="3">Обидва</option></select></label>
+ <label>Задати хід у <select id="units"><option value="turns">Обертах</option><option value="metres">Метрах</option></select></label>
+ <label id="turnsField">Кількість обертів <input id="turns" type="number" min="1" max="1000000" step="1" value="1" required></label>
+ <label id="metresField" hidden>Відстань, м <input id="metres" type="number" min="0.01" max="100000" step="0.01" value="1" required disabled></label>
+ <label>Максимальна швидкість, км/год <select id="speed"><option value="1">1</option><option value="2" selected>2</option><option value="5">5</option></select></label>
+ <p><small>Плавний старт і гальмування автоматичні. Для двох моторів балансування завжди активне.</small></p>
+</div>
+<div class="buttons"><button data-direction="left" disabled>← Вліво</button><button data-direction="right" disabled>Вправо →</button></div>
+<button id="stop">СТОП</button>
+<p id="status" role="status">Підключення до ESP32…</p>
+<p id="accepted" role="status"></p>
+<p id="balanceStatus" hidden></p>
+<p id="warning" role="status" style="color:#ffd08a"></p>
+<div id="driveFault" class="driveFault" role="alert" hidden></div>
+<table><thead><tr><th scope="col">Параметр</th><th scope="col">M1</th><th scope="col">M2</th></tr></thead>
+<tbody><tr><th scope="row">Фактично обертів за енкодером</th><td id="actualTurns0">—</td><td id="actualTurns1">—</td></tr>
+<tr id="distanceResult" hidden><th scope="row">Пройдено за енкодером, м</th><td id="actualMetres0">—</td><td id="actualMetres1">—</td></tr>
+<tr><th scope="row">Поточна швидкість, км/год</th><td id="kmh0">—</td><td id="kmh1">—</td></tr>
+<tr><th scope="row">Макс. швидкість за хід, км/год</th><td id="peakKmh0">—</td><td id="peakKmh1">—</td></tr>
+<tr><th scope="row">Кінцева похибка, тіків (+ переліт, − недохід)</th><td id="error0">—</td><td id="error1">—</td></tr>
+</tbody></table>
+<details id="settings"><summary>Калібрування M1 і M2</summary>
+<div class="settings">
+ <label>M1 · тіків за повний оберт <input id="ticksM1" type="number" min="1" max="1000000" step="any" value="409.2" required></label>
+ <label>M2 · тіків за повний оберт <input id="ticksM2" type="number" min="1" max="1000000" step="any" value="409.2" required></label>
+</div>
+<p><small>Введіть виміряні відліки за оберт. ШІМ доступний лише в телеметрії.</small></p>
+</details>
+<details id="encoderDetails"><summary>Відліки енкодера</summary>
+<table aria-label="Відліки енкодера"><thead><tr><th scope="col">Параметр</th><th scope="col">M1</th><th scope="col">M2</th></tr></thead>
+<tbody><tr><th scope="row">Поточні відліки</th><td id="count0">—</td><td id="count1">—</td></tr>
+<tr><th scope="row">Ціль на хід</th><td id="goal0">—</td><td id="goal1">—</td></tr>
+<tr><th scope="row">Поточні об/хв</th><td id="rpm0">—</td><td id="rpm1">—</td></tr>
+<tr><th scope="row">Команда ШІМ, %</th><td id="pwm0">—</td><td id="pwm1">—</td></tr>
+<tr><th scope="row">Фактичний відлік гальма</th><td id="brakeCount0">—</td><td id="brakeCount1">—</td></tr>
+<tr><th scope="row">Швидкість перед гальмом, об/хв</th><td id="brakeRpm0">—</td><td id="brakeRpm1">—</td></tr>
+<tr><th scope="row">Пройдено від старту, відл.</th><td id="offset0">—</td><td id="offset1">—</td></tr>
+<tr><th scope="row">Фактичний хід по колесу, см</th><td id="travelCm0">—</td><td id="travelCm1">—</td></tr>
+<tr><th scope="row">Хід після команди гальма, тіків</th><td id="brakeTravel0">—</td><td id="brakeTravel1">—</td></tr></tbody></table>
+</details>
+</main><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку</strong></div>
+<script>
+// Offline preview: no hardware or network access.
+const fakeUi={session:1,revision:1,motors:3,units:0,turns:1,metres:1,speed:2,ticksM1:409.2,ticksM2:409.2,settings:1,encoderDetails:1};
+window.fetch=async (url,options)=>({ok:true,json:async()=>({ui:fakeUi,readyMotors:3,active:false,balanceEnabled:true,balanceTrim:[0,0],rpm:[0,0],kmh:[0,0],pwm:[0,0],message:'Демо · команди не надсилаються',ticksPerTurn:[409.2,409.2],count:[0,0],goal:[0,0],offset:[0,0],peakKmh:[0,0]})});
+</script><script>
+const el=id=>document.getElementById(id), buttons=[...document.querySelectorAll("[data-direction]")];
+let token=0,busy=false,active=false,readyMotors=0,lastStateAt=0,connected=false;
+let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0;
+const uiFields=["motors","units","turns","metres","speed","ticksM1","ticksM2"];
+const panelIds=["settings","encoderDetails"];
+function applySharedUi(ui){
+ if(!ui)return;
+ if(Number(ui.session)!==uiSession){uiSession=Number(ui.session);revision=0}
+ if(Number(ui.revision)<revision)return;
+ revision=Number(ui.revision);
+ for(const id of uiFields){
+  const field=el(id),value=ui[id];
+  if(!Number.isFinite(value)||(document.activeElement===field&&(pendingUi||!field.validity.valid)))continue;
+  if(field.type==="checkbox")field.checked=!!value;
+  else field.value=id==="units"?(value?"metres":"turns"):String(value);
+ }
+ for(const id of panelIds){
+  if(el(id).open!==!!ui[id]){el(id).dataset.serverOpen=String(!!ui[id]);el(id).open=!!ui[id]}
+ }
+ updateUnits();updateSpeed();
+}
+function shareField(id,value){
+ if(!connected||!Number.isFinite(value))return;
+ const session=uiSession;
+ pendingUi++;updateButtons();
+ uiQueue=uiQueue.then(async()=>{
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),1500);
+  try{
+   const res=await fetch("/ui?"+new URLSearchParams({field:id,value:String(value),session:String(session)}),{method:"POST",signal:controller.signal});
+   const data=await res.json();
+   applySharedUi(data.ui);
+   if(!res.ok)el("status").textContent=data.message;
+  }finally{clearTimeout(timeout)}
+ }).catch(()=>{el("status").textContent="Не вдалося синхронізувати параметр";}).finally(()=>{pendingUi--;updateButtons()});
+}
+function setConnected(value){
+ connected=value;
+ el("noConnection").hidden=value;
+ document.querySelector("main").inert=!value;
+}
+const format=(value,digits)=>Number.isFinite(value)?value.toFixed(digits):"—";
+function updateButtons(){
+ const selected=+el("motors").value;
+ for(const id of uiFields)el(id).disabled=busy||active||
+  (id==="turns"&&el("units").value==="metres")||(id==="metres"&&el("units").value!=="metres");
+ buttons.forEach(button=>button.disabled=!connected||busy||active||pendingUi>0||!revision||+el("speed").value===0||(readyMotors&selected)!==selected);
+}
+function updateUnits(){
+ const distance=el("units").value==="metres";
+ el("turnsField").hidden=el("turns").disabled=distance;
+ el("metresField").hidden=el("metres").disabled=!distance;
+}
+async function poll(){
+ const requestedToken=token,controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),1500);
+ try{
+  const response=await fetch("/status?run="+requestedToken,{cache:"no-store",signal:controller.signal});
+  if(!response.ok)throw Error();
+  const state=await response.json();
+  lastStateAt=performance.now();
+  if(!connected)setConnected(true);
+  const faults=(state.motorFaults||[]).flatMap((reason,i)=>reason?["M"+(i+1)+" · "+reason]:[]);
+  const message=faults.join("\n");
+  if(el("driveFault").textContent!==message)el("driveFault").textContent=message;
+  el("driveFault").hidden=!faults.length;
+  const target=state.requestedMetres?state.requestedMetres+" м":state.requestedTurns?state.requestedTurns+" обертів":"";
+  el("accepted").textContent=target?"Задано "+target+" · "+(state.direction>0?"вправо":"вліво"):"";
+  el("distanceResult").hidden=!state.requestedMetres;
+  el("warning").textContent=state.directionWarning||"";
+  el("balanceStatus").hidden=!state.balanceEnabled;
+  if(state.balanceEnabled){
+   const trim=state.balanceTrim||[0,0], difference=Math.abs(Math.abs(state.kmh?.[0]??0)-Math.abs(state.kmh?.[1]??0));
+   el("balanceStatus").textContent="Баланс швидкості · різниця "+difference.toFixed(2)+" км/год · зниження ШІМ M1 "+trim[0].toFixed(1)+"%, M2 "+trim[1].toFixed(1)+"%";
+  }
+  if(token===requestedToken){
+   active=state.active;
+   readyMotors=state.readyMotors;
+   if(!state.active)token=0;
+   if(!busy)el("status").textContent=state.message;
+  }
+  if(!pendingUi)applySharedUi(state.ui);
+  for(const key of ["count","goal","offset","error","brakeTravel","brakeCount"])
+   for(let i=0;i<2;i++)el(key+i).textContent=state[key]?.[i]??"—";
+  for(let i=0;i<2;i++){
+   const ticks=state.ticksPerTurn?.[i], offset=state.offset?.[i], travel=state.travelCm?.[i];
+   el("actualTurns"+i).textContent=format(ticks>0&&Number.isFinite(offset)?offset/ticks:NaN,3);
+   el("actualMetres"+i).textContent=format(Number.isFinite(travel)?travel/100:NaN,3);
+   el("kmh"+i).textContent=format(state.kmh?.[i],2);
+   el("peakKmh"+i).textContent=format(state.peakKmh?.[i],2);
+   el("rpm"+i).textContent=format(Math.abs(state.rpm?.[i]??NaN),1);
+   el("pwm"+i).textContent=format(state.pwm?.[i],1);
+   el("brakeRpm"+i).textContent=format(state.brakeRpm?.[i],1);
+   el("travelCm"+i).textContent=format(state.travelCm?.[i],2);
+  }
+ }catch{}
+ finally{clearTimeout(timeout)}
+ updateButtons();
+ setTimeout(poll,250);
+}
+buttons.forEach(button=>button.onclick=async()=>{
+ if(pendingUi||active||!revision)return;
+ const fields=[el("units").value,"speed","motors","ticksM1","ticksM2"];
+ const invalid=fields.map(el).find(field=>!field.validity.valid);
+ if(invalid){invalid.reportValidity();return}
+ const params=new URLSearchParams({direction:button.dataset.direction,revision:String(revision),session:String(uiSession)});
+ busy=true;updateButtons();
+ try{
+  const response=await fetch("/start?"+params,{method:"POST"});
+  const result=await response.json();
+  if(response.ok){token=result.run;active=true}
+  else el("status").textContent=result.message;
+ }catch{readyMotors=0;el("status").textContent="Не вдалося надіслати команду";}
+ finally{busy=false;updateButtons()}
+});
+for(const id of uiFields){
+ const field=el(id);
+ const commit=()=>{
+  if(!field.validity.valid)return;
+  if(id==="units")updateUnits();
+  updateButtons();
+  const value=field.type==="checkbox"?Number(field.checked):id==="units"?Number(field.value==="metres"):Number(field.value);
+  shareField(id,value);
+ };
+ field.onchange=commit;
+ if(field.type==="number")field.oninput=commit;
+}
+for(const id of panelIds)el(id).ontoggle=()=>{
+ const panel=el(id),expected=panel.dataset.serverOpen;
+ delete panel.dataset.serverOpen;
+ if(expected!==String(panel.open))shareField(id,Number(panel.open));
+};
+function updateSpeed(){updateButtons()}
+el("stop").onclick=()=>fetch("/stop",{method:"POST"}).catch(()=>{el("status").textContent="Немає зв’язку з ESP32"});
+setConnected(false);
+setInterval(()=>{
+ if(connected&&performance.now()-lastStateAt>=2000){setConnected(false);updateButtons()}
+},100);
+updateSpeed();
+updateUnits();
+poll();
+</script></html>

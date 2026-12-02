@@ -96,9 +96,6 @@ inline int presetCode(float kmh) {
     if (kmh == presetKmh(code)) return code;
   return -1;
 }
-// Initial estimate of the duty needed to overcome drivetrain friction.
-constexpr uint8_t CalibratedStartPwmPercent[2] = {35, 35};
-constexpr uint8_t CalibratedApproachPwmPercent[2] = {25, 25};
 // Hardware output ceiling; independent of the requested speed. Validate on a bench first.
 #ifndef BK370_DRIVER_PWM_CEILING_PERCENT
 #define BK370_DRIVER_PWM_CEILING_PERCENT 35
@@ -107,15 +104,6 @@ constexpr uint8_t DriverPwmCeilingPercent = BK370_DRIVER_PWM_CEILING_PERCENT;
 static_assert(DriverPwmCeilingPercent>=5 && DriverPwmCeilingPercent<=100, "Invalid driver ceiling");
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
 constexpr float DriverDutyRisePerSecond = .50f;
-constexpr uint8_t MinDrivePercent = 5;
-constexpr float drivePwmFraction(uint8_t percent) {
-  return percent == 0 ? 0.0f : (MinDrivePercent + (100.0f - MinDrivePercent) * (percent - 1) / 99.0f) / 100.0f;
-}
-constexpr uint32_t StartBoostMs = 250;
-constexpr float ApproachTurnsPerSecond = 1.0f;
-constexpr float ApproachTurns = 0.25f;
-constexpr float AccelTurnsPerSecondSquared = 8.0f;
-constexpr float DecelTurnsPerSecondSquared = 5.0f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;

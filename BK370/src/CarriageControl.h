@@ -41,7 +41,7 @@ class Carriage {
       }
       return motors.resetFault(now);
     }
-    if (cmd.op == Op::PwmLimit) return motors.setPwmLimit(cmd.value);
+    if (cmd.op == Op::PwmLimit) return false; // Reserved radio command.
     if (cmd.op == Op::SpeedProfile) return motors.setSpeedProfile(cmd.value, cmd.duration, cmd.metres, cmd.tuning);
     if (cmd.op == Op::TrackLength) return motors.setTrackLength(cmd.metres);
     if (cmd.op == Op::CurrentLimit) {

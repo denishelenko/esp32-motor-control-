@@ -9,6 +9,8 @@
 #include <esp_timer.h>
 #include "Hardware.h"
 #include "SharedUiState.h"
+#include "CalibrationSpeed.h"
+#include "SpeedController.h"
 
 namespace bk370 {
 constexpr char MotorCalibrationHtml[] PROGMEM = R"HTML(
@@ -43,9 +45,8 @@ th:first-child{text-align:left}small{color:#BAC2B2}
  <label>Задати хід у <select id="units"><option value="turns">Обертах</option><option value="metres">Метрах</option></select></label>
  <label id="turnsField">Кількість обертів <input id="turns" type="number" min="1" max="1000000" step="1" value="1" required></label>
  <label id="metresField" hidden>Відстань, м <input id="metres" type="number" min="0.01" max="100000" step="0.01" value="1" required disabled></label>
- <label>Ліміт ШІМ <input id="speed" type="range" min="0" max="100" value="__MAX_PWM__"><output id="speedValue" for="speed">__MAX_PWM__%</output></label>
- <label>Плавність <input id="smooth" type="checkbox" checked></label>
- <label>Балансувати оберти M1 і M2 <input id="balance" type="checkbox" checked disabled></label>
+ <label>Максимальна швидкість, км/год <select id="speed"><option value="1">1</option><option value="2" selected>2</option><option value="5">5</option></select></label>
+ <p><small>Плавний старт і гальмування автоматичні. Для двох моторів балансування завжди активне.</small></p>
 </div>
 <div class="buttons"><button data-direction="left" disabled>← Вліво</button><button data-direction="right" disabled>Вправо →</button></div>
 <button id="stop">СТОП</button>
@@ -63,14 +64,10 @@ th:first-child{text-align:left}small{color:#BAC2B2}
 </tbody></table>
 <details id="settings"><summary>Калібрування M1 і M2</summary>
 <div class="settings">
- <label>M1 · стартовий ШІМ, % <input id="startM1" type="number" min="5" max="100" step="1" value="__START_M1__" required></label>
- <label>M1 · ліміт ШІМ у кінці, % <input id="approachM1" type="number" min="5" max="100" step="1" value="__APPROACH_M1__" required></label>
- <label>M2 · стартовий ШІМ, % <input id="startM2" type="number" min="5" max="100" step="1" value="__START_M2__" required></label>
- <label>M2 · ліміт ШІМ у кінці, % <input id="approachM2" type="number" min="5" max="100" step="1" value="__APPROACH_M2__" required></label>
  <label>M1 · тіків за повний оберт <input id="ticksM1" type="number" min="1" max="1000000" step="any" value="__TICKS_M1__" required></label>
  <label>M2 · тіків за повний оберт <input id="ticksM2" type="number" min="1" max="1000000" step="any" value="__TICKS_M2__" required></label>
 </div>
-<p><small>Стартовий і кінцевий ШІМ діють із «Плавністю» та підпорядковуються загальному ліміту ШІМ.</small></p>
+<p><small>Введіть виміряні відліки за оберт. ШІМ доступний лише в телеметрії.</small></p>
 </details>
 <details id="encoderDetails"><summary>Відліки енкодера</summary>
 <table aria-label="Відліки енкодера"><thead><tr><th scope="col">Параметр</th><th scope="col">M1</th><th scope="col">M2</th></tr></thead>
@@ -88,8 +85,8 @@ th:first-child{text-align:left}small{color:#BAC2B2}
 <script>
 const el=id=>document.getElementById(id), buttons=[...document.querySelectorAll("[data-direction]")];
 let token=0,busy=false,active=false,readyMotors=0,lastStateAt=0,connected=false;
-let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0,speedDragging=false;
-const uiFields=["motors","units","turns","metres","speed","smooth","balance","startM1","startM2","approachM1","approachM2","ticksM1","ticksM2"];
+let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0;
+const uiFields=["motors","units","turns","metres","speed","ticksM1","ticksM2"];
 const panelIds=["settings","encoderDetails"];
 function applySharedUi(ui){
  if(!ui)return;
@@ -98,7 +95,7 @@ function applySharedUi(ui){
  revision=Number(ui.revision);
  for(const id of uiFields){
   const field=el(id),value=ui[id];
-  if(!Number.isFinite(value)||(id==="speed"&&speedDragging)||(document.activeElement===field&&(pendingUi||!field.validity.valid)))continue;
+  if(!Number.isFinite(value)||(document.activeElement===field&&(pendingUi||!field.validity.valid)))continue;
   if(field.type==="checkbox")field.checked=!!value;
   else field.value=id==="units"?(value?"metres":"turns"):String(value);
  }
@@ -130,7 +127,7 @@ const format=(value,digits)=>Number.isFinite(value)?value.toFixed(digits):"—";
 function updateButtons(){
  const selected=+el("motors").value;
  for(const id of uiFields)el(id).disabled=busy||active||
-  (id==="balance"&&selected!==3)||(id==="turns"&&el("units").value==="metres")||(id==="metres"&&el("units").value!=="metres");
+  (id==="turns"&&el("units").value==="metres")||(id==="metres"&&el("units").value!=="metres");
  buttons.forEach(button=>button.disabled=!connected||busy||active||pendingUi>0||!revision||+el("speed").value===0||(readyMotors&selected)!==selected);
 }
 function updateUnits(){
@@ -157,8 +154,8 @@ async function poll(){
   el("warning").textContent=state.directionWarning||"";
   el("balanceStatus").hidden=!state.balanceEnabled;
   if(state.balanceEnabled){
-   const trim=state.balanceTrim||[0,0], difference=Math.abs(Math.abs(state.rpm?.[0]??0)-Math.abs(state.rpm?.[1]??0));
-   el("balanceStatus").textContent="Баланс обертів · різниця "+difference.toFixed(1)+" об/хв · зниження ШІМ M1 "+trim[0].toFixed(1)+"%, M2 "+trim[1].toFixed(1)+"%";
+   const trim=state.balanceTrim||[0,0], difference=Math.abs(Math.abs(state.kmh?.[0]??0)-Math.abs(state.kmh?.[1]??0));
+   el("balanceStatus").textContent="Баланс швидкості · різниця "+difference.toFixed(2)+" км/год · зниження ШІМ M1 "+trim[0].toFixed(1)+"%, M2 "+trim[1].toFixed(1)+"%";
   }
   if(token===requestedToken){
    active=state.active;
@@ -187,7 +184,7 @@ async function poll(){
 }
 buttons.forEach(button=>button.onclick=async()=>{
  if(pendingUi||active||!revision)return;
- const fields=[el("units").value,"speed","motors","startM1","startM2","ticksM1","ticksM2","approachM1","approachM2"];
+ const fields=[el("units").value,"speed","motors","ticksM1","ticksM2"];
  const invalid=fields.map(el).find(field=>!field.validity.valid);
  if(invalid){invalid.reportValidity();return}
  const params=new URLSearchParams({direction:button.dataset.direction,revision:String(revision),session:String(uiSession)});
@@ -217,16 +214,7 @@ for(const id of panelIds)el(id).ontoggle=()=>{
  delete panel.dataset.serverOpen;
  if(expected!==String(panel.open))shareField(id,Number(panel.open));
 };
-function updateSpeed(){
- const speed=+el("speed").value;
- const pwm=speed===0?0:5+95*(speed-1)/99;
- el("speedValue").textContent=speed+"% · ШІМ "+pwm.toFixed(1)+"%";
- updateButtons();
-}
-el("speed").onpointerdown=()=>speedDragging=true;
-el("speed").onpointerup=()=>speedDragging=false;
-el("speed").onpointercancel=()=>speedDragging=false;
-el("speed").oninput=updateSpeed;
+function updateSpeed(){updateButtons()}
 el("stop").onclick=()=>fetch("/stop",{method:"POST"}).catch(()=>{el("status").textContent="Немає зв’язку з ESP32"});
 setConnected(false);
 setInterval(()=>{
@@ -240,7 +228,6 @@ poll();
 
 class MotorCalibration {
   enum class Phase { Idle, Running, Done, Failed };
-  static constexpr int MaxSpeedPercent = 100, MaxTurns = 1000000;
   static constexpr uint32_t MinRunTimeoutMs = 20000, TimeoutPerTurnMs = 10000;
   static constexpr uint32_t QuietMs = 200;
   static constexpr uint32_t SampleMs = 20;
@@ -299,22 +286,12 @@ class MotorCalibration {
       else log("WIFI", "Failed to start Motor-Control AP");
     }
     calibrationBoot_ = esp_random() | 1U;
-    calUi_.values[CalibrationUiState::Speed] = DefaultMaxPwmPercent;
-    calUi_.values[CalibrationUiState::StartM1] = CalibratedStartPwmPercent[0];
-    calUi_.values[CalibrationUiState::StartM2] = CalibratedStartPwmPercent[1];
-    calUi_.values[CalibrationUiState::ApproachM1] = CalibratedApproachPwmPercent[0];
-    calUi_.values[CalibrationUiState::ApproachM2] = CalibratedApproachPwmPercent[1];
     calUi_.values[CalibrationUiState::TicksM1] = defaultCountsPerTurn(0);
     calUi_.values[CalibrationUiState::TicksM2] = defaultCountsPerTurn(1);
     server_.on("/", HTTP_GET, [this] {
       String html(MotorCalibrationHtml);
-      html.replace("__MAX_PWM__", String(DefaultMaxPwmPercent));
-      html.replace("__START_M1__", String(CalibratedStartPwmPercent[0]));
-      html.replace("__START_M2__", String(CalibratedStartPwmPercent[1]));
       html.replace("__TICKS_M1__", String(defaultCountsPerTurn(0), 12));
       html.replace("__TICKS_M2__", String(defaultCountsPerTurn(1), 12));
-      html.replace("__APPROACH_M1__", String(CalibratedApproachPwmPercent[0]));
-      html.replace("__APPROACH_M2__", String(CalibratedApproachPwmPercent[1]));
       server_.sendHeader("Cache-Control", "no-store");
       server_.send(200, "text/html; charset=utf-8", html);
     });
@@ -470,16 +447,14 @@ class MotorCalibration {
       if (active() && selected(i) && !braking_[i]) peakRpm_[i] = max(peakRpm_[i], fabsf(rpm_[i]));
     }
     if (active() && balance_ && !braking_[0] && !braking_[1])
-      wheelBalance_.update(fabsf(rpm_[0]), fabsf(rpm_[1]), elapsed / 1000.0f);
+      wheelBalance_.updateLinear(fabsf(rpm_[0]) * countsPerTurn(0) / countsPerDistanceMetre(0, countsPerTurn(0)) / 60.f,
+                                 fabsf(rpm_[1]) * countsPerTurn(1) / countsPerDistanceMetre(1, countsPerTurn(1)) / 60.f,
+                                 elapsed / 1000.f, .5f);
     else wheelBalance_.reset();
     sampleAt_ = now;
   }
   float balanceTrimFor(unsigned i) const {
     return balance_ && !braking_[0] && !braking_[1] ? wheelBalance_.trim(i) : 0.0f;
-  }
-  void driveWheel(unsigned i, int duty) {
-    const int balancedDuty = lroundf(duty * (1.0f - balanceTrimFor(i)));
-    write(i, direction_ * balancedDuty);
   }
   void setPinsLow(unsigned i) {
     for (uint8_t pin : {settings_[i].pwmA, settings_[i].pwmB}) {
@@ -533,7 +508,7 @@ class MotorCalibration {
     runStartedUs_ = esp_timer_get_time();
     const uint64_t estimatedTurns = metres > 0 ? uint64_t(ceil(metres * 1000 / WheelCircumferenceMm)) : uint64_t(turns);
     runTimeoutMs_ = max(uint64_t(MinRunTimeoutMs), estimatedTurns * TimeoutPerTurnMs);
-    const double pwm = drivePwmFraction(speed);
+    requestedKmh_ = speed;
     sampleAt_ = now;
     wheelBalance_.reset();
     for (unsigned i = 0; i < 2; ++i) {
@@ -548,12 +523,12 @@ class MotorCalibration {
       rpm_[i] = speedIntegral_[i] = 0;
       speedControlAt_[i] = now;
       goal_[i] = goals[i];
-      maxDuty_[i] = lround(1023 * min(pwm, double(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f))));
+      maxDuty_[i] = lround(1023 * min(double(DriverPwmCeilingPercent) / 100.0, double(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f))));
       if (selected(i) && !metres) hasDistanceTarget_[i] = false;
     }
     message_ = direction_ > 0 ? "Рух вправо" : "Рух вліво";
-    log("ROTATION", "start motors=%u dir=%d PWM<=%.1f%% goal=%lld/%lld",
-        selected_, direction_, pwm * 100, (long long)goal_[0], (long long)goal_[1]);
+    log("ROTATION", "start motors=%u dir=%d target=%.1f km/h goal=%lld/%lld",
+        selected_, direction_, double(requestedKmh_), (long long)goal_[0], (long long)goal_[1]);
   }
   uint64_t elapsedMs() const { return uint64_t(esp_timer_get_time() - runStartedUs_) / 1000; }
 
@@ -572,34 +547,18 @@ class MotorCalibration {
     const uint32_t elapsed = sampleAt_ - speedControlAt_[i];
     if (elapsed == 0) return;
     speedControlAt_[i] = sampleAt_;
-    const float turnsToBrake = ticksToBrake / countsPerTurn(i);
-    const float decelTurns = max(0.0f, turnsToBrake - ApproachTurns);
-    const float nominalSpeed = NominalWheelRpm / 60.0f;
-    const float pwmLimit = maxDuty_[i] / 1023.0f;
-    const float approachLimit = min(pwmLimit, runApproachDuty_[i] / 1023.0f);
-    const float dutyLimit = approachLimit + (pwmLimit - approachLimit) * min(1.0f, decelTurns);
-    const float decelSpeed = sqrtf(ApproachTurnsPerSecond * ApproachTurnsPerSecond +
-                                  2 * DecelTurnsPerSecondSquared * decelTurns);
-    const uint64_t runMs = elapsedMs();
-    const float rampSpeed = ApproachTurnsPerSecond +
-                           AccelTurnsPerSecondSquared * runMs / 1000.0f;
-    const float target = min(min(rampSpeed, decelSpeed), nominalSpeed * pwmLimit);
-    const float error = target - fabsf(rpm_[i]) / 60.0f;
-    const float feedForward = target / nominalSpeed;
-    const float base = feedForward + SpeedKp * error;
-    const float integralLimit = max(0.0f, dutyLimit - feedForward);
-    speedIntegral_[i] = constrain(speedIntegral_[i], 0.0f, integralLimit);
-    const float command = base + speedIntegral_[i];
-    if ((error > 0 && command < dutyLimit && balanceTrimFor(i) == 0) || (error < 0 && command > 0)) {
-      speedIntegral_[i] = constrain(speedIntegral_[i] + SpeedKi * error * min(elapsed, uint32_t(100)) / 1000.0f,
-                                    0.0f, integralLimit);
-    }
-    const uint64_t boostElapsed = runMs - min(runMs, uint64_t(SampleMs));
-    const float boostFade = 1.0f - min(boostElapsed, uint64_t(StartBoostMs)) / float(StartBoostMs);
-    const float startingDuty = runStartDuty_[i] / 1023.0f * boostFade *
-                               constrain(error / ApproachTurnsPerSecond, 0.0f, 1.0f);
-    const float duty = constrain(max(base + speedIntegral_[i], startingDuty), 0.0f, dutyLimit);
-    driveWheel(i, lroundf(1023 * duty));
+    const float metresPerTurn = countsPerTurn(i) / countsPerDistanceMetre(i, countsPerTurn(i));
+    const float remainingM = ticksToBrake / countsPerDistanceMetre(i, countsPerTurn(i));
+    const float target = calibrationTargetMps(requestedKmh_, elapsedMs() / 1000.f, remainingM);
+    const float measured = fabsf(rpm_[i]) * metresPerTurn / 60.f;
+    const float nominal = NominalWheelRpm * metresPerTurn / 60.f;
+    const float ceiling = maxDuty_[i] / 1023.f;
+    const float dt = min(elapsed, uint32_t(100)) / 1000.f;
+    const float duty = wheelDuty(target, measured, metresPerTurn, target / max(.001f, nominal), ceiling,
+                                 balanceTrimFor(i), dt, abs(applied_[i]) / 1023.f, dt,
+                                 speedIntegral_[i]);
+    // wheelDuty already applies balance correction.
+    write(i, direction_ * lroundf(1023 * duty));
   }
   bool serviceWheel(unsigned i, int64_t progress, uint32_t now) {
     const int64_t remaining = goal_[i] - progress;
@@ -620,11 +579,6 @@ class MotorCalibration {
         feedback_[i].sample(count_[i], now, feedbackProgress) && feedbackProgress == 0) {
       hardwareFault(i, MotorFault::NoFeedback);
       finish(Phase::Failed, motorFaultMessage(MotorFault::NoFeedback));
-      return false;
-    }
-    const int ceiling = maxDuty_[i];
-    if (!smooth_) {
-      driveWheel(i, ceiling);
       return false;
     }
     regulateSpeed(i, remaining);
@@ -699,12 +653,10 @@ class MotorCalibration {
     const int speed = int(v[CalibrationUiState::Speed]);
     const uint8_t motors = uint8_t(v[CalibrationUiState::Motors]);
     const double ticksPerTurn[2] = {v[CalibrationUiState::TicksM1], v[CalibrationUiState::TicksM2]};
-    const int startPercent[2] = {int(v[CalibrationUiState::StartM1]), int(v[CalibrationUiState::StartM2])};
-    const int approachPercent[2] = {int(v[CalibrationUiState::ApproachM1]), int(v[CalibrationUiState::ApproachM2])};
     if (server_.arg("session") != String(calibrationBoot_) ||
-        server_.arg("revision") != String(calUi_.revision) || !speed ||
+        server_.arg("revision") != String(calUi_.revision) || !CalibrationUiState::valid(CalibrationUiState::Speed, speed) ||
         (direction != "right" && direction != "left")) {
-      d["message"] = "Налаштування змінилися або ШІМ дорівнює нулю. Перевірте актуальні значення.";
+      d["message"] = "Налаштування змінилися або швидкість недопустима. Перевірте актуальні значення.";
       sendJson(409, d);
       return;
     }
@@ -736,11 +688,8 @@ class MotorCalibration {
       if (!selected(i)) continue;
       if (countsPerTurn(i) != ticksPerTurn[i]) hasDistanceTarget_[i] = false;
       runCountsPerTurn_[i] = ticksPerTurn[i];
-      runStartDuty_[i] = (1023 * startPercent[i] + 50) / 100;
-      runApproachDuty_[i] = (1023 * approachPercent[i] + 50) / 100;
     }
-    smooth_ = v[CalibrationUiState::Smooth] != 0;
-    balance_ = motors == 3 && v[CalibrationUiState::Balance] != 0;
+    balance_ = motors == 3;
     direction_ = directionSign;
     token_ = esp_random() | 1U;
     calibrationHeartbeatAt_ = now;
@@ -852,7 +801,8 @@ class MotorCalibration {
   const char *message_ = "Оберіть кількість обертів";
   bool encoderReady_[2]{}, pwmReady_[2]{}, braking_[2]{};
   bool directionWarning_[2]{}, stopRecorded_[2]{};
-  bool smooth_ = true, balance_ = false;
+  bool balance_ = false;
+  float requestedKmh_ = 2.f;
   bool hasDistanceTarget_[2]{};
   int8_t distanceEncoderSign_[2]{};
   double idealDistanceTicks_[2]{}, requestedMetres_ = 0;
@@ -865,7 +815,6 @@ class MotorCalibration {
   uint64_t runTimeoutMs_ = 0;
   uint32_t changedAt_[2]{}, token_ = 0;
   int applied_[2]{}, maxDuty_[2]{};
-  int runStartDuty_[2]{}, runApproachDuty_[2]{};
   double runCountsPerTurn_[2]{};
   int64_t goal_[2]{}, count_[2]{}, start_[2]{}, stoppedProgress_[2]{}, brakeProgress_[2]{};
   uint32_t sampleAt_ = 0;

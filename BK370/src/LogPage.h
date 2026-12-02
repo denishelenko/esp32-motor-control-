@@ -302,6 +302,8 @@ for(const chart of charts){
  });
 }
 function updatePower(data){
+ if(data.powerGap)history.forEach(points=>points.length=0);
+ if(data.pwmGap)pwmHistory.forEach(points=>points.length=0);
  const inaSources=Number(data.inaSources)||0,pwmSources=Number(data.pwmSources)||0,sources=inaSources|pwmSources;
  power.hidden=!sources;
  document.body.classList.toggle("withPower",Boolean(sources));
@@ -320,6 +322,8 @@ function updatePower(data){
   const points=pwmHistory[row[1]];
   if(points)points.push(row);
  }
+ for(const points of history)if(points.length>1280)points.splice(0,points.length-1280);
+ for(const points of pwmHistory)if(points.length>1600)points.splice(0,points.length-1600);
  powerCursor=Number(data.powerCursor)||0;
  pwmCursor=Number(data.pwmCursor)||0;
  drawPower();
@@ -327,11 +331,15 @@ function updatePower(data){
 carriage.addEventListener("change",()=>{for(const chart of charts)chart.at=null;drawPower()});
 addEventListener("resize",drawPower);
 async function poll(){
- let delay=600;
+ let delay=1500;
+ if(document.hidden){setTimeout(poll,3000);return;}
  const controller=new AbortController();
- const deadline=setTimeout(()=>controller.abort(),3000);
+ const deadline=setTimeout(()=>controller.abort(),5000);
+ const started=performance.now();
+ const net=window.bkNetworkHistory;
+ const extra=net?.query(session)||"";
  try{
-  const reply=await fetch("/logs/events?after="+cursor+"&boot="+session+"&powerAfter="+powerCursor+"&pwmAfter="+pwmCursor,{cache:"no-store",signal:controller.signal});
+  const reply=await fetch("/logs/events?after="+cursor+"&boot="+session+"&powerAfter="+powerCursor+"&pwmAfter="+pwmCursor+extra,{cache:"no-store",signal:controller.signal});
   if(!reply.ok)throw new Error();
   const data=await reply.json();
   if(session&&session!==data.boot){
@@ -341,30 +349,37 @@ async function poll(){
    showLive();
   }
   session=data.boot;cursor=data.cursor;
+  if(data.eventGap)out.textContent="[Журнал] Старі події вийшли за межі кільцевого буфера.\n";
   if(data.lines.length){
    const atBottom=out.scrollTop+out.clientHeight>=out.scrollHeight-20;
    out.textContent=(out.textContent+data.lines.join("\n")+"\n").slice(-32000);
    if(atBottom)out.scrollTop=out.scrollHeight;
   }
   updatePower(data);
-  if(data.powerPending||data.pwmPending)delay=250;
-  state.textContent="На зв’язку · BK1 головна · BK2 додаткова";
- }catch{state.textContent="Немає зв’язку з ESP32. Повторне підключення…";}
+  if(data.network)net?.accept(data.network,Math.round(performance.now()-started));
+  const pending=data.powerPending||data.pwmPending||data.eventPending||data.network?.pending;
+  if(pending)delay=750;
+  state.textContent=pending?"На зв’язку · довантаження історії…":"На зв’язку · лише нові записи";
+ }catch{delay=3000;if(extra)net?.error();state.textContent="Немає зв’язку з ESP32. Повторне підключення…";}
  finally{clearTimeout(deadline);setTimeout(poll,delay);}
 }
 poll();
 </script><script>
 (()=>{
 const $=id=>document.getElementById(id), panel=$('networkLog');
-let boot=0,cursor=0,rows=[],mode='',radio=false,active=false,timer=null,requests=0,failures=0,rtt=null,maxRtt=0;
+let boot=0,cursor=0,rows=[],mode='',radio=false,requests=0,failures=0,rtt=null,maxRtt=0;
 const names=['uptime_ms','wifi_rssi_dbm','espnow_rssi_dbm','wifi_up','radio_up','wifi_disconnects','got_ip','ws_opened','ws_closed','operator_timeouts','last_wifi_reason','max_loop_gap_ms','max_broadcast_gap_ms','free_heap','ws_clients','radio_age_ms'];
 const fmt=v=>v==null?'—':String(v), time=t=>`${Math.floor(t/60000)}:${String(Math.floor(t/1000)%60).padStart(2,'0')}`;
 function chart(id,indices,lo,hi){const c=$(id),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const d=devicePixelRatio||1;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);const L=43,R=w-10,T=10,B=h-24;x.font='11px system-ui';x.strokeStyle='#536153';x.fillStyle='#BAC2B2';for(let j=0;j<=4;j++){let y=T+(B-T)*j/4;x.beginPath();x.moveTo(L,y);x.lineTo(R,y);x.stroke();x.fillText(Math.round(hi-(hi-lo)*j/4),2,y+4)}if(!rows.length)return;const first=rows[0][0],last=rows.at(-1)[0],span=Math.max(1000,last-first);x.fillText(time(first),L,h-5);x.fillText(time(last),Math.max(L,R-40),h-5);indices.forEach((k,i)=>{x.strokeStyle=['#D99A50','#d9d3ba'][i];x.lineWidth=2;x.beginPath();let prev=null;for(const r of rows){const v=r[k];if(v==null||!Number.isFinite(v)){prev=null;continue}const px=L+(R-L)*(r[0]-first)/span,py=B-(B-T)*(Math.max(lo,Math.min(hi,v))-lo)/(hi-lo);if(prev==null||r[0]-prev>2200)x.moveTo(px,py);else x.lineTo(px,py);prev=r[0]}x.stroke()})}
 function draw(){const r=rows.at(-1);if(!r)return;const fields=[['Wi-Fi BK1',r[3]?'Доступний':'Немає зв’язку'],['RSSI Wi-Fi',r[1]==null?'—':r[1]+' dBm'],['ESP-NOW BK2',radio?(r[4]?'Доступний':'Немає зв’язку'):'Не використовується'],['RSSI BK2',r[2]==null?'—':r[2]+' dBm'],['Розриви Wi-Fi',r[5]],['Отримання IP',r[6]],['WS відкрито / закрито',r[7]+' / '+r[8]],['WS клієнти',r[14]],['Таймаути оператора',r[9]],['Причина Wi-Fi (код)',r[10]],['Макс. цикл, мс',r[11]],['Макс. broadcast, мс',r[12]],['Вік пакета BK2, мс',r[15]],['Вільна RAM, байт',r[13]],['HTTP RTT цієї вкладки, мс',rtt],['Макс. HTTP RTT, мс',maxRtt],['HTTP успішно / помилок',requests+' / '+failures]];$('netMetrics').replaceChildren();for(const [k,v] of fields){const a=document.createElement('div'),b=document.createElement('small'),c=document.createElement('strong');a.className='netMetric';b.textContent=k;c.textContent=fmt(v);a.append(b,c);$('netMetrics').append(a)}const ev=[];for(let i=1;i<rows.length;i++){const a=rows[i-1],b=rows[i],messages=[];for(const [k,label] of [[3,'Wi-Fi'],[4,'ESP-NOW']])if(a[k]!==b[k]&&(k!==4||radio))messages.push(label+': '+(b[k]?'відновлено':'втрачено'));for(const [k,label] of [[5,'розриви Wi-Fi'],[6,'IP'],[7,'WS відкрито'],[8,'WS закрито'],[9,'таймаути оператора']])if(b[k]>a[k])messages.push(label+' +'+(b[k]-a[k])+(k===5?' (код '+b[10]+')':''));if(messages.length)ev.push(time(b[0])+' · '+messages.join(' · '))}$('netEvents').replaceChildren();for(const msg of ev.slice(-100).reverse()){const e=document.createElement('div');e.textContent=msg;$('netEvents').append(e)}if(!ev.length)$('netEvents').textContent='Змін у збереженому інтервалі немає.';chart('netRssi',[1,2],-100,-20);chart('netGaps',[11,12],0,Math.max(500,...rows.map(r=>Math.max(r[11],r[12]))));}
-async function load(){if(!panel.open||active)return;active=true;let delay=1500;const ctl=new AbortController(),deadline=setTimeout(()=>ctl.abort(),3000);try{const started=performance.now();const res=await fetch('/logs/network?boot='+boot+'&after='+cursor,{cache:'no-store',signal:ctl.signal});if(!res.ok)throw Error();const d=await res.json();rtt=Math.round(performance.now()-started);maxRtt=Math.max(maxRtt,rtt);requests++;if(boot!==d.boot||d.truncated)rows=[];boot=d.boot;cursor=d.cursor;mode=d.mode;radio=d.radio;rows.push(...d.rows);rows=rows.slice(-600);draw();$('netState').textContent=`${mode} · ${rows.length} вимірів · запуск ${boot}`+(d.pending?' · отримання історії…':'');if(d.pending)delay=400}catch(_){failures++;rtt=null;draw();$('netState').textContent='Немає доступу до ESP32. Збережені показники можуть бути застарілими.'}finally{clearTimeout(deadline);active=false;if(panel.open)timer=setTimeout(load,delay)}}
+// The main log poll carries network history too; no second HTTP loop.
+window.bkNetworkHistory={
+ query(session){return panel.open?'&network=1&networkAfter='+(boot===session?cursor:0):''},
+ accept(d,ms){rtt=ms;maxRtt=Math.max(maxRtt,rtt);requests++;if(boot!==d.boot||d.truncated)rows=[];boot=d.boot;cursor=d.cursor;mode=d.mode;radio=d.radio;rows.push(...d.rows);rows=rows.slice(-600);if(panel.open)draw();$('netState').textContent=`${mode} · ${rows.length} вимірів · запуск ${boot}`+(d.pending?' · отримання історії…':'')},
+ error(){failures++;rtt=null;if(panel.open)draw();$('netState').textContent='Немає доступу до ESP32. Збережені показники можуть бути застарілими.'}
+};
 if(location.hash==='#networkLog')panel.open=true;
-if(panel.open)load();
-panel.addEventListener('toggle',()=>{clearTimeout(timer);if(panel.open)load()});addEventListener('resize',()=>{if(panel.open)draw()});$('netCsv').addEventListener('click',()=>{const csv=[names.join(','),...rows.map(r=>r.map(v=>v??'').join(','))].join('\n');const u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='bk370-network-'+boot+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});
+panel.addEventListener('toggle',()=>{if(panel.open)draw()});addEventListener('resize',()=>{if(panel.open)draw()});$('netCsv').addEventListener('click',()=>{const csv=[names.join(','),...rows.map(r=>r.map(v=>v??'').join(','))].join('\n');const u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download='bk370-network-'+boot+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});
 })();
 </script></html>
 )HTML";

@@ -100,17 +100,17 @@ int main(){
  assert(balance.trim(0)>0&&balance.trim(0)<=.3f&&balance.trim(1)==0);
  balance.reset();for(int n=0;n<20;++n)balance.updateLinear(.2f,.7f,.05f,.3f);
  assert(balance.trim(1)>0&&balance.trim(0)==0);
- float integral=0;float duty=0; tune.startPwm=45;tune.risePct=50;
- for(int n=0;n<100;++n)duty=wheelDuty(start,0,.22f,.1f,.45f,0,.01f,true,duty,.01f,tune,integral);
+ float integral=0;float duty=0;
+ for(int n=0;n<100;++n)duty=wheelDuty(start,0,.22f,.1f,.45f,0,.01f,duty,.01f,integral);
  assert(duty>.40f&&duty<=.45f);
- assert(wheelDuty(0,0,.22f,0,.45f,0,.01f,false,duty,.01f,tune,integral)==0);
+ assert(wheelDuty(0,0,.22f,0,.45f,0,.01f,duty,.01f,integral)==0);
  std::cout<<"PASS tuned zones, short path, 7.5 km/h, linear balance, bounded startup duty\n";
  // Illustrative plant: two different gains and friction; not a BK370 physical model.
- WheelBalance coupled; MotionTuning simTune; float velocity[2]{}, output[2]{}, sums[2]{};
+ WheelBalance coupled; float velocity[2]{}, output[2]{}, sums[2]{};
  for(int step=0;step<400;++step){
   coupled.updateLinear(velocity[0],velocity[1],.05f,.5f);
   for(unsigned i=0;i<2;++i){
-   output[i]=wheelDuty(.6f,velocity[i],.22f,.6f/5.3f,.65f,coupled.trim(i),.05f,step<20,output[i],.05f,simTune,sums[i]);
+   output[i]=wheelDuty(.6f,velocity[i],.22f,.6f/5.3f,.65f,coupled.trim(i),.05f,output[i],.05f,sums[i]);
    const float gain=i==0?4.5f:3.2f;
    const float steady=std::max(0.f,gain*output[i]-(i==0?.08f:.18f));
    velocity[i]+=.05f/.3f*(steady-velocity[i]);
