@@ -15,9 +15,9 @@
 #endif
 
 // ESP32-S3 is the Wi-Fi access point and web controller.
-constexpr char WIFI_SSID[] = GAN_AP_SSID;
-constexpr char WIFI_PASSWORD[] = GAN_AP_PASSWORD;
-static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");
+constexpr char WIFI_SSID[] = MC_AP_SSID;
+constexpr char WIFI_PASSWORD[] = MC_WIFI_PASSWORD;
+static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");
 constexpr uint8_t WIFI_CHANNEL = 6;  // Match the remote ESP-NOW channel.
 constexpr uint32_t ESPNOW_GROUP_ID = 0x43525247UL;
 // Local browser address advertised by the ESP32 access point.

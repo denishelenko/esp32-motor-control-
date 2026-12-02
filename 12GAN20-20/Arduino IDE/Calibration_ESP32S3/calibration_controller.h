@@ -18,9 +18,9 @@
 #endif
 
 namespace calibration {
-constexpr char Ssid[] = GAN_CALIBRATION_SSID;
-constexpr char Password[] = GAN_AP_PASSWORD;
-static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");
+constexpr char Ssid[] = MC_AP_SSID "-Calibration";
+constexpr char Password[] = MC_WIFI_PASSWORD;
+static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");
 constexpr int In1 = 1, In2 = 2, Pwm = 42;
 constexpr int Red = 40, Green = 41, Mosfet = 47;
 constexpr uint32_t LightTestMs = 3000, BlinkHalfPeriodMs = 125;

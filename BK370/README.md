@@ -17,7 +17,7 @@
 | main_shared_no_ina226 | main_shared_no_ina226_ota | Головна, спільний трос без INA226 |
 | remote_shared_no_ina226 | remote_shared_no_ina226_ota | Друга, спільний трос без INA226 |
 
-Усі 20 профілів використовують espota, порт ArduinoOTA 3232. Порожній BK370_OTA_PASSWORD вимикає OTA; після першого USB-прошивання з правильним паролем OTA стає доступним. Профілі без суфікса використовують власну AP: 192.168.4.1 (main/single/calibration) або 192.168.5.1 (remote); STA використовує зовнішню 2,4 ГГц мережу. Паролі та SSID — лише у кореневому `secrets.local.h`. `platformio.ini` містить `[ota_targets]` для стандартних адрес; для конкретного пристрою краще передавати `--upload-port`.
+Усі 20 профілів використовують espota, порт ArduinoOTA 3232. Порожній MC_OTA_PASSWORD вимикає OTA; після першого USB-прошивання з правильним паролем OTA стає доступним. Профілі без суфікса використовують власну AP: 192.168.4.1 (main/single/calibration) або 192.168.5.1 (remote); STA використовує зовнішню 2,4 ГГц мережу. Паролі та SSID — лише у кореневому `secrets.local.h`. `platformio.ini` містить `[ota_targets]` для стандартних адрес; для конкретного пристрою краще передавати `--upload-port`.
 
 ```powershell
 python usb_upload.py main_ota --port COM7 --name carriage-01

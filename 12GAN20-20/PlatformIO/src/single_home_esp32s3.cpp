@@ -10,8 +10,8 @@
 #include <ESPmDNS.h>
 
 // Wi-Fi credentials are loaded from secrets.local.h.
-constexpr char HOME_WIFI_SSID[] = GAN_HOME_WIFI_SSID;
-constexpr char HOME_WIFI_PASSWORD[] = GAN_HOME_WIFI_PASSWORD;
+constexpr char HOME_WIFI_SSID[] = MC_HOME_SSID;
+constexpr char HOME_WIFI_PASSWORD[] = MC_WIFI_PASSWORD;
 
 #define SINGLE_CARRIAGE_HOME_WIFI
 #include "../../Arduino IDE/1_Carriage_WebSite/ESP32S3/ESP32S3.ino"

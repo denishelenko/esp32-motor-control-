@@ -17,11 +17,11 @@
 #include "NetworkDiagnostics.h"
 #include "NetworkHistory.h"
 #include "NetworkPage.h"
-#ifndef BK370_HOME_WIFI_SSID
-#define BK370_HOME_WIFI_SSID ""
+#ifndef MC_HOME_SSID
+#define MC_HOME_SSID ""
 #endif
-#ifndef BK370_HOME_WIFI_PASSWORD
-#define BK370_HOME_WIFI_PASSWORD ""
+#ifndef MC_WIFI_PASSWORD
+#define MC_WIFI_PASSWORD ""
 #endif
 #ifdef BK_MIXED_GAN
 #include <PairSettings.h>
@@ -50,8 +50,8 @@ constexpr auto &StationSsid = pair::WifiSsid;
 constexpr auto &StationPassword = pair::WifiPassword;
 #else
 constexpr bool MixedGan = false;
-constexpr const char *StationSsid = BK370_HOME_WIFI_SSID;
-constexpr const char *StationPassword = BK370_HOME_WIFI_PASSWORD;
+constexpr const char *StationSsid = MC_HOME_SSID;
+constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
 constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0);
@@ -89,7 +89,7 @@ class Firmware {
       WiFi.setAutoReconnect(true);
       if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
       else log("WIFI", "%s", MixedGan ? "set WifiSsid and WifiPassword in PairSettings.h" :
-          "set BK370_HOME_WIFI_SSID and BK370_HOME_WIFI_PASSWORD in secrets.local.h");
+          "set MC_HOME_SSID and MC_WIFI_PASSWORD in secrets.local.h");
     } else {
       // AP profiles keep STA enabled for ESP-NOW, but must not reuse saved home credentials.
       WiFi.setAutoReconnect(false);
@@ -237,7 +237,7 @@ class Firmware {
   }
   void startOta() {
     if (!OtaPassword[0]) {
-      log("OTA", "disabled: set BK370_OTA_PASSWORD in the firmware configuration; flash once over USB");
+      log("OTA", "disabled: set MC_OTA_PASSWORD in the firmware configuration; flash once over USB");
       return;
     }
     ArduinoOTA.setHostname(deviceName_.c_str());

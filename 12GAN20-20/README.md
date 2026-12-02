@@ -28,7 +28,7 @@ pio run -e dual_home_main_ota -t upload --upload-port motor-control.local
 pio run -e dual_home_remote_ota -t upload --upload-port motor-carriage-2.local
 ```
 
-Паролі обох сімейств — у кореневому `secrets.local.h`. Для GAN: `GAN_HOME_WIFI_SSID`, `GAN_HOME_WIFI_PASSWORD`, `GAN_AP_SSID`, `GAN_AP_PASSWORD`, `GAN_CALIBRATION_SSID`, `GAN_OTA_PASSWORD`. `GAN_OTA_UPLOAD_PASSWORD` використовується тільки на ПК, якщо потрібно прошити плату зі старим паролем. Назви `motor-control` / `motor-carriage-2` встановлено в home `config.h`; вони не зберігаються в NVS як у BK370. Не запускайте одночасно різні плати з однаковим hostname: використовуйте фактичний IP, за потреби налаштуйте унікальні hostname і відповідні upload_port. Home-сценарій потребує доступу до 2,4 ГГц і узгодженого Wi-Fi каналу для ESP-NOW.
+GAN використовує спільні з BK370 `MC_HOME_SSID`, `MC_AP_SSID`, `MC_WIFI_PASSWORD` та `MC_OTA_PASSWORD` із кореневого `secrets.local.h`. Точка калібрування додає `-Calibration` до `MC_AP_SSID`. Назви `motor-control` / `motor-carriage-2` встановлено в home `config.h`; вони не зберігаються в NVS як у BK370. Не запускайте одночасно різні плати з однаковим hostname: використовуйте фактичний IP, за потреби налаштуйте унікальні hostname і відповідні upload_port. Home-сценарій потребує доступу до 2,4 ГГц і узгодженого Wi-Fi каналу для ESP-NOW.
 
 `Arduino IDE/1_Carriage_WebSite/` — три автономні варіанти; `Arduino IDE/2_Carriages_WebSite/` — головна і віддалена ESP32-S3; `Arduino IDE/Calibration_ESP32S3/` — стенд; `Home dev internet/` — домашні реалізації, у тому числі NodeMCU. Основний шлях після очищення — PlatformIO; Arduino IDE включення кореневого header необхідно окремо перевірити на конкретній версії IDE.
 

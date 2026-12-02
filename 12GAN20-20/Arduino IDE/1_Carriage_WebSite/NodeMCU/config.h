@@ -15,9 +15,9 @@
 
 // Wi-Fi network created by the controller ESP8266.
 // Change these two values before using the system in a public place.
-constexpr char WIFI_SSID[] = GAN_AP_SSID;
-constexpr char WIFI_PASSWORD[] = GAN_AP_PASSWORD;
-static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");  // 8 characters minimum
+constexpr char WIFI_SSID[] = MC_AP_SSID;
+constexpr char WIFI_PASSWORD[] = MC_WIFI_PASSWORD;
+static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");  // 8 characters minimum
 constexpr uint8_t WIFI_CHANNEL = 6;
 
 constexpr uint16_t HTTP_PORT = 80;

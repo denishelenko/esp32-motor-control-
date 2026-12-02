@@ -80,18 +80,20 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'SCons': sco
         env = FakeEnv(project=str(tmp / 'BK370'), protocol=protocol)
         runpy.run_path(str(root / 'ota_upload.py'), init_globals={'Import': lambda _: None, 'env': env})
         return env
-    header.write_text('#define BK370_OTA_PASSWORD "TestPassword_123"\n')
+    header.write_text('#define MC_OTA_PASSWORD "TestPassword_123"\n')
     assert run()['UPLOAD_FLAGS'] == ['--auth=TestPassword_123']
-    header.write_text('#define BK370_OTA_PASSWORD "NewPassword_123"\n#define BK370_OTA_UPLOAD_PASSWORD "OldPassword_123"\n')
-    assert run()['UPLOAD_FLAGS'] == ['--auth=OldPassword_123']
+    gan = root.parent / '12GAN20-20/PlatformIO/ota_upload.py'
+    gan_env = FakeEnv(project=str(tmp / '12GAN20-20/PlatformIO'), protocol='espota')
+    runpy.run_path(str(gan), init_globals={'Import': lambda _: None, 'env': gan_env})
+    assert gan_env['UPLOAD_FLAGS'] == ['--auth=TestPassword_123']
     assert 'UPLOAD_FLAGS' not in run('esptool')
-    header.write_text('#define BK370_OTA_PASSWORD ""\n')
+    header.write_text('#define MC_OTA_PASSWORD ""\n')
     assert 'UPLOAD_FLAGS' not in run(targets=())
     assert 'UPLOAD_FLAGS' not in run('esptool')
     try:
         run()
     except RuntimeError as err:
-        assert 'BK370_OTA_PASSWORD' in str(err)
+        assert 'MC_OTA_PASSWORD' in str(err)
     else:
         raise AssertionError('Blank OTA password accepted')
 
