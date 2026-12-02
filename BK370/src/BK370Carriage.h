@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_system.h>
 #include "Motion.h"
 #include "WebUi.h"
 #include "LogPage.h"
@@ -31,7 +32,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3713;
+constexpr uint32_t RadioMagic = 0x424b3714;
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
@@ -75,6 +76,7 @@ class Firmware {
   void begin() {
     eventLog.begin(Role == 2 ? 2 : 1);
     log("BOOT", "role=%d Wi-Fi=%s INA226=%s serial=115200", Role, HomeWifi ? "STA" : "AP", UseIna226 ? "on" : "off");
+    log("BOOT", "reset reason=%d", int(esp_reset_reason()));
     local_.begin(SharedCable && Role != 0 ? (Role == 1 ? -1 : 1) : 0, Role == 2);
     boot_ = esp_random() | 1U;
     deviceName_ = loadDeviceName(Role == 2 ? RemoteHostName : SiteHostName);
@@ -123,8 +125,14 @@ class Firmware {
       server_.begin();
       socket_.begin();
       socket_.onEvent([this](uint8_t client, WStype_t type, uint8_t *data, size_t length) {
-        if (type == WStype_CONNECTED) ++networkDiag_.wsOpened;
-        if (type == WStype_DISCONNECTED) ++networkDiag_.wsClosed;
+        if (type == WStype_CONNECTED) {
+          ++networkDiag_.wsOpened;
+          log("NET", "WS client %u connected; owner=%u", client, lease_.owner);
+        }
+        if (type == WStype_DISCONNECTED) {
+          ++networkDiag_.wsClosed;
+          log("NET", "WS client %u disconnected; owner=%u", client, lease_.owner);
+        }
         if (type == WStype_TEXT) receiveUi(client, data, length);
         else if (type == WStype_DISCONNECTED && lease_.disconnected(client)) {
           stopBoth(millis(), "operator disconnected");
@@ -142,19 +150,17 @@ class Firmware {
     if constexpr (HomeWifi) serviceHomeWifi();
     if (otaReady_) ArduinoOTA.handle();
     if constexpr (Role != 2) {
+      expireOperator(millis());
+      uint32_t at=millis();
       server_.handleClient();
+      networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
+      expireOperator(millis());
+      at=millis();
       socket_.loop();
-
+      networkDiag_.maxWsServiceMs=std::max(networkDiag_.maxWsServiceMs,uint32_t(millis()-at));
     }
     const uint32_t now = millis();
-    if constexpr (Role != 2) {
-      if (lease_.expired(now)) {
-        ++networkDiag_.leaseTimeouts;
-        stopBoth(now, "operator heartbeat timeout");
-        lease_.release();
-        notifyClient("Втрачено зв’язок з оператором. Рух зупинено.");
-      }
-    }
+    if constexpr (Role != 2) expireOperator(now);
     if constexpr (Role != 0) {
       if (networkReady()) receiveRadio(now);
     }
@@ -222,6 +228,13 @@ class Firmware {
     wasOnline_ = online;
   }
  private:
+  bool expireOperator(uint32_t now) {
+    if (!lease_.expired(now)) return false;
+    ++networkDiag_.leaseTimeouts;
+    stopBoth(now,"operator heartbeat timeout"); lease_.release();
+    notifyClient("Втрачено зв’язок з оператором. Рух зупинено.");
+    return true;
+  }
   bool networkReady() const { return !HomeWifi || WiFi.status() == WL_CONNECTED; }
   void startMdns() {
     const char *host = deviceName_.c_str();
@@ -461,7 +474,7 @@ class Firmware {
     uint32_t cursor = sameBoot ? strtoul(server_.arg("powerAfter").c_str(), nullptr, 10) : 0;
     const uint32_t oldest = powerEnd_ > PowerCapacity ? powerEnd_ - PowerCapacity : 0;
     cursor = cursor <= powerEnd_ ? max(cursor, oldest) : oldest;
-    for (uint8_t i = 0; i < 64 && cursor < powerEnd_; ++i, ++cursor) {
+    for (uint8_t i = 0; i < 24 && cursor < powerEnd_; ++i, ++cursor) {
       const auto &point = powerHistory_[cursor % PowerCapacity];
       auto row = rows.add<JsonArray>();
       row.add(point.at);
@@ -521,7 +534,7 @@ class Firmware {
     result["pwmSources"] = 1 | (Role == 1 && remoteBoot_ ? 2 : 0);
     auto rows = result["pwm"].to<JsonArray>();
     uint32_t cursor = pwmHistory_.resume(sameBoot ? strtoul(server_.arg("pwmAfter").c_str(), nullptr, 10) : 0);
-    for (uint8_t i = 0; i < 64 && cursor < pwmHistory_.end(); ++i, ++cursor) {
+    for (uint8_t i = 0; i < 24 && cursor < pwmHistory_.end(); ++i, ++cursor) {
       const auto &point = pwmHistory_.at(cursor);
       auto row = rows.add<JsonArray>();
       row.add(point.at);
@@ -559,7 +572,7 @@ class Firmware {
     if (truncated) after = first;
     JsonDocument d; d["boot"] = boot_; d["truncated"] = truncated; d["mode"] = HomeWifi ? "STA" : "AP"; d["radio"] = Role == 1;
     auto rows = d["rows"].to<JsonArray>();
-    for (unsigned count=0; after<end && count<60; ++count,++after) {
+    for (unsigned count=0; after<end && count<20; ++count,++after) {
       const auto &p = networkHistory_.at(after); auto r=rows.add<JsonArray>();
       r.add(p.at); if(p.wifiRssi > -127 && p.wifiRssi < 0) r.add(p.wifiRssi); else r.add(nullptr);
       if(p.radioRssi > -127 && p.radioRssi < 0) r.add(p.radioRssi); else r.add(nullptr);
@@ -576,7 +589,7 @@ class Firmware {
     JsonDocument result;
     result["boot"] = boot_;
     auto lines = result["lines"].to<JsonArray>();
-    for (uint8_t i = 0; i < 24; ++i) {
+    for (uint8_t i = 0; i < 12; ++i) {
       const char *line = nullptr;
       const uint32_t next = eventLog.next(cursor, line);
       if (!next) break;
@@ -649,6 +662,8 @@ class Firmware {
     log("PARK", "returning both carriages to outer marks");
   }
   void stopBoth(uint32_t now, const char *reason, Op op = Op::Abort) {
+    log("STOP", "%s", reason);
+    lastSystemStop_ = reason; lastSystemStopAt_ = now;
     surveying_ = false;
     parking_ = false;
     armParking(false);
@@ -704,8 +719,7 @@ class Firmware {
     ui_.reconcile(index, SharedUiState::HoldM, s.tuning.holdDm/10.0f);
     ui_.reconcile(index, SharedUiState::AccelM, s.tuning.accelDm/10.0f);
     ui_.reconcile(index, SharedUiState::FinalM, s.tuning.finalCm/100.0f);
-    ui_.reconcile(index, SharedUiState::StartPwm, s.tuning.startPwm/1.0f);
-    ui_.reconcile(index, SharedUiState::RisePct, s.tuning.risePct/1.0f);
+    // Legacy PWM draft fields are not used in speed mode.
     ui_.reconcile(index, SharedUiState::StartTime, s.tuning.startDs/10.0f);
     ui_.reconcile(index, SharedUiState::AccelRate, s.tuning.accelDkmh/10.0f);
     ui_.reconcile(index, SharedUiState::DecelRate, s.tuning.decelDkmh/10.0f);
@@ -724,9 +738,20 @@ class Firmware {
     if (deserializeJson(d, data, length)) return;
     const char *type = d["type"] | "";
     const uint32_t now = millis();
+    if (!strcmp(type, "emergency_stop")) {
+      stopBoth(now,"emergency stop from browser"); lease_.release();
+      notifyClient("Аварійна зупинка з браузера."); return;
+    }
+    if (expireOperator(now)) return;
     if (!strcmp(type, "heartbeat")) { lease_.heartbeat(client, now); return; }
+    if (!strcmp(type, "ping")) {
+      JsonDocument reply; reply["type"]="pong"; reply["id"]=d["id"] | 0U;
+      String body; serializeJson(reply,body); socket_.sendTXT(client,body); return;
+    }
     const int selected = d["carriage"] | 1;
     if (selected < 1 || selected > (Role == 0 ? 1 : 2)) return;
+    // A viewer may not change the active operator's selected carriage or motion settings.
+    if (!lease_.allowed(client) && (!strcmp(type,"ui_select") || !strcmp(type,"ui_draft"))) return;
     if (uiCommand(type, d, selected)) return;
     // An idle system is available to every connected browser.
     if (!motionActive(now)) lease_.release();
@@ -769,12 +794,7 @@ class Firmware {
       const float finalM = d["finalM"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::FinalM, finalM)) return;
       c.tuning.finalCm=uint8_t(lroundf(finalM*100));
-      const float startPwm = d["startPwm"] | -1.f;
-      if (!SharedUiState::valid(SharedUiState::StartPwm, startPwm)) return;
-      c.tuning.startPwm=uint8_t(lroundf(startPwm*1));
-      const float risePct = d["risePct"] | -1.f;
-      if (!SharedUiState::valid(SharedUiState::RisePct, risePct)) return;
-      c.tuning.risePct=uint8_t(lroundf(risePct*1));
+      // Reserved protocol fields; no manual PWM in the motion profile.
       const float startTime = d["startTime"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::StartTime, startTime)) return;
       c.tuning.startDs=uint8_t(lroundf(startTime*10));
@@ -1021,8 +1041,7 @@ class Firmware {
       obj["holdM"] = s.tuning.holdDm/10.0f;
       obj["accelM"] = s.tuning.accelDm/10.0f;
       obj["finalM"] = s.tuning.finalCm/100.0f;
-      obj["startPwm"] = s.tuning.startPwm/1.0f;
-      obj["risePct"] = s.tuning.risePct/1.0f;
+      // No manual PWM setpoint in the main UI.
       obj["startTime"] = s.tuning.startDs/10.0f;
       obj["accelRate"] = s.tuning.accelDkmh/10.0f;
       obj["decelRate"] = s.tuning.decelDkmh/10.0f;
@@ -1095,6 +1114,12 @@ class Firmware {
     d["linked"] = linked_;
     d["notice"] = notice_;
     d["motionOwned"] = lease_.owner != MotionLease::None;
+    d["boot"] = boot_; d["uptimeMs"] = now; d["resetReason"] = int(esp_reset_reason());
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+    const bool systemStopNewer = lastSystemStop_[0] && (!local_.lastStopReason()[0] || int32_t(lastSystemStopAt_-local_.lastStopAt())>=0);
+    d["lastStop"] = systemStopNewer ? lastSystemStop_ : local_.lastStopReason();
+    d["lastStopAt"] = systemStopNewer ? lastSystemStopAt_ : local_.lastStopAt();
+#endif
     auto ui = d["ui"].to<JsonObject>();
     ui["selected"] = ui_.selected;
     ui["calibration"] = ui_.calibrationOpen;
@@ -1140,7 +1165,9 @@ class Firmware {
     String msg;
     serializeJson(d, msg);
     networkDiag_.broadcast(now);
+    const uint32_t sendAt=millis();
     socket_.broadcastTXT(msg);
+    networkDiag_.maxSendMs=std::max(networkDiag_.maxSendMs,uint32_t(millis()-sendAt));
   }
 #if defined(BK_MIXED_GAN) && BK_ROLE == 2
   GanCarriage local_;
@@ -1157,6 +1184,8 @@ class Firmware {
   uint32_t boot_ = 0, remoteBoot_ = 0, radioAt_ = 0, appliedSeq_ = 0, sequence_ = 1;
   uint32_t pendingAt_ = 0, sentAt_ = 0, broadcastAt_ = 0;
   MotionLease lease_;
+  const char* lastSystemStop_ = "";
+  uint32_t lastSystemStopAt_ = 0;
   SharedUiState ui_;
   String notice_;
   int8_t remoteRssi_ = -127;

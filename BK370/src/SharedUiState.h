@@ -34,8 +34,7 @@ struct SharedUiState {
       case HoldM: return v>=0 && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelM: return v>=.1f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case FinalM: return v>=.05f && v<=1 && std::fabs(v*100-std::round(v*100))<.001f;
-      case StartPwm: return v>=0 && v<=100 && std::floor(v)==v;
-      case RisePct: return v>=5 && v<=100 && std::floor(v)==v;
+      case StartPwm: case RisePct: return false; // Reserved protocol fields.
       case StartTime: return v>=.1f && v<=3 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelRate: case DecelRate: return v>=.5f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case BalancePct: return v>=5 && v<=50 && std::floor(v)==v;
@@ -68,7 +67,7 @@ struct MotionLease {
     if (!allowed(client)) return false;
     owner = client; at = now; return true;
   }
-  void heartbeat(uint8_t client, uint32_t now) { if (owner == client) at = now; }
+  void heartbeat(uint8_t client, uint32_t now) { if (owner == client && !expired(now)) at = now; }
   bool expired(uint32_t now) const { return owner != None && now - at >= TimeoutMs; }
   bool disconnected(uint8_t client) const { return owner == client; }
   void release() { owner = None; }

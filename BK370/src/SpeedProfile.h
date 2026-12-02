@@ -35,6 +35,26 @@ inline float plannedCruise(float requested,float start,float finish,const Motion
   const float accelCap=std::sqrt(start*start+(4.f/3.f)*a*std::max(0.f,z.accel));
   return std::min(requested,limitAccel?std::min(brakeCap,accelCap):brakeCap);
 }
+// Extend zones when the requested speed requires more distance; never shrink the safety envelope.
+inline MotionZones adaptiveMotionZones(float length,float brake,const MotionTuning& t,
+                                      float requested,float start,float finish,float stopDistance) {
+  auto z=motionZones(length,brake,t);
+  if (!std::isfinite(length) || length<=0) return z;
+  const float a=t.accelDkmh/36.f,b=t.decelDkmh/36.f;
+  const float startBudget=length*t.accelShare/100.f;
+  const float brakeBudget=length*t.brakeShare/100.f;
+  const float needAccel=.75f*std::max(0.f,requested*requested-start*start)/a;
+  const float finalSpeed=feasibleFinish(std::min(finish,requested),z,t,stopDistance);
+  const float needBrake=std::max(z.final,stopDistance)+.75f*std::max(0.f,requested*requested-finalSpeed*finalSpeed)/b;
+  z.accel=std::min(std::max(0.f,startBudget-z.hold),std::max(z.accel,needAccel));
+  z.brake=std::min(brakeBudget,std::max(z.brake,needBrake));
+  return z;
+}
+// Long, slow segments need more than the previous fixed 30 s.
+inline uint32_t segmentTimeoutMs(float length,float requestedMps) {
+  const float seconds=10.f+2.f*std::max(0.f,length)/std::max(.10f,requestedMps);
+  return uint32_t(std::clamp(seconds*1000.f,30000.f,180000.f));
+}
 inline float tunedStart(float cruise,float start,float travelled,float seconds,const MotionZones& z,const MotionTuning& t) {
   start=std::min(start,cruise);
   const float ramp=t.startDs/10.f;

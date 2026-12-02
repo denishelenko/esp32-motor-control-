@@ -69,7 +69,9 @@ inline void log(const char *event, const char *format = "", ...) {
   vsnprintf(line + n, sizeof(line) - n, format, args);
   va_end(args);
   if (!strcmp(event, "MOVE") || !strcmp(event, "SERVO") ||
-      !strcmp(event, "FAULT") || !strcmp(event, "PWM") || !strcmp(event, "SLIP")) eventLog.append(line);
+      !strcmp(event, "FAULT") || !strcmp(event, "PWM") || !strcmp(event, "SLIP") ||
+      !strcmp(event,"STOP") || !strcmp(event,"BOOT") || !strcmp(event,"NOTICE") ||
+      !strcmp(event,"POWER") || !strcmp(event,"WIFI") || !strcmp(event,"RADIO") || !strcmp(event,"NET") || !strcmp(event,"WARN")) eventLog.append(line);
   else eventLog.print(line);
 }
 }

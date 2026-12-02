@@ -11,7 +11,10 @@ class MotorGroup {
  public:
   int64_t count[2]{};
   float countsPerSecond[2]{};
-  uint8_t speed = DefaultSpeedPreset, program = 1, maxPwm = DefaultMaxPwmPercent;
+  uint8_t speed = DefaultSpeedPreset, program = 1;
+  const uint8_t maxPwm = DriverPwmCeilingPercent;
+  const char* lastStopReason = "";
+  uint32_t lastStopAt = 0;
   Mode mode = Mode::Idle;
   float position = 0, target = 0;
   int16_t targetCentiKmh = 0;
@@ -80,16 +83,11 @@ class MotorGroup {
   }
   bool speedCalibrated() const { return maxSpeedMps() > 0; }
   float maxSpeedMps() const {
-    return min(referenceCountsPerSecond_[0] * metersPerCount_[0] * pwmCeiling(0),
-               referenceCountsPerSecond_[1] * metersPerCount_[1] * pwmCeiling(1));
+    return min(referenceCountsPerSecond_[0] * metersPerCount_[0],
+               referenceCountsPerSecond_[1] * metersPerCount_[1]);
   }
-  bool setPwmLimit(uint8_t percent) {
-    if (!percent || percent > 100) return false;
-    if (maxPwm != percent)
-      log("MOTOR", "PWM cap: %u -> %u%%", maxPwm, percent);
-    maxPwm = percent;
-    return true;
-  }
+  // Reserved legacy command cannot alter the hardware ceiling.
+  bool setPwmLimit(uint8_t) { return false; }
   bool setSpeedProfile(uint8_t start, uint32_t finish, float rampMetres, const MotionTuning& nextTuning = MotionTuning{}) {
     if (mode != Mode::Idle || applied[0] || applied[1] || !wheelsQuiet(millis(),ReferenceQuietMs) || start < MinProfileSpeedDkmh || start > MaxProfileSpeedDkmh ||
         finish < MinProfileSpeedDkmh || finish > MaxProfileSpeedDkmh || !nextTuning.valid()) return false;
@@ -272,7 +270,11 @@ class MotorGroup {
     return mode == Mode::Timed && now - started_ < duration_ ? duration_ - (now - started_) : 0;
   }
   void stop(uint32_t now, const char *reason) {
-    if (mode != Mode::Idle && !waiting_) logMoveEnd(now, reason);
+    if (mode != Mode::Idle || applied[0] || applied[1]) {
+      lastStopReason = reason; lastStopAt = now;
+      log("STOP", "%s", reason);
+      if (!waiting_) logMoveEnd(now, reason);
+    }
     if (positionCommand() && !waiting_) {
       stoppedTarget_ = target;
       stoppedOrigin_ = segmentStartM_;
@@ -338,8 +340,9 @@ class MotorGroup {
     }
     const uint32_t elapsed = now - started_;
     if ((mode == Mode::Timed && elapsed >= duration_) || (mode == Mode::Jog && now - jogAt_ >= 500U) ||
-        (mode != Mode::Timed && elapsed >= ((mode == Mode::Survey || mode == Mode::Park) ? 65000U : 30000U) && !waiting_)) {
-      stop(now, "time limit");
+        (mode != Mode::Timed && elapsed >= ((mode == Mode::Survey || mode == Mode::Park) ? 65000U :
+          (positionCommand() ? segmentTimeoutMs(segmentLength_,presetKmh(speed)/3.6f) : 30000U)) && !waiting_)) {
+      stop(now, mode == Mode::Jog ? "jog heartbeat timeout" : mode == Mode::Timed ? "timed test completed" : "segment time limit");
       return;
     }
     const int sign = int8_t(direction_);
@@ -407,13 +410,14 @@ class MotorGroup {
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,bool& startAssist) const {
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
-    float limitMps = maxSpeedMps();
+    float limitMps = presetKmh(speed) / 3.6f;
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
-    else limitMps = min(limitMps, presetKmh(speed) / 3.6f);
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
-    const MotionZones zones=motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
+    const MotionZones zones=positioning && !slowMode ?
+        adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,limitMps,startMps,finishMps,stopLeadM()) :
+        motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
     // For known target distances, reserve enough braking room before accelerating.
     if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
     float targetMps = tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
@@ -615,6 +619,12 @@ class MotorGroup {
     target = metres;
     log("MOVE", "START %s from=%+.3f m target=%+.3f m distance=%.3f m",
         directionName(), segmentStartM_, target, segmentLength_);
+    if (m == Mode::Target || m == Mode::Program) {
+      const float request=presetKmh(speed)/3.6f, startV=startSpeedDkmh/36.f, finishV=finishSpeedDkmh/36.f;
+      const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM());
+      const float cap=plannedCruise(request,startV,finishV,zones,tuning,stopLeadM());
+      log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
+    }
     return true;
   }
   float nextTarget() {

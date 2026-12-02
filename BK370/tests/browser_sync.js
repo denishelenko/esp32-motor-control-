@@ -14,12 +14,12 @@ function browser(name){
  const list=(prefix,values,key)=>values.map(v=>{const b=e(prefix+v);b.dataset[key]=String(v);return b});
  const buttons={'.carriage':list('carriage',[1,2],'carriage'),'[data-speed]':list('speed',[1,2,5,7.5,10,15,20,25],'speed'),'[data-program]':list('program',[1,2,3,4],'program'),'[data-light]':list('light',['red','green','mosfet'],'light'),'[data-direction]':list('dir',['left','right'],'direction')};
  e('units').type='select-one';e('units').value='turns';e('motors').type='select-one';e('smooth').type=e('balance').type='checkbox';e('speed').type='range';
- const sockets=[],messages=[],intervals=[];
+ const sockets=[],messages=[],intervals=[];let clock=1000;
  const document={getElementById:e,querySelector:e,querySelectorAll:s=>buttons[s]||[],createElement:()=>new Element(),activeElement:null,addEventListener(){}};
  class WebSocket{static OPEN=1;constructor(){this.readyState=1;sockets.push(this)}send(msg){messages.push(JSON.parse(msg))}close(){this.readyState=3}}
- const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>1000},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
+ const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>clock},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
  vm.runInContext(script(name),context);
- return {e,sockets,messages,intervals,context,buttons,send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
+ return {e,sockets,messages,intervals,context,buttons,advance:ms=>{clock+=ms;},send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
 }
 const a=browser('WebUi'),b=browser('WebUi');
 const sample={online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:35,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:false,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:1,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startPwm:35,risePct:50,startTime:.5,accelRate:6.3,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:33,hasIna226:true,currentLimitA:8,maxSpeed:1.9};
@@ -33,11 +33,11 @@ feed();assert.equal(a.e('status').textContent,'Сайт онлайн · керу
 a.e('startKmh').value='2.4';a.e('startKmh').oninput();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'ui_draft',key:'startKmh',value:2.4});
 data.ui.drafts[0]={startKmh:2.4,metres:12,openMs:2000,amps:4.5};feed();
 for(const tab of [a,b]){assert.equal(Number(tab.e('startKmh').value),2.4);assert.equal(Number(tab.e('trackLength').value),12);assert.equal(Number(tab.e('target').max),9.5);assert.equal(Number(tab.e('servoOpenSeconds').value),2);assert.equal(Number(tab.e('currentLimit').value),4.5)}
-a.e('startPwm').value='45';a.e('startPwm').oninput();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'ui_draft',key:'startPwm',value:45});
-data.ui.drafts[0].startPwm=45;data.ui.drafts[0].stopM=.03;data.ui.drafts[0].accelShare=30;data.ui.drafts[0].brakeShare=35;feed();assert.equal(Number(b.e('startPwm').value),45);assert.equal(Number(b.e('stopM').value),.03);assert.equal(Number(b.e('accelShare').value),30);assert.equal(Number(b.e('brakeShare').value),35);
-a.e('rampSettings').onsubmit({preventDefault(){},currentTarget:a.e('rampSettings')});assert.equal(a.messages.at(-1).type,'speed_profile');assert.equal(a.messages.at(-1).startPwm,45);assert.equal(a.messages.at(-1).stopM,.03);assert.equal(a.messages.at(-1).accelShare,30);assert.equal(a.messages.at(-1).brakeShare,35);assert.ok(JSON.stringify(a.messages.at(-1)).length<384);
+assert.equal(a.e('startPwm').oninput,undefined);assert.equal(a.e('risePct').oninput,undefined);
+data.ui.drafts[0].stopM=.03;data.ui.drafts[0].accelShare=30;data.ui.drafts[0].brakeShare=35;feed();assert.equal(Number(b.e('stopM').value),.03);assert.equal(Number(b.e('accelShare').value),30);assert.equal(Number(b.e('brakeShare').value),35);
+a.e('rampSettings').onsubmit({preventDefault(){},currentTarget:a.e('rampSettings')});assert.equal(a.messages.at(-1).type,'speed_profile');assert.equal(a.messages.at(-1).startPwm,undefined);assert.equal(a.messages.at(-1).stopM,.03);assert.equal(a.messages.at(-1).accelShare,30);assert.equal(a.messages.at(-1).brakeShare,35);assert.ok(JSON.stringify(a.messages.at(-1)).length<384);
 a.e('speed7.5').onclick();assert.equal(a.messages.at(-1).speed,7.5);
-data.carriages[0].startPwm=45;data.carriages[0].stopM=.03;delete data.ui.drafts[0].startPwm;delete data.ui.drafts[0].stopM;
+data.carriages[0].stopM=.03;delete data.ui.drafts[0].stopM;
 data.carriages[0].startKmh=2.4;data.trackLengths[0]=12;delete data.ui.drafts[0].metres;delete data.ui.drafts[0].startKmh;feed();assert.equal(Number(a.e('target').max),6);assert.equal(Number(b.e('target').max),6);
 data.carriages[0].speed=15;data.carriages[0].servoClosed=12;data.carriages[0].servoAngle=102;data.ui.metricPresets[0]=15;data.ui.calibration=true;data.ui.telemetryDetails=true;feed();
 for(const tab of [a,b]){assert.equal(tab.e('speed15').attributes['aria-pressed'],'true');assert.equal(tab.e('speed5').attributes['aria-pressed'],'false');assert.equal(tab.e('servoClosedValue').textContent,'12°');assert.equal(tab.e('calibration').open,true);assert.equal(tab.e('telemetryDetails').open,true)}
@@ -54,3 +54,5 @@ for(const tab of [c,d]){tab.context.nextUi=cu;vm.runInContext('applySharedUi(nex
 // Delayed old response cannot overwrite a newer revision; a board reboot permits revision 1 again.
 for(const tab of [c,d]){tab.context.nextUi={...cu,revision:9,speed:12};vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('speed').value),55);tab.context.nextUi={...cu,session:8,revision:1,speed:35};vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('speed').value),35)}
 console.log('PASS two calibration UI contexts: shared parameters, stale revision, reboot');
+
+const net=browser('WebUi');net.send(data);net.advance(600);net.intervals[0]();assert.equal(net.sockets[0].readyState,1);assert.equal(net.e('main').inert,true);const staleBefore=net.messages.length;net.intervals[1]();assert.equal(net.messages.length,staleBefore);net.e('staleStop').onclick();assert.equal(net.messages.at(-1).type,'emergency_stop');net.send(data);assert.equal(net.e('main').inert,false);net.advance(1600);net.intervals[0]();const before=net.messages.length;net.intervals[1]();assert.equal(net.messages.length,before);assert.equal(net.sockets[0].readyState,1);net.advance(1500);net.intervals[0]();assert.equal(net.sockets[0].readyState,3);console.log('PASS stale data locks commands but does not close WS at 500 ms, emergency stop, recovery, heartbeat expiry, 3 s reconnect');

@@ -89,7 +89,11 @@ class Carriage {
   void tick(uint32_t now, bool linkOk) {
     if constexpr (UseIna226) battery.tick(now);
     const bool permit = linkOk && powerAllowed(now);
-    if (!permit) servo.off();
+    if (!permit) {
+      servo.off();
+      if (motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1])
+        motors.stop(now,!linkOk ? "radio/shared interlock" : "INA226/power interlock");
+    }
     motors.tick(now, permit);
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
@@ -157,6 +161,8 @@ class Carriage {
     return s;
   }
   float trackLength() const { return motors.trackLength(); }
+  const char* lastStopReason() const { return motors.lastStopReason; }
+  uint32_t lastStopAt() const { return motors.lastStopAt; }
  private:
   bool powerAllowed(uint32_t now) const {
     if constexpr (UseIna226) return battery.allowed(now);
