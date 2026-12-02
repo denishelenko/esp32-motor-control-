@@ -1,4 +1,12 @@
 #pragma once
+#if __has_include("../../../../secrets.local.h")
+#include "../../../../secrets.local.h"
+#elif __has_include("secrets.local.h")
+#include "secrets.local.h"
+#else
+#error Create secrets.local.h from secrets.example.h in repository root
+#endif
+
 #include <Arduino.h>
 #include <IPAddress.h>
 
@@ -7,8 +15,9 @@
 #endif
 
 // ESP32-S3 is the Wi-Fi access point and web controller.
-constexpr char WIFI_SSID[] = "Motor-Control";
-constexpr char WIFI_PASSWORD[] = "motor8266";
+constexpr char WIFI_SSID[] = GAN_AP_SSID;
+constexpr char WIFI_PASSWORD[] = GAN_AP_PASSWORD;
+static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");
 constexpr uint8_t WIFI_CHANNEL = 6;  // Match the remote ESP-NOW channel.
 constexpr uint32_t ESPNOW_GROUP_ID = 0x43525247UL;
 // Local browser address advertised by the ESP32 access point.

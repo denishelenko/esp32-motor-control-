@@ -1,9 +1,14 @@
 #pragma once
+#if __has_include("../../secrets.local.h")
+#include "../../secrets.local.h"
+#elif __has_include("secrets.local.h")
+#include "secrets.local.h"
+#else
+#error Create secrets.local.h from secrets.example.h in repository root
+#endif
 
-// Shared Wi-Fi and OTA settings for all profiles.
-#define BK370_HOME_WIFI_SSID "Motor_Control"
-#define BK370_HOME_WIFI_PASSWORD "motoresp32"
-#define BK370_OTA_PASSWORD ""
+
+// Local Wi-Fi and OTA settings. See secrets.example.h in repository root.
 
 // First boot only; keep empty to retain the role's legacy default.
 #ifndef BK370_DEVICE_NAME

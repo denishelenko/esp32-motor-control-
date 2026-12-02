@@ -387,7 +387,7 @@ class MotorCalibration {
       ArduinoOTA.begin();
       otaReady_ = true;
       log("OTA", "ready on %s:3232", ip.toString().c_str());
-    } else log("OTA", "disabled: set BK370_OTA_PASSWORD in MainOtaSettings.h; flash via USB first");
+    } else log("OTA", "disabled: set BK370_OTA_PASSWORD in secrets.local.h; flash via USB first");
   }
   void serviceHomeWifi() {
     const IPAddress ip = WiFi.status() == WL_CONNECTED ? WiFi.localIP() : IPAddress();

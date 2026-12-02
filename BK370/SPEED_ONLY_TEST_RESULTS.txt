@@ -1,8 +1,0 @@
-PASS: two simulated browser contexts and calibration page (browser_sync.js)
-PASS: simulated motion, feedback, default preset and invalid zero preset (test_motion_sync.py)
-PASS: reference recovery (test_reference_recovery.py)
-PASS: 20 OTA profiles (test_ota_profiles.py)
-PASS: device identity (test_olive_identity.py)
-PASS: host packet size 248 bytes (test_tuning_packet.py)
-PASS: actual Chromium previews at widths 320, 390, 720; 8 visible presets, 5 selected, no speed slider, 44 px buttons, no overflow or JS errors (network_preview_browser.py)
-NOT RUN: full ESP32 compilation (PlatformIO unavailable), physical OTA/motion test.

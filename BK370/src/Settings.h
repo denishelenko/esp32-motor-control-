@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <initializer_list>
+#include "MainOtaSettings.h"
 
 namespace bk370 {
 struct MotorSettings {
@@ -55,9 +56,10 @@ constexpr uint8_t Channel = 6;
 #define BK370_OTA_PASSWORD ""
 #endif
 constexpr char OtaPassword[] = BK370_OTA_PASSWORD;
-constexpr char SSID[] = "Motor-Control";
-constexpr char RemoteSSID[] = "Motor-Control-Remote";
-constexpr char Password[] = "motor8266";
+constexpr char SSID[] = BK370_AP_SSID;
+constexpr char RemoteSSID[] = BK370_REMOTE_AP_SSID;
+constexpr char Password[] = BK370_AP_PASSWORD;
+static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set BK370_AP_PASSWORD (8–63 chars) in secrets.local.h");
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {};
 constexpr uint8_t RemoteMac[6] = {};

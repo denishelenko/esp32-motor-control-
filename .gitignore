@@ -4,3 +4,29 @@
 BK370/src/ota_settings.local.h
 12GAN20-20/Home dev internet/home_wifi.local.h
 12GAN20-20/Home dev internet/2_Carriages_WebSite/*/home_wifi.local.h
+
+# Local credentials and provisioning
+/secrets.local.h
+**/secrets.local.h
+**/home_wifi.local.h
+**/ota_settings.local.h
+**/.env
+**/.env.*
+!**/.env.example
+# Build and local diagnostics
+**/.pio/
+**/.build/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+*.elf
+*.bin
+*.hex
+*.map
+*.log
+**/wifi_range.csv
+**/*_TEST_RESULTS.txt
+**/.bk370_usb_*.ini
+# Preserve the shared VS Code task configuration
+!/BK370/.vscode/
+!/BK370/.vscode/tasks.json

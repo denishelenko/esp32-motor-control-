@@ -73,15 +73,17 @@ scons = types.ModuleType('SCons')
 scons.Script = script
 with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'SCons': scons, 'SCons.Script': script}):
     tmp = Path(tmp)
-    (tmp / 'src').mkdir()
-    header = tmp / 'src/MainOtaSettings.h'
+    (tmp / 'BK370').mkdir()
+    header = tmp / 'secrets.local.h'
     def run(protocol='espota', targets=('upload',)):
         script.COMMAND_LINE_TARGETS = list(targets)
-        env = FakeEnv(project=str(tmp), protocol=protocol)
+        env = FakeEnv(project=str(tmp / 'BK370'), protocol=protocol)
         runpy.run_path(str(root / 'ota_upload.py'), init_globals={'Import': lambda _: None, 'env': env})
         return env
     header.write_text('#define BK370_OTA_PASSWORD "TestPassword_123"\n')
     assert run()['UPLOAD_FLAGS'] == ['--auth=TestPassword_123']
+    header.write_text('#define BK370_OTA_PASSWORD "NewPassword_123"\n#define BK370_OTA_UPLOAD_PASSWORD "OldPassword_123"\n')
+    assert run()['UPLOAD_FLAGS'] == ['--auth=OldPassword_123']
     assert 'UPLOAD_FLAGS' not in run('esptool')
     header.write_text('#define BK370_OTA_PASSWORD ""\n')
     assert 'UPLOAD_FLAGS' not in run(targets=())

@@ -89,7 +89,7 @@ class Firmware {
       WiFi.setAutoReconnect(true);
       if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
       else log("WIFI", "%s", MixedGan ? "set WifiSsid and WifiPassword in PairSettings.h" :
-          "set BK370_HOME_WIFI_SSID and BK370_HOME_WIFI_PASSWORD in MainOtaSettings.h");
+          "set BK370_HOME_WIFI_SSID and BK370_HOME_WIFI_PASSWORD in secrets.local.h");
     } else {
       // AP profiles keep STA enabled for ESP-NOW, but must not reuse saved home credentials.
       WiFi.setAutoReconnect(false);

@@ -1,4 +1,12 @@
 #pragma once
+#if __has_include("../../../../secrets.local.h")
+#include "../../../../secrets.local.h"
+#elif __has_include("secrets.local.h")
+#include "secrets.local.h"
+#else
+#error Create secrets.local.h from secrets.example.h in repository root
+#endif
+
 #include <Arduino.h>
 
 #if !defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -10,7 +18,8 @@ constexpr uint8_t WIFI_CHANNEL = 6;
 constexpr uint32_t ESPNOW_GROUP_ID = 0x43525247UL;
 constexpr char MDNS_HOSTNAME[] = "motor-carriage-2";
 constexpr char OTA_HOSTNAME[] = "motor-carriage-2";
-constexpr char OTA_PASSWORD[] = "motor8266";
+constexpr char OTA_PASSWORD[] = GAN_OTA_PASSWORD;
+static_assert(sizeof(OTA_PASSWORD) >= 13 && sizeof(OTA_PASSWORD) <= 65, "Set GAN_OTA_PASSWORD (12–64 chars) in secrets.local.h");
 constexpr uint32_t WIFI_RETRY_INTERVAL_MS = 30000;
 constexpr uint32_t WIFI_ATTEMPT_TIMEOUT_MS = 15000;
 

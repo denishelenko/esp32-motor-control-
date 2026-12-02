@@ -1,24 +1,33 @@
 #pragma once
+#if __has_include("../../../secrets.local.h")
+#include "../../../secrets.local.h"
+#elif __has_include("secrets.local.h")
+#include "secrets.local.h"
+#else
+#error Create secrets.local.h from secrets.example.h in repository root
+#endif
+
 
 #include <Arduino.h>
 
 // Enter the 2.4 GHz home Wi-Fi credentials here before uploading.
 // These are placeholders so credentials are not published to Git.
-constexpr char HOME_WIFI_SSID[] = "ENTER_WIFI_NAME";
-constexpr char HOME_WIFI_PASSWORD[] = "ENTER_WIFI_PASSWORD";
+constexpr char HOME_WIFI_SSID[] = GAN_HOME_WIFI_SSID;
+constexpr char HOME_WIFI_PASSWORD[] = GAN_HOME_WIFI_PASSWORD;
 constexpr char HOME_MDNS_HOSTNAME[] = "motor-control";
 #define HOME_WIFI_CONFIGURED 1
 
 // This dedicated sketch is intended for the home router only.
 #define HOME_WIFI_ONLY 1
 #if HOME_WIFI_ONLY && !HOME_WIFI_CONFIGURED
-#error Missing ../home_wifi.local.h. Create it before compiling this Home dev internet sketch.
+#error Set GAN_HOME_WIFI_SSID and GAN_HOME_WIFI_PASSWORD in secrets.local.h.
 #endif
 
 // Wi-Fi network created by the controller ESP8266.
 // Change these two values before using the system in a public place.
-constexpr char WIFI_SSID[] = "Motor-Control";
-constexpr char WIFI_PASSWORD[] = "motor8266";  // 8 characters minimum
+constexpr char WIFI_SSID[] = GAN_AP_SSID;
+constexpr char WIFI_PASSWORD[] = GAN_AP_PASSWORD;
+static_assert(sizeof(WIFI_PASSWORD) >= 9 && sizeof(WIFI_PASSWORD) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");  // 8 characters minimum
 constexpr uint8_t WIFI_CHANNEL = 6;
 
 constexpr uint16_t HTTP_PORT = 80;

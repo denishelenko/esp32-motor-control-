@@ -1,7 +1,0 @@
-PASS: two independent simulated browser contexts (new telemetry, battery, existing synchronization)
-PASS: embedded JavaScript syntax (main, calibration, logs, network)
-PASS: actual Chromium DOM/render at 320, 390, 720 px; no horizontal overflow or JS exceptions in offline demo
-PASS: existing motion/feedback regression tests (host simulated hardware)
-PASS: all 20 OTA profiles (static checks)
-PASS: mocked HTTP probe success/failure
-NOT RUN: ESP32-S3 SDK compile, physical Wi-Fi / ESP-NOW / INA226 tests

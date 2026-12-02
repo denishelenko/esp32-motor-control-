@@ -1,4 +1,12 @@
 #pragma once
+#if __has_include("../../../secrets.local.h")
+#include "../../../secrets.local.h"
+#elif __has_include("secrets.local.h")
+#include "secrets.local.h"
+#else
+#error Create secrets.local.h from secrets.example.h in repository root
+#endif
+
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -10,8 +18,9 @@
 #endif
 
 namespace calibration {
-constexpr char Ssid[] = "Motor-Calibrate";
-constexpr char Password[] = "motor8266";
+constexpr char Ssid[] = GAN_CALIBRATION_SSID;
+constexpr char Password[] = GAN_AP_PASSWORD;
+static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set GAN_AP_PASSWORD (8–63 chars) in secrets.local.h");
 constexpr int In1 = 1, In2 = 2, Pwm = 42;
 constexpr int Red = 40, Green = 41, Mosfet = 47;
 constexpr uint32_t LightTestMs = 3000, BlinkHalfPeriodMs = 125;
