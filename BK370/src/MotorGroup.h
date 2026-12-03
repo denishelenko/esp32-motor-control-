@@ -5,6 +5,7 @@
 #include "SpeedProfile.h"
 #include "SpeedController.h"
 #include "DriveDiagnostics.h"
+#include "SyncMetrics.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -335,6 +336,7 @@ class MotorGroup {
       if (now - lastPowered_ < ReferenceQuietMs || !wheelsQuiet(now, ReferenceQuietMs)) return;
       reversalWaiting_ = false;
       started_ = now;
+      resetSync();
       lastUpdate_ = now;
       log("MOVE", "reversal: wheels quiet, starting");
     }
@@ -352,6 +354,7 @@ class MotorGroup {
       log("FAULT", "M1=%+.3f m M2=%+.3f m difference=%+.3f m PWM=%d/%d",
           wheel[0], wheel[1], wheel[0] - wheel[1], applied[0], applied[1]);
       const unsigned ahead = int8_t(direction_)*(wheel[0]-wheel[1])>0 ? 0 : 1;
+      log("FAULT", "goal=%.2f preset=%.1f M1=%.2f M2=%.2f", fabsf(targetCentiKmh)/100.f,presetKmh(speed),fabsf(wheelMps(0))*3.6f,fabsf(wheelMps(1))*3.6f);
       log("SLIP", "M%u leads M%u %s%s; slip?",ahead+1,2-ahead,directionName(),nearEdge?" edge":"");
       latch(MotorFault::WheelMismatch, ahead+1);
       stop(now, "encoders disagree");
@@ -387,6 +390,7 @@ class MotorGroup {
         const auto &cfg = settings_[i];
         const int physical = cfg.reverseMotor ? -applied[i] : applied[i];
         log("FAULT", "M%u dir=%d ticks=%lld PWM=%d", i + 1, sign, (long long)progress, applied[i]);
+        log("FAULT", "goal=%.2f M1=%.2f M2=%.2f PWM=%d/%d",fabsf(targetCentiKmh)/100.f,fabsf(wheelMps(0))*3.6f,fabsf(wheelMps(1))*3.6f,applied[0],applied[1]);
         if (progress==0 && sign*wheelMps(1-i)>.05f)
           log("SLIP", "M%u stall M%u moves %s%s; load/slip/encoder?",i+1,2-i,directionName(),nearEdge?" edge":"");
         log("PWM", "M%u GPIO%u=%d GPIO%u=%d cmd", i + 1,
@@ -435,19 +439,23 @@ class MotorGroup {
                            uint32_t now,float& progressDifference) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
-    if (creeping) wheelBalance_.reset();
-    else if (controlSeconds > 0) {
-      wheelBalance_.updateLinear(sign*wheelMps(0),sign*wheelMps(1),controlSeconds,tuning.balancePct/100.f);
-    }
     progressDifference = 0;
     if (centered && calibrated()) {
       const float first = float(count[0] - origin_[0]) * metersPerCount_[0];
       const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
     }
+    if (creeping) wheelBalance_.reset();
+    else if (controlSeconds > 0) {
+      wheelBalance_.updateLinear(sign*wheelMps(0),sign*wheelMps(1),controlSeconds,
+                                  tuning.balancePct/100.f,progressDifference);
+    }
+    if (controlSeconds>0)
+      sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
+                   wheelBalance_.trim(0),wheelBalance_.trim(1));
     for (unsigned i = 0; i < 2; ++i) {
-      // Reduce output on the leading wheel without increasing the other wheel's duty.
-      const float correction=wheelBalance_.correction(i,progressDifference,tuning.balancePct/100.f);
+      // Adjust the leading wheel target; both PI loops retain independent correction.
+      const float correction=wheelBalance_.trim(i);
       // Do not reduce available torque just because the speed setpoint is low.
       const float ceiling = pwmCeiling(i);
       const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
@@ -461,10 +469,12 @@ class MotorGroup {
   void reportDrive(uint32_t now,float targetMps,float progressDifference) {
     if (now - telemetryAt_ >= 500) {
       telemetryAt_ = now;
-      log("MOTOR", "PWM=%d/%d goal=%.2f km/h M1=%.2f M2=%.2f", applied[0], applied[1], targetMps*3.6f,
+      log("MOTOR", "PWM=%d/%d goal=%.2f preset=%.1f M1=%.2f M2=%.2f", applied[0], applied[1], targetMps*3.6f, presetKmh(speed),
           wheelMps(0)*3.6f, wheelMps(1)*3.6f);
-      if (wheelBalance_.trim(0) > 0 || wheelBalance_.trim(1) > 0)
-        log("BALANCE", "M1 trim=%.1f%% M2 trim=%.1f%%", 100 * wheelBalance_.trim(0), 100 * wheelBalance_.trim(1));
+      const float trim0=wheelBalance_.trim(0);
+      const float trim1=wheelBalance_.trim(1);
+      if (trim0 > 0 || trim1 > 0)
+        log("BALANCE", "offset=%.2f/%.2f km/h PI-I=%+.3f/%+.3f", 3.6f*trim0,3.6f*trim1,integral_[0],integral_[1]);
       if (fabsf(progressDifference) >= 0.005f)
         log("BALANCE", "travel difference=%+.1f cm from reference", progressDifference * 100.0f);
     }
@@ -532,11 +542,27 @@ class MotorGroup {
     return true;
   }
   const char *directionName() const { return direction_ == Direction::Right ? "RIGHT" : "LEFT"; }
+  float segmentLead(int sign) const {
+    return sign*(float(count[0]-syncOrigin_[0])*metersPerCount_[0]-
+                 float(count[1]-syncOrigin_[1])*metersPerCount_[1]);
+  }
+  float referenceLead() const {
+    return float(count[0]-origin_[0])*metersPerCount_[0]-float(count[1]-origin_[1])*metersPerCount_[1];
+  }
+  void resetSync(){sync_.reset();syncOrigin_[0]=count[0];syncOrigin_[1]=count[1];syncStartReferenceLead_=referenceLead();}
   void logMoveEnd(uint32_t now, const char *reason) {
+    if(sync_.samples){
+      log("SYNC", "start M1=%ld M2=%ld sync=%ld ms",long(sync_.firstMotion[0]==SyncMetrics::Unseen?-1:long(sync_.firstMotion[0])),long(sync_.firstMotion[1]==SyncMetrics::Unseen?-1:long(sync_.firstMotion[1])),long(sync_.firstSync==SyncMetrics::Unseen?-1:long(sync_.firstSync)));
+      log("SYNC", "start2s peak gap=%.2fkm/h lead=%.1fcm",sync_.peakStartupDelta*3.6f,sync_.peakStartupSignedLead*100.f);
+      log("SYNC", "segment peak=%.1fcm end=%+.1fcm",sync_.peakLead*100.f,segmentLead(int8_t(direction_))*100.f);
+      log("SYNC", "offset active=%lums",(unsigned long)sync_.correctionMs);
+      if(centered && calibrated()) log("SYNC", "ref gap start=%+.1f end=%+.1f cm",syncStartReferenceLead_*100.f,referenceLead()*100.f);
+    }
     log("MOVE", "END at=%+.3f m %lu ms (%s)", position, (unsigned long)(now - started_), reason);
   }
   bool positionCommand() const { return mode == Mode::Target || mode == Mode::Program || mode == Mode::Survey || mode == Mode::Park; }
   void saveStop(float commanded, float origin, int8_t direction) {
+    if(centered && calibrated()) log("SYNC", "ref gap after quiet=%+.1f cm",referenceLead()*100.f);
     log("POSITION", "target=%.3f m measured=%.3f m error=%+.1f cm travel=%+.3f m",
         commanded, position, direction * (position - commanded) * 100.0f, position - origin);
     if (commanded == low_ || commanded == high_) {
@@ -590,6 +616,7 @@ class MotorGroup {
     direction_ = direction;
     started_ = now;
     segmentStartM_ = position;
+    resetSync();
     duration_ = duration;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
@@ -683,6 +710,9 @@ class MotorGroup {
   Encoder encoder_[2];
   MotorFeedbackCheck feedback_[2];
   WheelBalance wheelBalance_;
+  SyncMetrics sync_;
+  int64_t syncOrigin_[2]{};
+  float syncStartReferenceLead_=0;
   DriveDiagnostics diagnostics_;
   int64_t origin_[2]{};
   int64_t sampledCounts_[2]{};

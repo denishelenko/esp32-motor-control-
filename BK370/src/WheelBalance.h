@@ -24,26 +24,20 @@ class WheelBalance {
   }
 
   // Compare linear wheel speeds, not RPM (different rolling diameters).
-  void updateLinear(float mps1, float mps2, float seconds, float limit) {
+  void updateLinear(float mps1, float mps2, float seconds, float limit, float progressDifference=0.f) {
     if (seconds <= 0) return;
     seconds = std::min(seconds, .1f);
     limit = std::clamp(limit, .05f, .5f);
     // Do not suppress balance during startup or a single-wheel stall.
     filteredLinear_ += seconds/(.06f+seconds)*(mps1-mps2-filteredLinear_);
     const float error=filteredLinear_-std::clamp(filteredLinear_,-.015f,.015f);
-    if (error*trim_<0) integral_=trim_=0;
-    // Avoid winding up against a stationary wheel. Feedback protection remains active.
-    if (std::min(mps1,mps2)>.015f) integral_=std::clamp(integral_+.8f*error*seconds,-limit,limit);
-    else integral_=0;
-    if (std::fabs(error)<.001f) integral_*=std::max(0.f,1.f-4.f*seconds);
-    const float requested=std::clamp(1.5f*error+integral_,-limit,limit);
+    // Per-wheel PI learns the steady offset; balance only corrects live error.
+    // Position feedback is signed and bounded; no encoder re-zeroing.
+    const float positionError=progressDifference-std::clamp(progressDifference,-.005f,.005f);
+    const float positionCorrection=std::clamp(2.f*positionError,-.18f,.18f);
+    const float requested=std::clamp(1.5f*error+positionCorrection,-limit,limit);
     const float step=1.5f*seconds;
     trim_=std::clamp(trim_+std::clamp(requested-trim_,-step,step),-limit,limit);
-  }
-  float correction(unsigned motor,float progressDifference,float limit) const {
-    const float lead=motor==0 ? progressDifference : -progressDifference;
-    if (trim(1-motor)>0) return 0;
-    return std::min(limit,std::max(trim(motor),std::clamp(lead*2.f,0.f,.18f)));
   }
   float trim(unsigned motor) const { return std::max(0.0f, motor == 0 ? trim_ : -trim_); }
 

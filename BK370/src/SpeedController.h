@@ -4,22 +4,25 @@
 #include "Settings.h"
 #include "MotionTuning.h"
 namespace bk370 {
-// Per-wheel PI with conditional integration and bounded feed-forward.
+// Trim is a bounded speed correction, not a PWM multiplier.
+inline float balancedTargetMps(float target,float trim) {
+  const float offset=std::min(std::max(0.f,target)*.25f,std::clamp(trim,0.f,.5f));
+  return std::max(0.f,target-offset);
+}
+// Each wheel retains its own PI correction while the common target rises.
 inline float wheelDuty(float target,float measured,float metresPerTurn,float feedForward,float ceiling,
                        float trim,float sampleSeconds,float applied,float updateSeconds,
                        float& integral) {
   if (target<=0 || ceiling<=0) { integral=0; return 0; }
-  const float error=(target-measured)/std::max(.001f,metresPerTurn);
-  const float base=feedForward+SpeedKp*error;
-  const float iLimit=ceiling;
-  integral=std::clamp(integral,-ceiling,iLimit);
+  const float effective=balancedTargetMps(target,trim);
+  const float error=(effective-measured)/std::max(.001f,metresPerTurn);
+  const float base=std::clamp(feedForward*effective/target,0.f,ceiling)+SpeedKp*error;
+  integral=std::clamp(integral,-ceiling,ceiling);
+  const float slew=std::clamp(applied+DriverDutyRisePerSecond*updateSeconds,0.f,ceiling);
   const float next=base+integral;
-  // Small trims must not prevent both wheels from reaching a common target.
-  const float gain=error>0 ? std::max(0.f,1.f-trim/.2f) : 1.f;
-  if ((error>0 && next<ceiling && gain>0) || (error<0 && next>0))
-    integral=std::clamp(integral+SpeedKi*error*sampleSeconds*gain,-ceiling,iLimit);
-  const float requested=std::clamp(base+integral,0.f,ceiling)*(1.f-trim);
-  const float slew=applied+DriverDutyRisePerSecond*updateSeconds;
-  return std::min(requested,slew);
+  // Conditional integration against the output limits.
+  if ((error>0 && next<ceiling) || (error<0 && next>0))
+    integral=std::clamp(integral+SpeedKi*error*sampleSeconds,-ceiling,ceiling);
+  return std::clamp(base+integral,0.f,slew);
 }
 }
