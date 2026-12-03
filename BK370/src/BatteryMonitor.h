@@ -4,6 +4,18 @@
 #include "Hardware.h"
 
 namespace bk370 {
+enum class InaFailure : uint8_t { None, OverCurrent, LowVoltage, BusInvalid, CurrentInvalid, Stale, Locked };
+inline const char *inaFailureName(InaFailure reason) {
+  switch(reason) {
+    case InaFailure::OverCurrent: return "overcurrent";
+    case InaFailure::LowVoltage: return "low_voltage";
+    case InaFailure::BusInvalid: return "bus_invalid";
+    case InaFailure::CurrentInvalid: return "current_invalid";
+    case InaFailure::Stale: return "stale";
+    case InaFailure::Locked: return "locked";
+    default: return "none";
+  }
+}
 enum InaPeakFlags : uint8_t { InaInterval = 1, InaClipped = 2, InaStartup = 4, InaStartupClipped = 8, InaBatteryFeed = 16 };
 inline float batteryChargePercent(uint16_t mv) {
   return constrain(100.0f * (int(mv) - EmptyMv) / (FullMv - EmptyMv), 0.0f, 100.0f);
@@ -16,6 +28,10 @@ struct InaPeaks {
 
 class BatteryMonitor {
  public:
+  explicit BatteryMonitor(uint16_t cutoff = CutoffMv, uint16_t recovery = RecoveryMv)
+      : cutoffMv_(cutoff), recoveryMv_(recovery) {}
+  uint16_t cutoffMv() const { return cutoffMv_; }
+  uint16_t recoveryMv() const { return recoveryMv_; }
   uint16_t millivolts = 0;
   bool valid = false, locked = false, currentValid = false, overCurrent = false;
   float amps = 0, tripAmps = 0;
@@ -48,6 +64,18 @@ class BatteryMonitor {
     lastPwmAt_ = now;
   }
 
+  uint16_t voltageTripMv() const { return voltageTripMv_; }
+  uint8_t lowSamples() const { return lowSamples_; }
+  uint32_t sampleAge(uint32_t now) const { return now - freshAt_; }
+  InaFailure failure(uint32_t now) const {
+    if (overCurrent || currentTrip_.load(std::memory_order_acquire)) return InaFailure::OverCurrent;
+    if (voltageLocked_) return InaFailure::LowVoltage;
+    if (!valid) return InaFailure::BusInvalid;
+    if (!currentValid) return InaFailure::CurrentInvalid;
+    if (sampleAge(now)>750) return InaFailure::Stale;
+    if (locked) return InaFailure::Locked;
+    return InaFailure::None;
+  }
   bool allowed(uint32_t now) const {
     return valid && currentValid && !locked && !currentTrip_.load(std::memory_order_acquire) && now - freshAt_ <= 750;
   }
@@ -81,8 +109,14 @@ class BatteryMonitor {
     if (valid) {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
       freshAt_ = now;
-      if (InaMeasuresBatteryFeed && millivolts <= CutoffMv) {
-        if (++lowSamples_ >= 3) { voltageLocked_ = locked = true; lowSamples_ = 3; }
+      if (InaMeasuresBatteryFeed && millivolts <= cutoffMv_) {
+        if (++lowSamples_ >= 3) {
+          if (!voltageLocked_) {
+            voltageTripMv_=millivolts;
+            log("POWER", "INA226 low voltage %u mV (cutoff %u mV)", unsigned(millivolts),unsigned(cutoffMv_));
+          }
+          voltageLocked_ = locked = true; lowSamples_ = 3;
+        }
       } else {
         lowSamples_ = 0;
       }
@@ -93,7 +127,7 @@ class BatteryMonitor {
   bool reset(uint32_t now) {
     if (!valid || now - freshAt_ > 750 || !currentValid ||
         (overCurrent && now - trippedAt_ < OverCurrentHoldMs) ||
-        (voltageLocked_ && (!InaMeasuresBatteryFeed || millivolts < RecoveryMv))) return false;
+        (voltageLocked_ && (!InaMeasuresBatteryFeed || millivolts < recoveryMv_))) return false;
     portENTER_CRITICAL(&sampleLock_);
     const bool tripped = currentTrip_.load(std::memory_order_relaxed);
     const bool safe = !currentOverLimit_.load(std::memory_order_relaxed) &&
@@ -105,7 +139,7 @@ class BatteryMonitor {
     }
     portEXIT_CRITICAL(&sampleLock_);
     if (!safe) return false;
-    voltageLocked_ = false;
+    voltageLocked_ = false; voltageTripMv_=0;
     locked = overCurrent = false;
     tripAmps = 0;
     lowSamples_ = 0;
@@ -114,6 +148,7 @@ class BatteryMonitor {
   }
   bool ready(uint32_t now) const { return allowed(now) && lowSamples_ == 0; }
  private:
+  const uint16_t cutoffMv_, recoveryMv_;
   struct Batch {
     float sum = 0, peak = 0;
     uint32_t count = 0;
@@ -210,6 +245,7 @@ class BatteryMonitor {
   bool recoveryStarted_ = false;
   uint8_t lowSamples_ = 0;
   bool voltageLocked_ = false;
+  uint16_t voltageTripMv_=0;
   std::atomic<bool> currentTrip_{false};
   std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};

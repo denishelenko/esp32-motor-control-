@@ -43,6 +43,25 @@ void sample(BatteryMonitor& b,uint32_t t,float amps,bool valid=true,bool clipped
  if(!clipped){b.batch_.sum+=amps;++b.batch_.count;}}
 }
 int main(){
+ BatteryMonitor voltage;
+ for(uint32_t t=100;t<=300;t+=100){sample(voltage,t,1.f);voltage.batch_.busRaw=8012;voltage.tick(t);if(t<300)assert(voltage.allowed(t));}
+ assert(!voltage.allowed(300)&&voltage.failure(300)==InaFailure::LowVoltage&&voltage.voltageTripMv()==10015&&voltage.lowSamples()==3);
+ sample(voltage,400,1.f);voltage.batch_.busRaw=8200;voltage.tick(400);assert(voltage.failure(400)==InaFailure::LowVoltage&&!voltage.reset(400));
+ sample(voltage,500,1.f);voltage.tick(500);assert(voltage.reset(500)&&voltage.failure(500)==InaFailure::None&&voltage.voltageTripMv()==0);
+ BatteryMonitor cal(CalibrationCutoffMv,CalibrationRecoveryMv);
+ assert(cal.cutoffMv()==9000&&cal.recoveryMv()==9260);
+ for(uint32_t t=100;t<=300;t+=100){sample(cal,t,1.f);cal.batch_.busRaw=8000;cal.tick(t);assert(cal.allowed(t));}
+ for(uint32_t t=400;t<=600;t+=100){sample(cal,t,1.f);cal.batch_.busRaw=7200;cal.tick(t);if(t<600)assert(cal.allowed(t));}
+ assert(!cal.allowed(600)&&cal.failure(600)==InaFailure::LowVoltage&&cal.voltageTripMv()==9000);
+ sample(cal,700,1.f);cal.batch_.busRaw=7407;cal.tick(700);assert(!cal.reset(700));
+ sample(cal,800,1.f);cal.batch_.busRaw=7408;cal.tick(800);assert(cal.reset(800));
+ sample(cal,802,8.f);cal.tick(802);assert(cal.overCurrent&&!cal.allowed(802));
+ assert(voltage.cutoffMv()==10240&&voltage.recoveryMv()==10500);
+ std::cout<<"PASS calibration 9.00 V trip, 9.26 V recovery, main thresholds unchanged, 8 A protection unchanged\\n";
+ BatteryMonitor missing;missing.tick(100);assert(missing.failure(100)==InaFailure::BusInvalid);
+ missing.batch_.busValid=true;missing.batch_.busRaw=9600;missing.tick(200);assert(missing.failure(200)==InaFailure::CurrentInvalid);
+ sample(missing,300,1.f);missing.tick(300);assert(missing.failure(1051)==InaFailure::Stale);
+ std::cout<<"PASS low voltage trip (3 batches), recovery, bus/current/stale diagnostic separation\\n";
  BatteryMonitor b;
  sample(b,100,7.99975f);b.tick(100);assert(b.allowed(100));
  sample(b,102,8.0f);assert(!b.allowed(102));

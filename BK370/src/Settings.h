@@ -51,6 +51,9 @@ constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds
 constexpr uint16_t EmptyMv = 10000, FullMv = 12400;
 constexpr uint16_t CutoffMv = EmptyMv + (FullMv - EmptyMv + 9) / 10;
 constexpr uint16_t RecoveryMv = CutoffMv + 260;
+// Calibration-only pack voltage thresholds.
+constexpr uint16_t CalibrationCutoffMv = 9000;
+constexpr uint16_t CalibrationRecoveryMv = CalibrationCutoffMv + 260;
 constexpr uint8_t Channel = 6;
 #ifndef MC_OTA_PASSWORD
 #define MC_OTA_PASSWORD ""
