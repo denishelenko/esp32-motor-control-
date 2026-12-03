@@ -105,7 +105,7 @@ function formatRun(r){
  for(const [i,w] of (r.wheels||[]).entries()){
   const reserve=Number.isFinite(w.capAtPeak)&&Number.isFinite(w.pwmAtPeak)?Math.max(0,w.capAtPeak-Math.abs(w.pwmAtPeak)):NaN;
   lines.push("M"+(i+1)+" · "+num(Math.abs(w.speedAtPeak),2)+" км/год · "+num(Math.abs(w.rpmAtPeak),0)+" об/хв · PWM "+num(Math.abs(w.pwmAtPeak))+"% / "+num(w.capAtPeak)+"% · запас "+num(reserve)+" п.п.");
-  lines.push("    Піки M"+(i+1)+": "+num(w.peakKmh,2)+" км/год · "+num(w.peakRpm,0)+" об/хв · PWM "+num(w.peakPwm)+"% · до "+num(w.peakUse)+"% від ліміту");
+  lines.push("    Піки M"+(i+1)+": "+num(w.peakKmh,2)+" км/год · "+num(w.peakRpm,0)+" об/хв · PWM "+num(w.peakPwm)+"% · до "+num(w.peakUse)+"% доступного діапазону");
  }
  if(Number.isFinite(r.peakA))lines.push("Пік струму: "+num(r.peakA,2)+" А"+(r.clipped?" (насичення; фактичний пік може бути більшим)":""));
  if(r.fault)lines.push("Завершення з помилкою"+(r.faultMotor?" M"+r.faultMotor:""));

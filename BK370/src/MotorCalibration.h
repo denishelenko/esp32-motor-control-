@@ -523,7 +523,7 @@ class MotorCalibration {
       rpm_[i] = speedIntegral_[i] = 0;
       speedControlAt_[i] = now;
       goal_[i] = goals[i];
-      maxDuty_[i] = lround(1023 * min(double(DriverPwmCeilingPercent) / 100.0, double(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f))));
+      maxDuty_[i] = lround(1023 * min(double(UnmonitoredPwmCeilingPercent) / 100.0, double(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f))));
       if (selected(i) && !metres) hasDistanceTarget_[i] = false;
     }
     message_ = direction_ > 0 ? "Рух вправо" : "Рух вліво";

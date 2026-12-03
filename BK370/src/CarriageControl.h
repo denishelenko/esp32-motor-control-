@@ -90,9 +90,10 @@ class Carriage {
     if constexpr (UseIna226) battery.tick(now);
     const bool permit = linkOk && powerAllowed(now);
     if (!permit) {
+      const bool active = motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1];
       servo.off();
-      if (motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1])
-        motors.stop(now,!linkOk ? "radio/shared interlock" : "INA226/power interlock");
+      if (active) motors.stop(now, battery.overCurrent ? "INA226 overcurrent; motors and servo stopped" :
+          !linkOk ? "radio/shared interlock" : "INA226/power interlock");
     }
     motors.tick(now, permit);
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
@@ -185,7 +186,7 @@ class Carriage {
     old = on;
     digitalWrite(pin, on);
   }
-  MotorGroup motors;
+  MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
   BatteryMonitor battery;
   ServoOutput servo;
   LightTest test_ = LightTest::Off;

@@ -48,6 +48,10 @@ a.e('zero').onclick();assert.equal(a.messages.at(-1).type,'zero');data.carriages
 a.e('left').onpointerdown({button:0,pointerId:1,preventDefault(){}});assert.deepEqual(a.messages.at(-1),{carriage:1,type:'jog',direction:'left'});
 b.buttons['.carriage'][1].onclick();assert.deepEqual(b.messages.at(-1),{carriage:2,type:'ui_select'});data.ui.selected=2;feed();assert.deepEqual(a.messages.at(-1),{carriage:1,type:'jog',direction:'stop'});assert.equal(a.e('which').textContent,'каретка 2');assert.equal(b.e('which').textContent,'каретка 2');
 console.log('PASS two independent UI contexts: drafts, confirmed geometry, metric speed presets, PWM telemetry, servo, panels, zero, notice, selection and pinned jog');
+const trip=browser('WebUi');
+const tripData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,powered:false,locked:true,overCurrent:true,tripAmps:8}, {...sample}]};
+trip.send(tripData);assert.equal(trip.e('driveFault').hidden,false);assert.match(trip.e('driveFault').textContent,/Двигуни та сервопривід зупинено/);assert.match(trip.e('driveFault').textContent,/8.00/);assert.equal(trip.e('batteryReset').hidden,false);assert.equal(trip.e('batteryReset').textContent,'Скинути помилку струму');trip.e('batteryReset').onclick();assert.equal(trip.messages.at(-1).type,'battery_reset');
+console.log('PASS overcurrent alert and manual reset in main UI');
 const c=browser('MotorCalibration'),d=browser('MotorCalibration');
 const cu={session:7,revision:10,motors:3,units:1,turns:2,metres:4,speed:5,ticksM1:409.2,ticksM2:410,settings:1,encoderDetails:1};
 for(const tab of [c,d]){tab.context.nextUi=cu;vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('motors').value),3);assert.equal(tab.e('units').value,'metres');assert.equal(Number(tab.e('speed').value),5);assert.equal(Number(tab.e('ticksM2').value),410);assert.equal(tab.e('settings').open,true);assert.equal(tab.e('encoderDetails').open,true);assert.equal(tab.e('startM2').oninput,undefined);}

@@ -12,7 +12,8 @@ class MotorGroup {
   int64_t count[2]{};
   float countsPerSecond[2]{};
   uint8_t speed = DefaultSpeedPreset, program = 1;
-  const uint8_t maxPwm = DriverPwmCeilingPercent;
+  explicit MotorGroup(uint8_t ceiling = DriverPwmCeilingPercent) : maxPwm(ceiling) {}
+  const uint8_t maxPwm;
   const char* lastStopReason = "";
   uint32_t lastStopAt = 0;
   Mode mode = Mode::Idle;

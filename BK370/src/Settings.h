@@ -45,7 +45,7 @@ constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
 constexpr float MotorOverCurrentTripA = 8.0f; // Total current through this INA226, not per motor.
 constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f;
-constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentAlertMs = 50000;
+constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
 constexpr uint16_t EmptyMv = 10000, FullMv = 12400;
@@ -96,12 +96,9 @@ inline int presetCode(float kmh) {
     if (kmh == presetKmh(code)) return code;
   return -1;
 }
-// Hardware output ceiling; independent of the requested speed. Validate on a bench first.
-#ifndef BK370_DRIVER_PWM_CEILING_PERCENT
-#define BK370_DRIVER_PWM_CEILING_PERCENT 35
-#endif
-constexpr uint8_t DriverPwmCeilingPercent = BK370_DRIVER_PWM_CEILING_PERCENT;
-static_assert(DriverPwmCeilingPercent>=5 && DriverPwmCeilingPercent<=100, "Invalid driver ceiling");
+// Full output range only with INA226 protection.
+constexpr uint8_t DriverPwmCeilingPercent = 100;
+constexpr uint8_t UnmonitoredPwmCeilingPercent = 35;
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
 constexpr float DriverDutyRisePerSecond = .50f;
 constexpr float SpeedKp = 0.045f;

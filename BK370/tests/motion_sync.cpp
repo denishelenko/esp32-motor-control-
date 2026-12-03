@@ -130,9 +130,9 @@ int main(){
   if(uphill.applied[1])++encoderCount[1];
   tick(uphill,t);assert(!uphill.faulted());maxDuty=std::max(maxDuty,int(uphill.applied[0]));
  }
- assert(maxDuty>int(.25f*1023)&&maxDuty<=int(.35f*1023));
+ assert(maxDuty>int(.35f*1023)&&maxDuty<=int(DriverPwmCeilingPercent/100.f*1023));
  uphill.stop(4360,"test");pins(0);
- std::cout<<"PASS slow synthetic wheel feedback raises PWM above old 25% finish cap, within 35% global cap\n";
+ std::cout<<"PASS slow synthetic wheel feedback exceeds old 35% cap: "<<100.f*maxDuty/1023.f<<"%\n";
  prepare();MotorGroup approach;center(approach);assert(approach.moveTo(.3f,350));
  for(uint32_t t=360;t<=550;t+=10)tick(approach,t);
  const int64_t nearTarget=std::llround(.288f*NominalCountsPerWheel/(WheelCircumferenceMm/1000.0f));
