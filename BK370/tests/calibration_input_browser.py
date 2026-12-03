@@ -32,7 +32,13 @@ with sync_playwright() as pw:
     assert not errors,errors
     # Repeat with turns, then verify the active unit is respected.
     page.locator('#units').select_option('turns');page.wait_for_function('demoUi.units===0 && pendingUi===0')
-    turns=page.locator('#turns');turns.fill('1000000');page.wait_for_timeout(600);assert turns.input_value()=='1000000';turns.press('Enter');page.wait_for_function('demoUi.turns===1000000 && pendingUi===0 && drafts.size===0')
+    turns=page.locator('#turns')
+    turns.fill('0.01');turns.press('Enter')
+    page.wait_for_function('demoUi.turns===0.01 && pendingUi===0 && drafts.size===0')
+    page.wait_for_function("document.querySelector('#goal0').textContent==='4'")
+    right.click();page.wait_for_function('demoActive')
+    page.locator('#stop').click();page.wait_for_function('!active && !busy')
+    turns.fill('1000000');page.wait_for_timeout(600);assert turns.input_value()=='1000000';turns.press('Enter');page.wait_for_function('demoUi.turns===1000000 && pendingUi===0 && drafts.size===0')
     assert page.locator('[data-direction=right]').is_enabled();assert not errors,errors
     print('PASS slow typing 100, polling, acknowledgement, rejected save/retry, exact metres start, turns entry')
     browser.close()

@@ -56,7 +56,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}hea
 <label><span>Зупиняти при розбіжності понад 50 см</span><input id="benchMismatch" type="checkbox" checked></label>
 <label><span>Однаковий автоматичний PWM без PI (тільки 5 с)</span><input id="benchOpenLoop" type="checkbox"></label></div>
 <label id="unitsField">Одиниця ходу <select id="units"><option value="turns">Оберти</option><option value="metres">Метри</option><option value="timed">5 секунд</option></select></label>
-<label id="turnsField">Кількість обертів <input id="turns" type="number" min="1" max="1000000" step="1" value="1" required></label>
+<label id="turnsField">Кількість обертів <input id="turns" type="number" inputmode="decimal" min="0.01" max="1000000" step="0.001" value="1" required></label>
 <label id="metresField" hidden>Відстань, м <input id="metres" type="number" min="1" max="100" step="0.01" value="1" required></label>
 <button id="applyAmount" type="button">Застосувати значення</button><p id="editStatus" class="hint" role="status"></p><p id="modeHint" class="hint"></p></div>
 <label class="standReady"><input id="standReady" type="checkbox" autocomplete="off"> <span>Стенд готовий: каретка закріплена, колеса вільні, аварійний вимикач і контроль струму каналів доступні.</span></label>
@@ -573,12 +573,12 @@ class MotorCalibration {
     if (settings_[i].countsPerMeter > 0) return settings_[i].countsPerMeter;
     return ticksPerTurn * 1000.0 / settings_[i].wheelCircumferenceMm;
   }
-  void startMove(int turns, double metres, float speed, const int64_t (&goals)[2], uint32_t now) {
+  void startMove(double turns, double metres, float speed, const int64_t (&goals)[2], uint32_t now) {
     requestedTurns_ = turns;
     requestedMetres_ = metres;
     phase_ = Phase::Running;
     runStartedUs_ = esp_timer_get_time();
-    const uint64_t estimatedTurns = metres > 0 ? uint64_t(ceil(metres * 1000 / WheelCircumferenceMm)) : uint64_t(turns);
+    const uint64_t estimatedTurns = metres > 0 ? uint64_t(ceil(metres * 1000 / WheelCircumferenceMm)) : uint64_t(ceil(turns));
     runTimeoutMs_ = min(uint64_t(CalibrationMaxRunMs), max(uint64_t(MinRunTimeoutMs), estimatedTurns * TimeoutPerTurnMs));
     requestedKmh_ = speed;
     if (timedRun_) runTimeoutMs_ = BenchDurationMs;
@@ -718,7 +718,9 @@ class MotorCalibration {
     for (unsigned i = 0; i < 2; ++i) {
       if (!selected(i)) continue;
       progress[i] = braking_[i] ? encoderDirection_[i] * (count_[i] - start_[i]) : llabs(signedProgress[i]);
-      if (!braking_[i] && signedProgress[i] < -6 && !directionWarning_[i]) {
+      // A sub-turn target can be shorter than the usual reverse-motion tolerance.
+      const bool reversed = signedProgress[i] < -6 || signedProgress[i] <= -goal_[i];
+      if (!braking_[i] && reversed && !directionWarning_[i]) {
         directionWarning_[i] = true;
         hardwareFault(i, MotorFault::Reversed); finish(Phase::Failed,motorFaultMessage(MotorFault::Reversed)); return;
       }
@@ -764,7 +766,7 @@ class MotorCalibration {
     const uint32_t now = millis();
     JsonDocument d;
     const auto &v = calUi_.values;
-    const int turns = int(v[CalibrationUiState::Turns]);
+    const double turns = v[CalibrationUiState::Turns];
     const bool timed = v[CalibrationUiState::Units]==2;
     const double metres = v[CalibrationUiState::Units]==1 ? v[CalibrationUiState::Metres] : 0;
     const float speed = float(v[CalibrationUiState::Speed]);
@@ -953,7 +955,7 @@ class MotorCalibration {
   void sendReport() {
     String out; out.reserve(32000);
     char line[512];
-    snprintf(line,sizeof(line),"BK370 calibration | run=%lu | boot=%lu | reset=%d\nmode=%s; selected=%u; dir=%d; requested=%.2f km/h; turns=%d; metres=%.3f; duration=%.3f s\nbalance=%d; mismatchStop=%d; openLoop=%d; INA limit=8A; peak=%.3f A\n",(unsigned long)token_,(unsigned long)calibrationBoot_,int(esp_reset_reason()),timedRun_?"timed":benchRun_?"bench-distance":"distance",unsigned(selected_),direction_,double(requestedKmh_),requestedTurns_,requestedMetres_,reportElapsedMs_/1000.,int(balance_),int(mismatchStop_),int(openLoop_),double(peakAmps_)); out+=line;
+    snprintf(line,sizeof(line),"BK370 calibration | run=%lu | boot=%lu | reset=%d\nmode=%s; selected=%u; dir=%d; requested=%.2f km/h; turns=%.3f; metres=%.3f; duration=%.3f s\nbalance=%d; mismatchStop=%d; openLoop=%d; INA limit=8A; peak=%.3f A\n",(unsigned long)token_,(unsigned long)calibrationBoot_,int(esp_reset_reason()),timedRun_?"timed":benchRun_?"bench-distance":"distance",unsigned(selected_),direction_,double(requestedKmh_),requestedTurns_,requestedMetres_,reportElapsedMs_/1000.,int(balance_),int(mismatchStop_),int(openLoop_),double(peakAmps_)); out+=line;
     snprintf(line,sizeof(line),"unit=%s; powerReason=%s; stopVoltage=%.3f V; voltageTrip=%.3f V; cutoff=%.3f V; recovery=%.3f V; lowSamples=%u; busValid=%d; currentValid=%d; sampleAge=%lu ms\n",timedRun_?"timed":requestedMetres_>0?"metres":"turns",inaFailureName(reportPowerFailure_),reportPowerMv_/1000.,reportVoltageTripMv_/1000.,battery_.cutoffMv()/1000.,battery_.recoveryMv()/1000.,unsigned(reportLowSamples_),int(reportBusValid_),int(reportCurrentValid_),(unsigned long)reportPowerAge_);out+=line;
     out+="Result: ";out+=message_;out+='\n';
     snprintf(line,sizeof(line),"feedbackFaultMotor=%u; signedDelta=%lld; tripA=%.3f; INA valid=%d\n",unsigned(faultFeedbackMotor_),(long long)faultFeedbackProgress_,double(reportTripA_),int(report_.size() && report_.at(report_.size()-1).valid));out+=line;
@@ -1011,7 +1013,7 @@ class MotorCalibration {
   uint32_t brakeAt_[2]{};
   uint8_t selected_ = 0;
   int direction_ = 1;
-  int requestedTurns_ = 0;
+  double requestedTurns_ = 0;
   int64_t runStartedUs_ = 0;
   uint64_t runTimeoutMs_ = 0;
   uint32_t changedAt_[2]{}, token_ = 0;

@@ -9,6 +9,10 @@
 using namespace bk370;
 int main(){
  CalibrationUiState ui;
+ assert(ui.set(CalibrationUiState::Turns,0.01,false));
+ assert(ui.set(CalibrationUiState::Turns,0.125,false));
+ assert(!ui.set(CalibrationUiState::Turns,0.009,false));
+ assert(!ui.set(CalibrationUiState::Turns,0.0105,false));
  assert(ui.set(CalibrationUiState::Turns,1000000,false));
  assert(!ui.set(CalibrationUiState::Turns,1000001,false));
  assert(ui.set(CalibrationUiState::Metres,100,false));

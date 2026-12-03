@@ -104,6 +104,11 @@ struct CalibrationUiState {
   static bool valid(unsigned i, double v) {
     if (!std::isfinite(v)) return false;
     if (i == Metres) return v >= 1 && v <= 100;
+    if (i == Turns) {
+      const double thousandths = v * 1000;
+      return v >= 0.01 && v <= 1000000 &&
+          std::abs(thousandths - std::round(thousandths)) <= 1e-6;
+    }
     if (i == Speed) return v == 1 || v == 2 || v == 5 || v == 7.5 || v == 10 || v == 15 || v == 20 || v == 25;
     if (i == TicksM1 || i == TicksM2) return v >= 1 && v <= 1000000;
     if (std::floor(v) != v) return false;
@@ -111,7 +116,6 @@ struct CalibrationUiState {
       case Motors: return v >= 1 && v <= 3;
       case Units: return v >= 0 && v <= 2;
       case SettingsOpen: case EncoderOpen: case Bench: case BenchBalance: case BenchMismatch: case BenchOpenLoop: return v == 0 || v == 1;
-      case Turns: return v >= 1 && v <= 1000000;
       default: return false;
     }
   }
