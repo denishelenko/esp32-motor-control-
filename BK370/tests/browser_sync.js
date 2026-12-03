@@ -52,6 +52,24 @@ const trip=browser('WebUi');
 const tripData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,powered:false,locked:true,overCurrent:true,tripAmps:8}, {...sample}]};
 trip.send(tripData);assert.equal(trip.e('driveFault').hidden,false);assert.match(trip.e('driveFault').textContent,/Двигуни та сервопривід зупинено/);assert.match(trip.e('driveFault').textContent,/8.00/);assert.equal(trip.e('batteryReset').hidden,false);assert.equal(trip.e('batteryReset').textContent,'Скинути помилку струму');trip.e('batteryReset').onclick();assert.equal(trip.messages.at(-1).type,'battery_reset');
 console.log('PASS overcurrent alert and manual reset in main UI');
+const lowBattery=browser('WebUi');
+const powerData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,batteryLow:true},{...sample}]};
+lowBattery.send(powerData);
+assert.equal(lowBattery.e('lowBattery').hidden,false);
+assert.equal(lowBattery.e('main').inert,false);
+Object.assign(powerData.carriages[0],{batteryCritical:true,powered:false,locked:true,ready:false});
+lowBattery.send(powerData);
+assert.equal(lowBattery.e('replaceBattery').hidden,false);
+assert.equal(lowBattery.e('main').inert,true);
+const sentWhileCritical=lowBattery.messages.length;
+lowBattery.e('stop').onclick();lowBattery.e('servoOn').onclick();
+assert.equal(lowBattery.messages.length,sentWhileCritical);
+Object.assign(powerData.carriages[0],{batteryLow:false,batteryCritical:false,powered:true,locked:false,ready:true});
+lowBattery.send(powerData);
+assert.equal(lowBattery.e('replaceBattery').hidden,true);
+assert.equal(lowBattery.e('main').inert,false);
+console.log('PASS battery warning, critical overlay and automatic recovery in main UI');
+
 const c=browser('MotorCalibration'),d=browser('MotorCalibration');
 const cu={session:7,revision:10,motors:3,units:1,turns:2,metres:4,speed:5,ticksM1:409.2,ticksM2:410,settings:1,encoderDetails:1};
 for(const tab of [c,d]){tab.context.nextUi=cu;vm.runInContext('applySharedUi(nextUi)',tab.context);assert.equal(Number(tab.e('motors').value),3);assert.equal(tab.e('units').value,'metres');assert.equal(Number(tab.e('speed').value),5);assert.equal(tab.e('motor3').attributes['aria-pressed'],'true');assert.equal(tab.e('motor1').attributes['aria-pressed'],'false');assert.equal(tab.e('speed5').attributes['aria-pressed'],'true');assert.equal(tab.e('ticksM2').onchange,undefined);assert.equal(tab.e('startM2').oninput,undefined);}

@@ -107,6 +107,11 @@ class Firmware {
         apStarted = WiFi.softAP(SSID, Password, Channel);
       }
       if (apStarted) {
+        if constexpr (!MixedGan) {
+          apStandbyEnabled_ = true;
+          lastApUseAt_ = millis();
+          activeCpuMHz_ = getCpuFrequencyMhz();
+        }
         startMdns();
         startOta();
       } else {
@@ -116,6 +121,12 @@ class Firmware {
     }
     if constexpr (Role != 2) {
       ui_.calibrationOpen = SharedCable;
+      if constexpr (!HomeWifi && !MixedGan) {
+        server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
+          wakeApStandby(millis());
+          return next();
+        });
+      }
       server_.on("/", [this] { server_.sendHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); server_.send(200, "text/html; charset=utf-8", LOG_HTML); });
       server_.on("/logs/events", HTTP_GET, [this] { serveEventLog(); });
@@ -125,6 +136,9 @@ class Firmware {
       server_.begin();
       socket_.begin();
       socket_.onEvent([this](uint8_t client, WStype_t type, uint8_t *data, size_t length) {
+        if constexpr (!HomeWifi && !MixedGan) {
+          if (type == WStype_CONNECTED || type == WStype_TEXT) wakeApStandby(millis());
+        }
         if (type == WStype_CONNECTED) {
           ++networkDiag_.wsOpened;
           log("NET", "WS client %u connected; owner=%u", client, lease_.owner);
@@ -230,8 +244,36 @@ class Firmware {
     }
     if constexpr (Role != 2) sampleNetwork(now, online && remoteHandshake_);
     wasOnline_ = online;
+    if constexpr (!HomeWifi && !MixedGan) {
+      serviceApStandby(now);
+      if (apStandby_) delay(5);
+    }
   }
  private:
+  void wakeApStandby(uint32_t now) {
+    lastApUseAt_ = now;
+    if (!apStandby_) return;
+    apStandby_ = false;
+    local_.setStandby(false);
+    if (getCpuFrequencyMhz() != activeCpuMHz_ && !setCpuFrequencyMhz(activeCpuMHz_))
+      log("POWER", "AP standby: could not restore active CPU clock");
+    log("POWER", "AP standby ended; CPU=%lu MHz", (unsigned long)getCpuFrequencyMhz());
+  }
+  void serviceApStandby(uint32_t now) {
+    if (!apStandbyEnabled_ || now - apStandbyCheckAt_ < 250) return;
+    apStandbyCheckAt_ = now;
+    const bool browserConnected = Role != 2 && socket_.connectedClients() != 0;
+    if (WiFi.softAPgetStationNum() || browserConnected || motionActive(now) || !local_.standbyReady(now)) {
+      wakeApStandby(now);
+      return;
+    }
+    if (apStandby_ || now - lastApUseAt_ < 120000) return;
+    if (activeCpuMHz_ > 80 && !setCpuFrequencyMhz(80))
+      log("POWER", "AP standby: could not reduce CPU clock");
+    local_.setStandby(true);
+    apStandby_ = true;
+    log("POWER", "AP standby started; Wi-Fi available; CPU=%lu MHz", (unsigned long)getCpuFrequencyMhz());
+  }
   bool expireOperator(uint32_t now) {
     if (lease_.expireOwner(now)) log("NET", "Command owner released; autonomous run continues");
     if (!lease_.expired(now)) return false;
@@ -264,6 +306,7 @@ class Firmware {
     ArduinoOTA.setMdnsEnabled(false); // The HTTP server and OTA share the mDNS instance above.
     ArduinoOTA.onStart([this] {
       const uint32_t now = millis();
+      if constexpr (!HomeWifi && !MixedGan) wakeApStandby(now);
       if constexpr (Role == 2) {
         local_.stop(now, "OTA update");
         remoteArmed_ = false;
@@ -396,6 +439,9 @@ class Firmware {
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
         if (p.sequence == appliedSeq_) continue;
         appliedSeq_ = p.sequence;
+        if constexpr (!HomeWifi && !MixedGan) {
+          if (p.command.op != Op::Idle) wakeApStandby(now);
+        }
         commandAccepted_ = p.command.op == Op::Idle || local_.execute(p.command, now);
         if (!commandAccepted_) log("RADIO", "rejected operation=%u", unsigned(p.command.op));
       } else {
@@ -1095,6 +1141,8 @@ class Firmware {
     obj["overCurrent"] = s.overCurrent;
     if (s.hasIna226) obj["currentLimitA"] = s.currentLimitA;
     if (s.tripAmps > 0) obj["tripAmps"] = s.tripAmps;
+    if (s.inaPeaks.flags & InaBatteryLow) obj["batteryLow"] = true;
+    if (s.inaPeaks.flags & InaBatteryCritical) obj["batteryCritical"] = true;
     if (s.fault != MotorFault::None) {
       obj["fault"] = motorFaultMessage(s.fault);
       obj["faultMotor"] = s.faultMotor;
@@ -1226,6 +1274,8 @@ class Firmware {
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
   String deviceName_;
   bool otaReady_ = false;
+  bool apStandbyEnabled_ = false, apStandby_ = false;
+  uint32_t activeCpuMHz_ = 0, lastApUseAt_ = 0, apStandbyCheckAt_ = 0;
 };
 
 template<int Role, bool UseIna226> inline Firmware<Role, UseIna226> instance;

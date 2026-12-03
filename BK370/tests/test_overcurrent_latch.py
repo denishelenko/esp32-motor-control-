@@ -44,24 +44,28 @@ void sample(BatteryMonitor& b,uint32_t t,float amps,bool valid=true,bool clipped
 }
 int main(){
  BatteryMonitor voltage;
- for(uint32_t t=100;t<=300;t+=100){sample(voltage,t,1.f);voltage.batch_.busRaw=8012;voltage.tick(t);if(t<300)assert(voltage.allowed(t));}
- assert(!voltage.allowed(300)&&voltage.failure(300)==InaFailure::LowVoltage&&voltage.voltageTripMv()==10015&&voltage.lowSamples()==3);
- sample(voltage,400,1.f);voltage.batch_.busRaw=8200;voltage.tick(400);assert(voltage.failure(400)==InaFailure::LowVoltage&&!voltage.reset(400));
- sample(voltage,500,1.f);voltage.tick(500);assert(voltage.reset(500)&&voltage.failure(500)==InaFailure::None&&voltage.voltageTripMv()==0);
- BatteryMonitor cal(CalibrationCutoffMv,CalibrationRecoveryMv);
- assert(cal.cutoffMv()==9000&&cal.recoveryMv()==9260);
- for(uint32_t t=100;t<=300;t+=100){sample(cal,t,1.f);cal.batch_.busRaw=8000;cal.tick(t);assert(cal.allowed(t));}
- for(uint32_t t=400;t<=600;t+=100){sample(cal,t,1.f);cal.batch_.busRaw=7200;cal.tick(t);if(t<600)assert(cal.allowed(t));}
- assert(!cal.allowed(600)&&cal.failure(600)==InaFailure::LowVoltage&&cal.voltageTripMv()==9000);
- sample(cal,700,1.f);cal.batch_.busRaw=7407;cal.tick(700);assert(!cal.reset(700));
- sample(cal,800,1.f);cal.batch_.busRaw=7408;cal.tick(800);assert(cal.reset(800));
- sample(cal,802,8.f);cal.tick(802);assert(cal.overCurrent&&!cal.allowed(802));
- assert(voltage.cutoffMv()==10240&&voltage.recoveryMv()==10500);
- std::cout<<"PASS calibration 9.00 V trip, 9.26 V recovery, main thresholds unchanged, 8 A protection unchanged\\n";
+ assert(voltage.cutoffMv()==9000&&voltage.recoveryMv()==10200);
+ assert(batteryChargePercent(9000)==0&&batteryChargePercent(12400)==100);
+ sample(voltage,100,1.f);voltage.batch_.busRaw=8001;voltage.tick(100);
+ assert(voltage.allowed(100)&&!voltage.batteryLow());
+ sample(voltage,200,1.f);voltage.batch_.busRaw=8000;voltage.tick(200);
+ assert(voltage.allowed(200)&&voltage.batteryLow()&&(voltage.peaks.flags&InaBatteryLow));
+ sample(voltage,300,1.f);voltage.batch_.minBusRaw=7200;voltage.tick(300);
+ assert(!voltage.allowed(300)&&voltage.failure(300)==InaFailure::LowVoltage);
+ assert(voltage.voltageTripMv()==9000&&(voltage.peaks.flags&InaBatteryCritical));
+ sample(voltage,400,1.f);voltage.batch_.busRaw=8159;voltage.tick(400);
+ assert(voltage.batteryCritical()&&!voltage.reset(400));
+ for(uint32_t t=500;t<2500;t+=100){sample(voltage,t,1.f);voltage.tick(t);assert(!voltage.allowed(t));}
+ sample(voltage,2500,1.f);voltage.tick(2500);
+ assert(voltage.allowed(2500)&&!voltage.batteryLow()&&!voltage.batteryCritical());
+ sample(voltage,2600,8.f);voltage.batch_.busRaw=7200;voltage.tick(2600);
+ for(uint32_t t=2700;t<=4700;t+=100){sample(voltage,t,1.f);voltage.tick(t);}
+ assert(!voltage.batteryCritical()&&voltage.overCurrent&&!voltage.allowed(4700));
+ std::cout<<"PASS 10 V warning, 9 V trip, 10.2 V recovery, overcurrent remains latched\n";
  BatteryMonitor missing;missing.tick(100);assert(missing.failure(100)==InaFailure::BusInvalid);
  missing.batch_.busValid=true;missing.batch_.busRaw=9600;missing.tick(200);assert(missing.failure(200)==InaFailure::CurrentInvalid);
  sample(missing,300,1.f);missing.tick(300);assert(missing.failure(1051)==InaFailure::Stale);
- std::cout<<"PASS low voltage trip (3 batches), recovery, bus/current/stale diagnostic separation\\n";
+ std::cout<<"PASS bus/current/stale diagnostic separation\\n";
  BatteryMonitor b;
  sample(b,100,7.99975f);b.tick(100);assert(b.allowed(100));
  sample(b,102,8.0f);assert(!b.allowed(102));
@@ -85,6 +89,13 @@ int main(){
  assert(c.status(502).overCurrent&&!c.execute(start,503));
  sample(c.battery,1000,1.f);c.tick(1000,true);sample(c.battery,1600,1.f);c.tick(1600,true);assert(c.status(1600).overCurrent);
  Command reset;reset.op=Op::Reset;assert(c.execute(reset,1600));assert(c.motors.mode==Mode::Idle&&!c.servo.enabled);
+ assert(c.execute(start,1600));
+ sample(c.battery,1700,2.f);c.battery.batch_.busRaw=7200;c.tick(1700,true);
+ assert(c.motors.mode==Mode::Idle&&!c.servo.enabled&&c.motors.applied[0]==0&&c.motors.applied[1]==0);
+ Command servo;servo.op=Op::Servo;servo.direction=1;
+ assert(!c.execute(servo,1700)&&!c.execute(start,1700)&&!c.execute(zero,1700));
+ for(uint32_t t=1800;t<=3800;t+=100){sample(c.battery,t,1.f);c.tick(t,true);}
+ assert(c.motors.mode==Mode::Idle&&!c.servo.enabled&&!c.status(3800).locked);
  assert(c.motors.maxPwm==100);Carriage<false> noIna;assert(noIna.motors.maxPwm==35);
  std::cout<<"PASS running program cancelled; both motor outputs zero; servo off; no auto restart; monitored/full and unmonitored caps\\n";
 }

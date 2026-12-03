@@ -21,6 +21,10 @@ class Carriage {
     test_ = LightTest::Off;
   }
   bool execute(const Command &cmd, uint32_t now) {
+    if constexpr (UseIna226) {
+      if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
+          cmd.op != Op::MotorStop) return false;
+    }
     auto direction = static_cast<Direction>(cmd.direction);
     if (cmd.op == Op::Zero) return motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
@@ -95,7 +99,7 @@ class Carriage {
       if (active) motors.stop(now, battery.overCurrent ? "INA226 overcurrent; motors and servo stopped" :
           !linkOk ? "radio/shared interlock" : "INA226/power interlock");
     }
-    motors.tick(now, permit);
+    motors.tick(now, permit, UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY);
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
     servo.tick(now);
@@ -113,10 +117,16 @@ class Carriage {
     strobing_ = strobing;
     const bool testing = test_ != LightTest::Off;
     const bool testBlink = (now - testAt_) / 125 % 2 == 0;
-    led(RedPin, operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0), red_);
-    led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : greenReady), green_);
+    led(RedPin, (UseIna226 && battery.batteryCritical()) ||
+        (operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0)), red_);
+    led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : greenReady && !standby_), green_);
     led(StrobePin, operational && (testing ? test_ == LightTest::Strobe && testBlink : strobing && (now - strobeAt_) / 125 % 2 == 0), strobe_);
   }
+  bool standbyReady(uint32_t now) const {
+    return motors.mode == Mode::Idle && !motors.applied[0] && !motors.applied[1] &&
+        motors.wheelsQuiet(now, 500) && !servo.enabled && !servo.moving(now) && test_ == LightTest::Off;
+  }
+  void setStandby(bool enabled) { standby_ = enabled; }
   Status status(uint32_t now) const {
     Status s;
     s.position = motors.position; s.target = motors.target;
@@ -193,5 +203,6 @@ class Carriage {
   uint32_t testAt_ = 0, blinkAt_ = 0, strobeAt_ = 0;
   uint32_t lastActivityAt_ = 0;
   bool red_ = false, green_ = false, strobe_ = false, moving_ = false, strobing_ = false;
+  bool standby_ = false;
 };
 }

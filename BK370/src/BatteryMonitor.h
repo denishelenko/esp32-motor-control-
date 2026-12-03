@@ -16,7 +16,7 @@ inline const char *inaFailureName(InaFailure reason) {
     default: return "none";
   }
 }
-enum InaPeakFlags : uint8_t { InaInterval = 1, InaClipped = 2, InaStartup = 4, InaStartupClipped = 8, InaBatteryFeed = 16 };
+enum InaPeakFlags : uint8_t { InaInterval = 1, InaClipped = 2, InaStartup = 4, InaStartupClipped = 8, InaBatteryFeed = 16, InaBatteryLow = 32, InaBatteryCritical = 64 };
 inline float batteryChargePercent(uint16_t mv) {
   return constrain(100.0f * (int(mv) - EmptyMv) / (FullMv - EmptyMv), 0.0f, 100.0f);
 }
@@ -28,10 +28,10 @@ struct InaPeaks {
 
 class BatteryMonitor {
  public:
-  explicit BatteryMonitor(uint16_t cutoff = CutoffMv, uint16_t recovery = RecoveryMv)
-      : cutoffMv_(cutoff), recoveryMv_(recovery) {}
-  uint16_t cutoffMv() const { return cutoffMv_; }
-  uint16_t recoveryMv() const { return recoveryMv_; }
+  uint16_t cutoffMv() const { return CutoffMv; }
+  uint16_t recoveryMv() const { return RecoveryMv; }
+  bool batteryLow() const { return batteryLow_; }
+  bool batteryCritical() const { return voltageLocked_; }
   uint16_t millivolts = 0;
   bool valid = false, locked = false, currentValid = false, overCurrent = false;
   float amps = 0, tripAmps = 0;
@@ -108,26 +108,23 @@ class BatteryMonitor {
     if (currentValid) amps = batch.sum / batch.count;
     if (valid) {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
+      if (now - freshAt_ > 750) voltageRecoveryActive_ = false;
       freshAt_ = now;
-      if (InaMeasuresBatteryFeed && millivolts <= cutoffMv_) {
-        if (++lowSamples_ >= 3) {
-          if (!voltageLocked_) {
-            voltageTripMv_=millivolts;
-            log("POWER", "INA226 low voltage %u mV (cutoff %u mV)", unsigned(millivolts),unsigned(cutoffMv_));
-          }
-          voltageLocked_ = locked = true; lowSamples_ = 3;
-        }
-      } else {
-        lowSamples_ = 0;
+      if constexpr (InaMeasuresBatteryFeed) {
+        const auto minMv = uint32_t(min(batch.busRaw, batch.minBusRaw)) * 5 / 4;
+        updateBatteryVoltage(now, minMv);
       }
     } else {
       lowSamples_ = 0;
+      voltageRecoveryActive_ = false;
     }
+    if (batteryLow_) peaks.flags |= InaBatteryLow;
+    if (voltageLocked_) peaks.flags |= InaBatteryCritical;
   }
   bool reset(uint32_t now) {
     if (!valid || now - freshAt_ > 750 || !currentValid ||
         (overCurrent && now - trippedAt_ < OverCurrentHoldMs) ||
-        (voltageLocked_ && (!InaMeasuresBatteryFeed || millivolts < recoveryMv_))) return false;
+        voltageLocked_) return false;
     portENTER_CRITICAL(&sampleLock_);
     const bool tripped = currentTrip_.load(std::memory_order_relaxed);
     const bool safe = !currentOverLimit_.load(std::memory_order_relaxed) &&
@@ -139,7 +136,6 @@ class BatteryMonitor {
     }
     portEXIT_CRITICAL(&sampleLock_);
     if (!safe) return false;
-    voltageLocked_ = false; voltageTripMv_=0;
     locked = overCurrent = false;
     tripAmps = 0;
     lowSamples_ = 0;
@@ -148,11 +144,40 @@ class BatteryMonitor {
   }
   bool ready(uint32_t now) const { return allowed(now) && lowSamples_ == 0; }
  private:
-  const uint16_t cutoffMv_, recoveryMv_;
+  void updateBatteryVoltage(uint32_t now, uint16_t minMv) {
+    if (minMv <= LowBatteryMv) batteryLow_ = true;
+    if (minMv <= CutoffMv) {
+      if (lowSamples_ < UINT8_MAX) ++lowSamples_;
+      if (!voltageLocked_) {
+        voltageTripMv_ = minMv;
+        log("POWER", "Battery critical at %u mV; outputs disabled", unsigned(minMv));
+      }
+      voltageLocked_ = locked = true;
+      voltageRecoveryActive_ = false;
+      return;
+    }
+    lowSamples_ = 0;
+    if (minMv < RecoveryMv || !currentValid) {
+      voltageRecoveryActive_ = false;
+      return;
+    }
+    if (!batteryLow_) return;
+    if (!voltageRecoveryActive_) {
+      voltageRecoveryActive_ = true;
+      voltageRecoveryAt_ = now;
+    }
+    if (now - voltageRecoveryAt_ < BatteryRecoveryMs) return;
+    batteryLow_ = voltageRecoveryActive_ = false;
+    if (!voltageLocked_) return;
+    voltageLocked_ = false;
+    voltageTripMv_ = 0;
+    locked = overCurrent || currentTrip_.load(std::memory_order_acquire);
+    log("POWER", "Battery voltage recovered; new command required");
+  }
   struct Batch {
     float sum = 0, peak = 0;
     uint32_t count = 0;
-    uint16_t busRaw = 0;
+    uint16_t busRaw = 0, minBusRaw = UINT16_MAX;
     bool busValid = false, clipped = false;
   };
 
@@ -178,6 +203,7 @@ class BatteryMonitor {
       updateCurrentProtection(now, shuntValid, clipped, current);
       if (busValid) {
         batch_.busRaw = bus;
+        batch_.minBusRaw = min(batch_.minBusRaw, bus);
         batch_.busValid = true;
       }
       if (shuntValid) {
@@ -244,7 +270,8 @@ class BatteryMonitor {
   uint32_t belowSince_ = 0;
   bool recoveryStarted_ = false;
   uint8_t lowSamples_ = 0;
-  bool voltageLocked_ = false;
+  bool voltageLocked_ = false, batteryLow_ = false, voltageRecoveryActive_ = false;
+  uint32_t voltageRecoveryAt_ = 0;
   uint16_t voltageTripMv_=0;
   std::atomic<bool> currentTrip_{false};
   std::atomic<bool> currentOverLimit_{true};

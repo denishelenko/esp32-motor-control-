@@ -38,8 +38,12 @@ th:first-child{text-align:left}small{color:#BAC2B2}
 .driveFault[hidden]{display:none!important}
 .driveFault{padding:9px 11px;margin-top:6px;border:1px solid #ce6860;border-radius:9px;color:#ffaaaa;background:#4c2826;font-weight:700;white-space:pre-line}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px}header h1{margin:0}#onlineStatus{font-size:.8rem;color:#BAC2B2}section{background:#171D19;border:1px solid #536153;border-radius:12px;padding:12px;margin:12px 0}h2{font-size:1.04rem;margin:0 0 12px}h3{font-size:.95rem;margin:0 0 10px;color:#D99A50}.hint{font-size:.86rem;color:#BAC2B2}.choices{display:grid;gap:6px;margin:6px 0 14px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.four{grid-template-columns:repeat(4,minmax(0,1fr))}.choices button[aria-pressed=true]{border:2px solid #D99A50;background:#465649}.motorGrid,.powerGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.motor{border:1px solid #536153;border-radius:9px;padding:8px;min-width:0}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 5px}.metrics div:first-child{grid-column:1/-1}.metrics div:first-child strong{font-size:1.65rem}.metrics small,.powerGrid small{display:block;font-size:.73rem;overflow-wrap:anywhere}.metrics strong,.powerGrid strong{display:block;font-size:1rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.powerGrid strong{font-size:1.4rem}textarea{width:100%;box-sizing:border-box;resize:vertical;background:#101611;color:#F2EDE3;border:1px solid #536153;border-radius:8px;padding:8px;font:12px monospace;white-space:pre}#copyReport,#resetBenchPower{width:100%;margin-top:8px}input[type=checkbox]{accent-color:#D99A50;width:20px;height:20px;flex-shrink:0}.settings label{font-size:.9rem}.settings select{width:auto;max-width:48%}button{cursor:pointer}p:empty{display:none}@media(max-width:360px){main{margin:4px;padding:7px}.metrics{grid-template-columns:1fr}.choices button{font-size:.86rem}.motor{padding:6px}}
+
+#replaceBattery[hidden],#lowBattery[hidden]{display:none}
+#replaceBattery{position:fixed;inset:0;z-index:300;display:grid;place-items:center;background:#262322bf;backdrop-filter:blur(7px);color:#fff;text-align:center;padding:20px;font-size:clamp(1.6rem,6vw,2.4rem)}
+#lowBattery{padding:10px 12px;border:1px solid #e3aa65;border-radius:10px;color:#ffe1ae;margin:8px 0}
 </style>
-<main><header><h1>BK370 · Калібрування</h1><span id="onlineStatus">Підключення…</span></header>
+<main><header><h1>BK370 · Калібрування</h1><span id="onlineStatus">Підключення…</span></header><p id="lowBattery" role="status" hidden>Низький заряд. Замініть батарею. Максимальна швидкість — 5 км/год.</p>
 <p class="hint">Закріплена каретка, колеса підняті. Метричний хід тут розраховується за обертами коліс, а не за реальною позицією.</p>
 <section><h2>1. Налаштування тесту</h2>
 <label class="hint">Двигуни</label><select id="motors" hidden><option value="1">M1</option><option value="2">M2</option><option value="3">Обидва</option></select>
@@ -59,11 +63,11 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}hea
 <section><h2>2. Телеметрія</h2><p id="balanceStatus" class="hint"></p><div class="motorGrid"><article class="motor"><h3>M1 · праве</h3><div class="metrics"><div><small>Швидкість, км/год</small><strong id="kmh0">—</strong></div><div><small>RPM</small><strong id="rpm0">—</strong></div><div><small>PWM, %</small><strong id="pwm0">—</strong></div><div><small>Поточна ціль, км/год</small><strong id="target0">—</strong></div><div><small>Запит корекції, км/год</small><strong id="trim0">—</strong></div><div><small>Поточні відліки</small><strong id="count0">—</strong></div><div><small>Відліки за тест</small><strong id="offset0">—</strong></div><div><small>Ціль, відліків</small><strong id="goal0">—</strong></div><div><small>Оберти за тест</small><strong id="actualTurns0">—</strong></div><div><small>Метри за тест</small><strong id="actualMetres0">—</strong></div><div><small>Пік, км/год</small><strong id="peakKmh0">—</strong></div><div><small>Пік RPM</small><strong id="peakRpm0">—</strong></div><div><small>Пік PWM, %</small><strong id="peakPwm0">—</strong></div><div><small>Похибка, відл.</small><strong id="error0">—</strong></div><div><small>Початок зупинки, відл.</small><strong id="brakeCount0">—</strong></div><div><small>RPM перед зупинкою</small><strong id="brakeRpm0">—</strong></div><div><small>Після вимкнення, відл.</small><strong id="brakeTravel0">—</strong></div></div></article><article class="motor"><h3>M2 · ліве</h3><div class="metrics"><div><small>Швидкість, км/год</small><strong id="kmh1">—</strong></div><div><small>RPM</small><strong id="rpm1">—</strong></div><div><small>PWM, %</small><strong id="pwm1">—</strong></div><div><small>Поточна ціль, км/год</small><strong id="target1">—</strong></div><div><small>Запит корекції, км/год</small><strong id="trim1">—</strong></div><div><small>Поточні відліки</small><strong id="count1">—</strong></div><div><small>Відліки за тест</small><strong id="offset1">—</strong></div><div><small>Ціль, відліків</small><strong id="goal1">—</strong></div><div><small>Оберти за тест</small><strong id="actualTurns1">—</strong></div><div><small>Метри за тест</small><strong id="actualMetres1">—</strong></div><div><small>Пік, км/год</small><strong id="peakKmh1">—</strong></div><div><small>Пік RPM</small><strong id="peakRpm1">—</strong></div><div><small>Пік PWM, %</small><strong id="peakPwm1">—</strong></div><div><small>Похибка, відл.</small><strong id="error1">—</strong></div><div><small>Початок зупинки, відл.</small><strong id="brakeCount1">—</strong></div><div><small>RPM перед зупинкою</small><strong id="brakeRpm1">—</strong></div><div><small>Після вимкнення, відл.</small><strong id="brakeTravel1">—</strong></div></div></article></div><p class="hint" id="encoderConfig"></p></section>
 <section><h2>3. Живлення</h2><div class="powerGrid"><div><small>Напруга, В</small><strong id="volts">—</strong></div><div><small>Струм, А</small><strong id="amps">—</strong></div><div><small>Потужність, Вт</small><strong id="watts">—</strong></div><div><small>Пік струму, А</small><strong id="peakAmps">—</strong></div><div><small>Заряд, оцінка %</small><strong id="chargeEstimate">—</strong></div></div><p id="benchStatus" role="status"></p><button id="resetBenchPower" hidden>Скинути помилку INA226</button></section>
 <section><h2>4. Консоль останнього тесту</h2><p class="hint">Звіт і CSV-відліки з ESP32. Новий прийнятий тест замінює попередній.</p><textarea id="report" readonly rows="12" spellcheck="false" aria-label="Звіт тесту">Ще немає завершеного тесту.</textarea><button id="copyReport">Копіювати звіт</button></section>
-</main>
+</main><div id="replaceBattery" role="alert" hidden><strong>Замініть батарею</strong></div>
 <script>
 const el=id=>document.getElementById(id), buttons=[...document.querySelectorAll("[data-direction]")];
 let token=0,busy=false,active=false,readyMotors=0,lastStateAt=0,connected=false;
-let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0,benchReady=false,powerLocked=false;
+let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0,benchReady=false,powerLocked=false,batteryLow=false,batteryCritical=false;
 const uiFields=["motors","units","turns","metres","speed","bench","benchBalance","benchMismatch","benchOpenLoop"];
 const numericFields=["turns","metres"], drafts=new Set();
 const amountField=()=>el("units").value==="timed"?null:el(el("units").value);
@@ -86,7 +90,7 @@ function applySharedUi(ui){
  updateUnits();updateSpeed();
 }
 function shareField(id,value){
- if(!connected||!Number.isFinite(value))return;
+ if(!connected||batteryCritical||!Number.isFinite(value))return;
  const session=uiSession;
  pendingUi++;updateButtons();
  uiQueue=uiQueue.then(async()=>{
@@ -108,7 +112,10 @@ function setConnected(value){
 const format=(value,digits)=>Number.isFinite(value)?value.toFixed(digits):"—";
 function updateButtons(){
  const selected=+el("motors").value, bench=el("bench").checked, timed=el("units").value==="timed";
- const locked=busy||active||!connected;
+ const locked=busy||active||!connected||batteryCritical;
+ el("replaceBattery").hidden=!batteryCritical;
+ document.querySelector("main").inert=batteryCritical;
+ el("lowBattery").hidden=!batteryLow||batteryCritical;
  for(const id of uiFields)el(id).disabled=locked;
  for(const button of choices){const id=button.dataset.motor!==undefined?"motors":"speed";const value=button.dataset.motor??button.dataset.speed;button.setAttribute("aria-pressed",String(Number(el(id).value)===Number(value)));button.disabled=locked;}
  el("benchOptions").hidden=!bench;
@@ -121,7 +128,7 @@ function updateButtons(){
  // Do not change units while a numeric draft is unconfirmed.
  el("units").disabled=locked||drafts.size>0;
  el("modeHint").textContent=timed?"Короткий тест до 5 с. Потрібен стенд.":"Хід за енкодером, до 120 с. При втраті зв’язку — STOP. "+(bench?"Швидкість до 25 км/год. ":"Без стенда — до 5 км/год. ")+"Потрібна INA226. Без PI — тільки 5 с.";
- buttons.forEach(button=>button.disabled=locked||pendingUi>0||drafts.size>0||invalidAmount||!revision||!benchReady||powerLocked||(readyMotors&selected)!==selected||(!bench&&(+el("speed").value>5||timed))||(bench&&el("benchOpenLoop").checked&&!timed));
+ buttons.forEach(button=>button.disabled=locked||pendingUi>0||drafts.size>0||invalidAmount||!revision||!benchReady||powerLocked||(batteryLow&&el("benchOpenLoop").checked)||(readyMotors&selected)!==selected||(!bench&&(+el("speed").value>5||timed))||(bench&&el("benchOpenLoop").checked&&!timed));
 }
 function updateUnits(){updateButtons()}
 async function loadReport(state){
@@ -143,7 +150,8 @@ async function poll(){
   lastStateAt=performance.now();
   if(!connected)setConnected(true);
   benchReady=!!state.benchReady;powerLocked=!!state.powerLocked;
-  el("resetBenchPower").hidden=!powerLocked;
+  batteryLow=!!state.batteryLow;batteryCritical=!!state.batteryCritical;
+  el("resetBenchPower").hidden=!powerLocked||batteryCritical;
   const powerLabels={none:"вимірювання доступне",overcurrent:"аварія струму",low_voltage:"низька напруга батареї",bus_invalid:"немає достовірної напруги",current_invalid:"немає достовірного струму",stale:"застарілі дані",locked:"захист заблоковано"};
   el("benchStatus").textContent="INA226 · поріг 8 A · "+(powerLabels[state.powerReason]??(state.powerValid?"вимірювання доступне":"немає достовірних даних"));
   if(Number.isFinite(state.voltageCutoff))el("benchStatus").textContent+=" · відсічення "+state.voltageCutoff.toFixed(2)+" В · відновлення "+state.voltageRecovery.toFixed(2)+" В";
@@ -194,7 +202,7 @@ async function poll(){
  setTimeout(poll,250);
 }
 buttons.forEach(button=>button.onclick=async()=>{
- if(pendingUi||drafts.size||active||!revision)return;
+ if(pendingUi||drafts.size||active||!revision||batteryCritical)return;
  const fields=["speed","motors"];
  if(el("units").value!=="timed")fields.push(el("units").value);
  const invalid=fields.map(el).find(field=>!field.validity.valid);
@@ -279,6 +287,8 @@ class MotorCalibration {
       if (!pwmReady_[i]) hardwareFault(i, MotorFault::PwmOutput);
       else if (!encoderReady_[i]) hardwareFault(i, MotorFault::EncoderRead);
     }
+    pinMode(RedPin, OUTPUT);
+    digitalWrite(RedPin, LOW);
     pinMode(ServoPin, OUTPUT);
     digitalWrite(ServoPin, LOW);
     battery_.begin();
@@ -348,6 +358,7 @@ class MotorCalibration {
       }
     }
     battery_.tick(now);
+    digitalWrite(RedPin, battery_.batteryCritical());
     sampleTelemetry(now);
     if (active()) {
       if (battery_.currentValid) peakAmps_=max(peakAmps_,fabsf(battery_.amps));
@@ -357,6 +368,8 @@ class MotorCalibration {
       else if ((readyMotors() & selected_) != selected_) finish(Phase::Failed, selectedFault(selected_));
       else if (battery_.locked || battery_.overCurrent || !battery_.allowed(now))
         finish(Phase::Failed, powerFaultMessage(battery_.failure(now)));
+      else if (openLoop_ && battery_.batteryLow())
+        finish(Phase::Failed, "Низький заряд: тест без регулятора швидкості зупинено");
       else if (timedRun_) serviceBench(now);
       else serviceMove(now);
       if (active()) captureReport(now, false);
@@ -499,7 +512,8 @@ class MotorCalibration {
     }
   }
   void write(unsigned i, int pwm) {
-    if (pwm && !battery_.allowed(millis())) pwm = 0;
+    if (pwm && (!battery_.allowed(millis()) ||
+                (battery_.batteryLow() && fabsf(benchKmh(i)) >= LowBatteryMaxKmh))) pwm = 0;
     if (!pwmReady_[i] || pwm == applied_[i]) return;
     const auto &cfg = settings_[i];
     const int physical = cfg.reverseMotor ? -pwm : pwm;
@@ -610,7 +624,7 @@ class MotorCalibration {
     speedControlAt_[i] = sampleAt_;
     const float metresPerTurn = countsPerTurn(i) / countsPerDistanceMetre(i, countsPerTurn(i));
     const float remainingM = ticksToBrake / countsPerDistanceMetre(i, countsPerTurn(i));
-    const float target = calibrationTargetMps(requestedKmh_, elapsedMs() / 1000.f, remainingM, benchRun_);
+    const float target = calibrationTargetMps(effectiveSpeedKmh(), elapsedMs() / 1000.f, remainingM, benchRun_);
     lastTarget_[i]=balancedTargetMps(target,balanceTrimFor(i))*3.6f;
     const float measured = fabsf(rpm_[i]) * metresPerTurn / 60.f;
     const float nominal = NominalWheelRpm * metresPerTurn / 60.f;
@@ -654,6 +668,9 @@ class MotorCalibration {
   float benchTravel(unsigned i) const {
     return float(count_[i]-start_[i])*direction_/countsPerDistanceMetre(i, countsPerTurn(i));
   }
+  float effectiveSpeedKmh() const {
+    return battery_.batteryLow() ? min(requestedKmh_, LowBatteryMaxKmh) : requestedKmh_;
+  }
   void serviceBench(uint32_t now) {
     if (elapsedMs() >= BenchDurationMs) { finish(Phase::Done,"Стендовий тест завершено (5 с)"); return; }
     if (benchSpeedStop(openLoop_,requestedKmh_,benchKmh(0),benchKmh(1))) {
@@ -679,7 +696,7 @@ class MotorCalibration {
       const float dt=min(elapsed,uint32_t(100))/1000.f;
       const float ceiling=maxDuty_[i]/1023.f;
       const float metresPerTurn=countsPerTurn(i)/countsPerDistanceMetre(i,countsPerTurn(i));
-      const float target=benchTargetMps(requestedKmh_,elapsedMs()/1000.f);
+      const float target=benchTargetMps(effectiveSpeedKmh(),elapsedMs()/1000.f);
       lastTarget_[i]=(openLoop_?target:balancedTargetMps(target,balanceTrimFor(i)))*3.6f;
       const float nominal=NominalWheelRpm*metresPerTurn/60.f;
       const float duty=openLoop_ ? min(ceiling, min(benchOpenDuty(elapsedMs()/1000.f),abs(applied_[i])/1023.f+DriverDutyRisePerSecond*dt)) :
@@ -781,6 +798,11 @@ class MotorCalibration {
       d["message"]="Стенд: підтвердьте підняті нерухомі колеса, справну INA226 та скиньте аварію.";
       sendJson(409,d); return;
     }
+    if (battery_.batteryLow() && v[CalibrationUiState::BenchOpenLoop]) {
+      d["message"] = "Низький заряд: для тесту потрібен регулятор швидкості (до 5 км/год).";
+      sendJson(409, d);
+      return;
+    }
     const int directionSign = direction == "right" ? 1 : -1;
     int64_t goals[2]{};
     for (unsigned i = 0; i < 2; ++i) {
@@ -819,6 +841,8 @@ class MotorCalibration {
     d["active"] = active();
     d["benchReady"]=battery_.ready(millis());
     d["powerLocked"]=battery_.locked || battery_.overCurrent;
+    d["batteryLow"]=battery_.batteryLow();
+    d["batteryCritical"]=battery_.batteryCritical();
     d["powerValid"]=battery_.valid && battery_.currentValid;
     d["powerReason"]=inaFailureName(battery_.failure(millis()));
     d["voltageCutoff"]=battery_.cutoffMv()/1000.f;d["voltageRecovery"]=battery_.recoveryMv()/1000.f;
@@ -975,7 +999,7 @@ class MotorCalibration {
   SyncMetrics sync_;
   uint32_t reportAt_=0; uint64_t reportElapsedMs_=0; float lastTarget_[2]{}, reportTripA_=0;
   unsigned faultFeedbackMotor_=0; int64_t faultFeedbackProgress_=0;
-  BatteryMonitor battery_{CalibrationCutoffMv, CalibrationRecoveryMv};
+  BatteryMonitor battery_;
   InaFailure reportPowerFailure_=InaFailure::None;
   uint16_t reportPowerMv_=0,reportVoltageTripMv_=0;
   uint8_t reportLowSamples_=0;

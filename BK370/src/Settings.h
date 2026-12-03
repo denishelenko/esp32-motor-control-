@@ -48,12 +48,10 @@ constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f
 constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
-constexpr uint16_t EmptyMv = 10000, FullMv = 12400;
-constexpr uint16_t CutoffMv = EmptyMv + (FullMv - EmptyMv + 9) / 10;
-constexpr uint16_t RecoveryMv = CutoffMv + 260;
-// Calibration-only pack voltage thresholds.
-constexpr uint16_t CalibrationCutoffMv = 9000;
-constexpr uint16_t CalibrationRecoveryMv = CalibrationCutoffMv + 260;
+constexpr uint16_t EmptyMv = 9000, FullMv = 12400;
+constexpr uint16_t CutoffMv = EmptyMv, LowBatteryMv = 10000, RecoveryMv = 10200;
+constexpr uint32_t BatteryRecoveryMs = 2000;
+constexpr float LowBatteryMaxKmh = 5.f;
 constexpr uint8_t Channel = 6;
 #ifndef MC_OTA_PASSWORD
 #define MC_OTA_PASSWORD ""

@@ -292,7 +292,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
   }
-  void tick(uint32_t now, bool permit) {
+  void tick(uint32_t now, bool permit, float speedCapMps = INFINITY) {
     permitted_ = permit;
     if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
     const uint32_t sampleMs = now - sampledAt_;
@@ -403,17 +403,17 @@ class MotorGroup {
     if (now - lastUpdate_ < 10) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
-    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping);
+    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping,speedCapMps);
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     float progressDifference=0;
-    if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference)) return;
+    if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference,speedCapMps)) return;
     reportDrive(now,targetMps,progressDifference);
   }
  private:
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
-                           uint32_t elapsed,bool creeping) const {
+                           uint32_t elapsed,bool creeping,float speedCapMps) const {
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
-    float limitMps = presetKmh(speed) / 3.6f;
+    float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
@@ -436,7 +436,7 @@ class MotorGroup {
     return targetMps;
   }
   bool driveBalancedWheels(int sign,float targetMps,bool creeping,float updateSeconds,
-                           uint32_t now,float& progressDifference) {
+                           uint32_t now,float& progressDifference,float speedCapMps) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
     progressDifference = 0;
@@ -455,6 +455,12 @@ class MotorGroup {
                    wheelBalance_.trim(0),wheelBalance_.trim(1));
     for (unsigned i = 0; i < 2; ++i) {
       // Adjust the leading wheel target; both PI loops retain independent correction.
+      if (fabsf(wheelMps(i)) >= speedCapMps) {
+        integral_[i] = 0;
+        write(i, 0, now);
+        if (faulted()) { stop(now, "motor PWM error"); return false; }
+        continue;
+      }
       const float correction=wheelBalance_.trim(i);
       // Do not reduce available torque just because the speed setpoint is low.
       const float ceiling = pwmCeiling(i);
