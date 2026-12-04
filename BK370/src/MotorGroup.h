@@ -348,6 +348,7 @@ class MotorGroup {
     if (runtimeShared_ && !surveyed_ && !calibration) return false;
     if (side_ && !runtimeShared_ && !surveyed_ && (centered || int8_t(direction) != side_)) return false;
     const bool slow=calibration || (!side_ && !centered);
+    if (slow && (!calibrated() || !speedCalibrated())) return false;
     if (mode != Mode::Jog || direction_ != direction || calibrationJog_!=slow) {
       if (!start(Mode::Jog, direction, now, 650, slow)) return false;
       calibrationJog_=slow;

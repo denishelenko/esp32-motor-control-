@@ -128,7 +128,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedPresets" class="speed" role="group" aria-labelledby="speedLabel"><button type="button" data-speed="5">5</button><button type="button" data-speed="7.5">7,5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
 </div><button id="stop" class="stop">СТАРТ</button><button id="hardStop" type="button" class="stop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" disabled>АВАРІЙНИЙ СТОП</button><label class="sharedModeToggle" id="sharedToggleLabel" hidden><input id="sharedModeToggle" type="checkbox">Спільна робота на одному тросі</label><button id="pairProgram" type="button" aria-pressed="false" hidden>Парна робота<small>Підготовка → одиночний цикл → синхронний прохід</small></button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 170" role="slider" tabindex="0" aria-label="Нуль серво від 0 до 90 градусів" aria-valuemin="0" aria-valuemax="90" aria-valuenow="0"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange" d="M 16 116 A 84 84 0 0 1 100 32"/><circle id="servoCloseMarker" r="8" cx="16" cy="116"/><circle id="servoOpenMarker" r="7" cx="100" cy="32"/><text x="7" y="132">0°</text><text x="7" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="165" y="132">180°</text><text class="servoValue" x="100" y="88" text-anchor="middle">Нуль / закрито: <tspan id="servoClosedValue">0°</tspan></text><text class="servoValue secondary" x="100" y="103" text-anchor="middle">Відкрито: <tspan id="servoOpen">90°</tspan></text></svg></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
-<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><section id="wheelTestPanel" class="calibrationPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button type="button" id="wheelTest1" disabled>Поворот колеса M1</button><button type="button" id="wheelTest2" disabled>Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section id="rampPanel" class="calibrationPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
+<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p id="manualJogHint" class="runMeta" role="status" hidden></p><section id="wheelTestPanel" class="calibrationPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button type="button" id="wheelTest1" disabled>Поворот колеса M1</button><button type="button" id="wheelTest2" disabled>Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section id="rampPanel" class="calibrationPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
 <label>Стартова швидкість, км/год<input id="startKmh" type="number" min="0.5" max="5" step="0.1" inputmode="decimal" required></label>
 <label>Кінцева швидкість, км/год<input id="finishKmh" type="number" min="0.5" max="5" step="0.1" inputmode="decimal" required></label>
 <label>Базова зона гальмування, м<input id="decelM" type="number" min="0.5" max="10" step="0.1" inputmode="decimal" required></label>
@@ -157,7 +157,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
 let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8;
-let sharedJog=[false,false],calJogKmh=1.08,calibrationConfirmedFor=0;
+let sharedJogLeft=[false,false],sharedJogRight=[false,false],calJogKmh=1.08,calJogSettling=false;
 document.title="Керування каретками";
 document.querySelector("h1").textContent=single?"Каретка":"Каретки";
 if(single){document.getElementById("link").hidden=true;document.querySelector('[data-carriage="2"]').hidden=true;}
@@ -261,7 +261,7 @@ function setConnected(value){
  $("dot").classList.toggle("ok",value);
  $("status").textContent=value?"Сайт онлайн":"Офлайн";
  if(!value)$("mainUptime").textContent="— с";
- if(!value){stopJog();calibrationConfirmedFor=0;}
+ if(!value)stopJog();
 }
 function metricValue(id,v,d=1,suffix=""){ $(id).textContent=Number.isFinite(v)?v.toFixed(d)+suffix:"—"; }
 function drawTelemetry(c,gan){
@@ -378,9 +378,14 @@ function redraw(){
  }
  if(!shared&&!gan){
   $("zero").disabled=!c.online||!c.canZero||c.moving;
-  $("left").disabled=$("right").disabled=!c.online||!c.ready;
+  $("left").disabled=$("right").disabled=!c.online||!c.ready||!c.calibrated||c.servoEnabled;
  }
  const positionKnown=c.online&&c.centered&&c.calibrated;
+ const unknownReference=!positionKnown||(shared&&!legacyShared&&state.some(x=>!x.centered));
+ $("manualJogHint").hidden=gan||legacyShared;
+ $("manualJogHint").textContent=unknownReference?
+   "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Центр ще невідомий: контролюйте трос і відстань візуально.":
+   "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Відпускання зупиняє рух.";
  $("odometry").hidden=!positionKnown||!Number.isFinite(c.fromReference);
  if(!$("odometry").hidden){
   const reference=legacyShared?"Від зовнішньої мітки":"Від точки відліку";
@@ -428,8 +433,8 @@ function redraw(){
   $("target").style.left=left;$("target").style.width="calc("+right+" - "+left+")";
   $("zero").textContent=legacyShared?"Позначити край":"Позначити поточне місце як центр";
   $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&sharedMismatch);
-  $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedJog[selected-1];
-  $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedJog[selected-1];
+  $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedJogLeft[selected-1];
+  $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedJogRight[selected-1];
   $("clearReference").disabled=!bothStopped||surveying||parking||!c.centered||(!c.ready&&!c.referenceFault);
   $("survey").disabled=!bothReady||surveying||!state.every(x=>x.atOuterMark);
   $("surveyState").textContent=surveying?"Каретки їдуть до меж своїх зон…":sharedReady?"Трос відкалібровано":state.map((x,i)=>"Каретка "+(i+1)+(x.centered?" · край позначено":" · позначте край")).join(" | ");
@@ -460,7 +465,7 @@ function redraw(){
  $("zero").title=!c.online?"Каретка офлайн":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
-  $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":sharedJog[selected-1]?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
+  $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":(sharedJogLeft[selected-1]||sharedJogRight[selected-1])?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
@@ -470,7 +475,7 @@ function redraw(){
   b.disabled=pairRunning||pairCorridor||gan||!c.online||(shared&&Number(b.dataset.speed)>sharedMaxKmh);
   b.setAttribute("aria-pressed",!gan&&Math.min(shared?sharedMaxKmh:20,Number(c.speed))===Number(b.dataset.speed));
  });
- const operating=pairRunning||state.some(x=>x.online&&(x.moving||x.servoEnabled||x.lightTest))||surveying||parking||parkWaitMs>0;
+ const operating=pairRunning||calJogSettling||state.some(x=>x.online&&(x.moving||x.servoEnabled||x.lightTest))||surveying||parking||parkWaitMs>0;
  $("stop").textContent=operating?"СТОП":"СТАРТ";
  $("stop").title=operating?"Штатна зупинка; за потреби використовуйте аварійний STOP.":"Запуск";
  const canStart=c.ready&&positionKnown&&(!gan||ganLimit>0.01)&&(!shared||sharedReady);
@@ -492,9 +497,10 @@ function setState(s){
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
  if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
- sharedJog=[!!s.sharedJog1,!!s.sharedJog2];calJogKmh=Number(s.calJogKmh)||1.08;
+ sharedJogLeft=[!!s.sharedJogLeft1,!!s.sharedJogLeft2];
+ sharedJogRight=[!!s.sharedJogRight1,!!s.sharedJogRight2];
+ calJogSettling=!!s.calJogSettling;calJogKmh=Number(s.calJogKmh)||1.08;
  if(!shared)pairSelected=false;
- if(state.length&&state.every(x=>x.centered))calibrationConfirmedFor=0;
  wheelTestReady=!!s.wheelTestReady;
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
  if(Array.isArray(s.trackLengths))for(let i=0;i<2;i++)if(Number.isFinite(Number(s.trackLengths[i])))trackLengths[i]=Number(s.trackLengths[i]);
@@ -595,7 +601,6 @@ function renderDraft(id,key,value,scale=1){
 $("staleStop").onclick=$("hardStop").onclick=()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"emergency_stop"}))};
 $("link").onclick=()=>send({type:"link",enabled:!linked});
 $("sharedModeToggle").onchange=event=>{
- calibrationConfirmedFor=0;
  if(event.target.checked && !confirm("Координати буде збережено. Переконайтеся, що обидві каретки відраховують метри від одного фізичного центра троса. Якщо мітки ще немає, автоматичні режими залишаться заблокованими.")){event.target.checked=false;return;}
  send({type:"shared_mode",enabled:event.target.checked,metres:trackLengths[selected-1]});
 };
@@ -712,15 +717,9 @@ for(const [id,dir] of [["left","left"],["right","right"]]){
  b.onpointerdown=e=>{
   if(e.button!==0||b.disabled||jogPointer!==null||!ws||ws.readyState!==WebSocket.OPEN)return;
   e.preventDefault();
-  const unknown=!active().centered||(shared&&!legacyShared&&state.some(x=>!x.centered));
-  if(unknown&&!mixedGan&&!legacyShared&&calibrationConfirmedFor!==selected){
-    if(confirm("Позиція ще не визначена. Переконайтеся, що трос вільний, друга каретка нерухома, доступний аварійний СТОП. Після підтвердження ще раз затисніть кнопку для повільного руху."))
-      calibrationConfirmedFor=selected;
-    return;
-  }
   b.setPointerCapture(e.pointerId);
   jogPointer=e.pointerId;jogCarriage=selected;
-  const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage,calibrationConfirmed:calibrationConfirmedFor===jogCarriage});
+  const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage});
   refresh();
   jogTimer=setInterval(refresh,160);
  };

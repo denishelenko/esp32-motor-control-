@@ -12,6 +12,11 @@ constexpr float SharedReactionSeconds = .25f;
 constexpr unsigned SharedFreshMs = 200;
 constexpr float CalibrationJogMps = .30f;
 constexpr unsigned CalibrationJogTimeoutMs = 400;
+// Only the selected carriage may move; unsafe closing motion remains blocked.
+inline bool calibrationDirectionAllowed(int node,int direction,bool referenced,bool gapSafe) {
+  if ((node!=1 && node!=2) || (direction!=-1 && direction!=1)) return false;
+  return !referenced || gapSafe || (node==1 ? direction==-1 : direction==1);
+}
 
 struct RuntimeSharedGeometry {
   float length = 0, wheelbase = 0;

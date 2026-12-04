@@ -148,7 +148,7 @@ class Carriage {
             motors.startWheelTest(cmd.value - 1, now);
       case Op::Target: motors.setSpeed(cmd.speed); return motors.moveTo(cmd.metres, now);
       case Op::Jog:
-        if(cmd.value==1) return motors.jog(direction,now,true);
+        if(cmd.value==1) return !servo.enabled && !servo.moving(now) && motors.jog(direction,now,true);
         motors.setSpeed(cmd.speed); return motors.jog(direction, now);
       case Op::Timed: motors.setSpeed(cmd.speed); return motors.moveFor(direction, cmd.duration, now);
       case Op::Survey: return motors.survey(now);
