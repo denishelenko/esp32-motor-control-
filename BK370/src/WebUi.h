@@ -247,7 +247,7 @@ function drawRail(){
  }
  if(legacyShared)$("sharedInstructions").textContent="Поставте каретку 1 ліворуч, каретку 2 праворуч. Відміряйте від кожного краю "+(rail-outer-wheelbase/2).toFixed(3)+" м до центра зовнішнього колеса. Утримуйте кнопку в напрямку свого краю, відпустіть на мітці, виберіть «Позначити край». Коли обидва краї позначено, запустіть калібрування.";
 }
-const criticalBattery=()=>Boolean(state[0]?.batteryCritical||state[selected-1]?.batteryCritical);
+const criticalBattery=()=>Boolean(state[0]?.batteryCritical);
 function updateBatteryOverlay(){
  const blocked=criticalBattery();
  $("replaceBattery").hidden=!blocked;
@@ -455,13 +455,15 @@ function redraw(){
     (item.referenceFault?(shared?". Зупиніть обидві каретки, скиньте стару мітку та повторно позначте фізичний край.":
       item.canZero?". Перевірте причину, поставте каретку у фізичний центр і натисніть «Позначити поточне місце як центр».":". Дочекайтеся зупинки обох коліс (350 мс без відліків).") : ""));
   if(item.overCurrent)alerts.push(prefix+"Двигуни та сервопривід зупинено: INA226 зафіксував "+Number(item.tripAmps).toFixed(2)+" А (поріг "+Number(item.currentLimitA||8).toFixed(1)+" А). Програма завершена. Перевірте навантаження та скиньте помилку вручну.");
-  if(item.batteryCritical)alerts.push(prefix+"Замініть батарею.");
+  if(item.batteryCritical)alerts.push(prefix+"Критична напруга. Приводи заблоковано."+(item.voltageTripMv?" Напруга спрацювання: "+(item.voltageTripMv/1000).toFixed(3)+" В.":""));
+  else if(item.powerReason==="low_voltage")alerts.push(prefix+"Просідання напруги. Очікування стабільного відновлення живлення.");
+  else if(item.powerReason&&item.powerReason!=="none"&&!item.overCurrent)alerts.push(prefix+"INA226: "+item.powerReason+".");
   return alerts;
  });
  const message=faults.join("\n");
  if($("driveFault").textContent!==message)$("driveFault").textContent=message;
  $("driveFault").hidden=!faults.length;
- $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · перевищено поріг струму "+Number(c.currentLimitA||8).toFixed(1)+" А. Перевірте навантаження та скиньте помилку вручну.":c.locked?"Зупинка · низька напруга":c.fault?"":!c.ready?"Приводи заблоковані":gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
+ $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · перевищено поріг струму "+Number(c.currentLimitA||8).toFixed(1)+" А. Перевірте навантаження та скиньте помилку вручну.":c.locked?"Зупинка · захист живлення":c.fault?"":!c.ready?(c.powerReason&&c.powerReason!=="none"?"Приводи заблоковані · INA226: "+c.powerReason:"Приводи заблоковані"):gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
  $("batteryReset").hidden=c.batteryCritical||(!c.fault&&!c.locked&&!c.overCurrent);
  $("batteryReset").textContent=c.overCurrent?"Скинути помилку струму":c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
  $("zero").title=!c.online?"Каретка офлайн":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";

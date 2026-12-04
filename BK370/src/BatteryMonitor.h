@@ -68,6 +68,8 @@ class BatteryMonitor {
 
   uint16_t voltageTripMv() const { return voltageTripMv_; }
   uint16_t minBatchMv() const { return minimumBatchMv_; }
+  uint16_t maxBatchMv() const { return maximumBatchMv_; }
+  bool voltageSag() const { return voltageSag_; }
   uint8_t lowSamples() const { return lowSamples_; }
   uint32_t sampleAge(uint32_t now) const { return now - freshAt_; }
   InaFailure failure(uint32_t now) const {
@@ -115,11 +117,12 @@ class BatteryMonitor {
       if (now - freshAt_ > 250) clearVoltageTimers();
       freshAt_ = now;
       if constexpr (InaMeasuresBatteryFeed) {
-        const uint16_t maxMv = uint32_t(batch.maxBusRaw) * 5 / 4;
-        updateBatteryVoltage(now, minimumBatchMv_, maxMv);
+        maximumBatchMv_ = uint32_t(batch.maxBusRaw) * 5 / 4;
+        updateBatteryVoltage(now, minimumBatchMv_, maximumBatchMv_);
       }
     } else {
       clearVoltageTimers();
+      maximumBatchMv_ = 0;
       lowSamples_ = 0;
     }
     if (batteryLow_) peaks.flags |= InaBatteryLow;
@@ -174,7 +177,7 @@ class BatteryMonitor {
     if ((cutoff || shutdown) && !voltageLocked_) {
       voltageTripMv_ = minMv;
       voltageLocked_ = locked = batteryLow_ = true;
-      log("POWER", "Battery critical confirmed at %u mV; outputs disabled", unsigned(minMv));
+      log("POWER", "Battery critical confirmed: min=%u max=%u mV cutoff=%u shutdown=%u", unsigned(minMv), unsigned(maxMv), unsigned(cutoff), unsigned(shutdown));
     }
     if (voltageLocked_) return;
     if (minMv <= LowBatteryMv) batteryLow_ = true;
@@ -298,7 +301,7 @@ class BatteryMonitor {
   uint32_t cutoffSince_ = 0, shutdownSince_ = 0;
   std::atomic<bool> reducedSampling_{false};
   uint32_t voltageRecoveryAt_ = 0;
-  uint16_t voltageTripMv_=0, minimumBatchMv_=0;
+  uint16_t voltageTripMv_=0, minimumBatchMv_=0, maximumBatchMv_=0;
   std::atomic<bool> currentTrip_{false};
   std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};

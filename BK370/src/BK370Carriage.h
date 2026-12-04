@@ -135,10 +135,17 @@ class Firmware {
     }
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
 #ifndef BK_MIXED_GAN
-    server_.addMiddleware([this](WebServer &, Middleware::Callback next) -> bool {
-      if (criticalStandby_) { serveBatteryPage(); return true; }
+    server_.addMiddleware([this](WebServer &server, Middleware::Callback next) -> bool {
+      if (criticalStandby_) {
+        // Read-only diagnostics remain available during battery lock.
+        const String uri=server.uri();
+        if(server.method()==HTTP_GET && (uri=="/battery/status" || uri=="/logs2" ||
+            uri=="/logs2/meta" || uri=="/logs2/data")) return next();
+        serveBatteryPage();return true;
+      }
       return next();
     });
+    server_.on("/battery/status", HTTP_GET, [this] { serveBatteryStatus(); });
 #endif
     server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
     server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
@@ -438,7 +445,7 @@ class Firmware {
       if constexpr (HomeWifi) WiFi.setSleep(true);
       if (getCpuFrequencyMhz() > 80 && !setCpuFrequencyMhz(80))
         log("POWER", "Critical standby: CPU clock unchanged");
-      log("POWER", "Battery standby: drives and LEDs off; replace battery");
+      log("POWER", "Battery standby K%d: trip=%u mV current=%u mV",Role,unsigned(local_.batteryTripMv()),unsigned(local_.status(now).mv));
       if constexpr (Role == 2) sendStatus(now);
       else {
         String notice = "{\"type\":\"battery_standby\"}";
@@ -450,12 +457,32 @@ class Firmware {
     return false;
   }
 #ifndef BK_MIXED_GAN
+  void serveBatteryStatus() {
+    const uint32_t now=millis();
+    const auto s=local_.status(now);
+    JsonDocument d;
+    d["role"]=Role;d["boot"]=boot_;d["uptimeMs"]=now;
+    d["build"]=__DATE__ " " __TIME__;
+    d["resetReason"]=int(esp_reset_reason());
+    d["cutoffMv"]=CutoffMv;d["shutdownMv"]=ShutdownMv;d["recoveryMv"]=RecoveryMv;
+    d["cutoffConfirmMs"]=BatteryCutoffConfirmMs;d["shutdownConfirmMs"]=BatteryShutdownConfirmMs;
+    d["voltageMv"]=s.mv;d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
+    d["locked"]=s.locked;d["overCurrent"]=s.overCurrent;d["tripA"]=s.tripAmps;
+    d["criticalStandby"]=criticalStandby_;d["shutdownRequested"]=local_.batteryShutdown();
+    d["sag"]=local_.batterySag();
+    const auto p=local_.sharedPower(now);
+    d["minimumMv"]=p.minimumMv;d["maximumMv"]=local_.batteryMaxBatchMv();
+    d["tripMv"]=p.tripMv;d["sampleAgeMs"]=p.age;d["lowSamples"]=p.lowSamples;
+    d["powerReason"]=inaFailureName(static_cast<InaFailure>(p.reason));
+    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
+    server_.send(200,"application/json; charset=utf-8",body);
+  }
   void serveBatteryPage() {
     const auto status = local_.status(millis());
     String html = "<!doctype html><html lang='uk'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Замініть батарею</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#171D19;color:#F2EDE3;font:16px system-ui;text-align:center}section{padding:24px}h1{font-size:clamp(28px,6vw,48px);margin:12px 0}strong{font-size:28px;color:#D99A50}p{color:#BAC2B2}</style><section><svg width='64' height='38' viewBox='0 0 64 38' fill='none' stroke='#D99A50' stroke-width='3'><rect x='2' y='3' width='54' height='32' rx='5'/><path d='M57 13h5v12h-5M29 10v12M29 26v2'/></svg><h1>Замініть батарею</h1>";
     if (status.mv) { html += "<strong>"; html += String(status.mv/1000.f, 2); html += " В</strong>"; }
     if (local_.batteryTripMv()) { html += "<p>Напруга спрацювання: "; html += String(local_.batteryTripMv()/1000.f, 2); html += " В</p>"; }
-    html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після заміни батареї перезапустіть каретку.</p></section></html>";
+    html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після заміни батареї перезапустіть каретку.</p><p><a style='color:#D99A50' href='/battery/status'>Діагностика живлення (JSON)</a> · <a style='color:#D99A50' href='/logs2'>Останній запуск</a></p></section></html>";
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "text/html; charset=utf-8", html);
   }
@@ -2110,6 +2137,12 @@ class Firmware {
     if (s.tripAmps > 0) obj["tripAmps"] = s.tripAmps;
     if (s.inaPeaks.flags & InaBatteryLow) obj["batteryLow"] = true;
     if (s.inaPeaks.flags & InaBatteryCritical) obj["batteryCritical"] = true;
+    if constexpr(!MixedGan) {
+      const auto p=carriage2?remoteSharedPower_:local_.sharedPower(millis());
+      obj["powerReason"]=inaFailureName(static_cast<InaFailure>(p.reason));
+      obj["voltageMinMv"]=p.minimumMv;obj["voltageTripMv"]=p.tripMv;
+      obj["powerAgeMs"]=p.age;
+    }
     if (s.fault != MotorFault::None) {
       obj["fault"] = motorFaultMessage(s.fault);
       obj["faultMotor"] = s.faultMotor;
