@@ -232,6 +232,7 @@ class Carriage {
   uint16_t batteryTripMv() const { return UseIna226 ? battery.voltageTripMv() : 0; }
   uint16_t batteryMaxBatchMv() const { return UseIna226 ? battery.maxBatchMv() : 0; }
   bool batterySag() const { return UseIna226 && battery.voltageSag(); }
+  bool batteryRestartReady(uint32_t now) const {return UseIna226 && battery.restartReady(now) && standbyReady(now);}
   void enterBatteryStandby() {
     standby_ = true;
     led(RedPin, false, red_); led(GreenPin, false, green_); led(StrobePin, false, strobe_);

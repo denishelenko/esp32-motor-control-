@@ -141,11 +141,19 @@ class Firmware {
         const String uri=server.uri();
         if(server.method()==HTTP_GET && (uri=="/battery/status" || uri=="/logs2" ||
             uri=="/logs2/meta" || uri=="/logs2/data")) return next();
+        if(server.method()==HTTP_POST && uri=="/battery/restart")return next();
         serveBatteryPage();return true;
       }
       return next();
     });
     server_.on("/battery/status", HTTP_GET, [this] { serveBatteryStatus(); });
+    server_.on("/battery/restart", HTTP_POST, [this] {
+      if(!criticalStandby_ || !local_.batteryRestartReady(millis())) {
+        server_.send(409,"text/plain; charset=utf-8","Потрібні стабільна напруга від 10,2 В та нерухомі приводи.");return;
+      }
+      server_.send(200,"text/plain; charset=utf-8","Перезапуск. Повторно позначте фізичний центр перед рухом.");
+      batteryRestartAt_=millis();batteryRestartRequested_=true;
+    });
 #endif
     server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
     server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
@@ -470,6 +478,7 @@ class Firmware {
     d["locked"]=s.locked;d["overCurrent"]=s.overCurrent;d["tripA"]=s.tripAmps;
     d["criticalStandby"]=criticalStandby_;d["shutdownRequested"]=local_.batteryShutdown();
     d["sag"]=local_.batterySag();
+    d["restartReady"]=local_.batteryRestartReady(now);
     const auto p=local_.sharedPower(now);
     d["minimumMv"]=p.minimumMv;d["maximumMv"]=local_.batteryMaxBatchMv();
     d["tripMv"]=p.tripMv;d["sampleAgeMs"]=p.age;d["lowSamples"]=p.lowSamples;
@@ -482,7 +491,7 @@ class Firmware {
     String html = "<!doctype html><html lang='uk'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Замініть батарею</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#171D19;color:#F2EDE3;font:16px system-ui;text-align:center}section{padding:24px}h1{font-size:clamp(28px,6vw,48px);margin:12px 0}strong{font-size:28px;color:#D99A50}p{color:#BAC2B2}</style><section><svg width='64' height='38' viewBox='0 0 64 38' fill='none' stroke='#D99A50' stroke-width='3'><rect x='2' y='3' width='54' height='32' rx='5'/><path d='M57 13h5v12h-5M29 10v12M29 26v2'/></svg><h1>Замініть батарею</h1>";
     if (status.mv) { html += "<strong>"; html += String(status.mv/1000.f, 2); html += " В</strong>"; }
     if (local_.batteryTripMv()) { html += "<p>Напруга спрацювання: "; html += String(local_.batteryTripMv()/1000.f, 2); html += " В</p>"; }
-    html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після заміни батареї перезапустіть каретку.</p><p><a style='color:#D99A50' href='/battery/status'>Діагностика живлення (JSON)</a> · <a style='color:#D99A50' href='/logs2'>Останній запуск</a></p></section></html>";
+    html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після відновлення живлення можна перезапустити каретку через кнопку нижче. Перед рухом повторно позначте центр.</p><form method='post' action='/battery/restart'><button type='submit'>Перезапустити після відновлення напруги</button></form><p><a style='color:#D99A50' href='/battery/status'>Діагностика живлення (JSON)</a> · <a style='color:#D99A50' href='/logs2'>Останній запуск</a></p></section></html>";
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "text/html; charset=utf-8", html);
   }
@@ -529,6 +538,10 @@ class Firmware {
     if (shutdownFallback_) { delay(100); return; }
     const uint32_t now = millis();
     local_.tick(now, false);
+    if(batteryRestartRequested_ && now-batteryRestartAt_>=250) {
+      batteryRestartRequested_=false;
+      if(local_.batteryRestartReady(now)) ESP.restart();
+    }
     if (local_.batteryShutdown() && now - criticalAt_ >= 650U) {
       enterBatteryDeepSleep(now); return;
     }
@@ -1303,7 +1316,7 @@ class Firmware {
     return sharedJogBlock(now,node,direction,active)==nullptr;
   }
   const char* runtimePairBlock(uint32_t now,bool explicitRetry=false,bool alignment=false) const {
-    alignment=alignment||pairAligning(pairPhase_);
+    alignment=alignment||pairAligning(pairPhase_)||pairPhase_==PairPhase::Arm;
     if(const char* b=sharedBaseBlock(now,explicitRetry))return b;
     if(calJogNode_)return "MANUAL_JOG";
     if(calJogSettling_)return "JOG_SETTLING";
@@ -1323,7 +1336,7 @@ class Firmware {
     const float v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
     if constexpr(!MixedGan) {
       if(local_.pairCorridor()||remotePairCorridor_||pairActive(pairPhase_)||alignment) {
-        const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm||pairPhase_==PairPhase::AlignArm||pairPhase_==PairPhase::AlignDisarm;
+        const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm||pairPhase_==PairPhase::AlignArm||pairPhase_==PairPhase::AlignDisarm||pairPhase_==PairPhase::ReturnLeft;
         if(!transition&&local_.pairCorridor()!=remotePairCorridor_)return "CORRIDOR_MISMATCH";
         const float base=WheelbaseMm/1000.f;
         if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position)||
@@ -1422,7 +1435,7 @@ class Firmware {
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
       const auto own=local_.status(now);
       return g.valid() && !pairActive(pairPhase_) && pending_.op==Op::Idle &&
-        runtimePairBlock(now,!alignment,alignment)==nullptr && local_.pairQuiet(now) && remotePairQuiet_ &&
+        runtimePairBlock(now,false,true)==nullptr && local_.pairQuiet(now) && remotePairQuiet_ &&
         !own.servo && !remoteState_.servo && !local_.pairServoMoving(now) && !remotePairServoMoving_ &&
         pairGapSafe(remoteState_.wheelPosition[0]-own.wheelPosition[1],0,0);
     }
@@ -1430,11 +1443,12 @@ class Firmware {
   }
   void setPairPhase(PairPhase p,uint32_t now) {
     pairPhase_=p;pairIssued_=false;pairAt_=now;pairAckAt_=0;pairAcked_=false;
+    pairFollowerIssued_=false;
     log("PAIR","phase=%u",unsigned(p));
     if(p==PairPhase::Ready)notifyClient("Парна робота: обидві каретки готові.");
     else if(p==PairPhase::SoloCenter)notifyClient("Парна робота: одиночний цикл K1.");
     else if(p==PairPhase::Pass)notifyClient("Парна робота: синхронний прохід.");
-    else if(p==PairPhase::Done)notifyClient("Парна робота завершена. Обидві каретки праворуч.");
+    else if(p==PairPhase::Done)notifyClient("Парна робота завершена. K1 ліворуч, K2 праворуч.");
     else if(p==PairPhase::Idle)notifyClient("Каретки у своїх зонах. Повторно оберіть звичайний режим.");
   }
   bool beginPair(uint32_t now,bool restore=false,bool alignment=false) {
@@ -1450,7 +1464,7 @@ class Firmware {
   Command pairCommand(PairAction action,float target) const {
     Command c;
     switch(action) {
-      case PairAction::Arm:c.op=Op::PairArm;c.value=pairAligning(pairPhase_)?1:0;break;
+      case PairAction::Arm:c.op=Op::PairArm;c.value=(pairAligning(pairPhase_)||pairPhase_==PairPhase::Arm)?1:0;break;
       case PairAction::Disarm:c.op=Op::PairDisarm;break;
       case PairAction::Move:c.op=Op::PairMove;c.metres=target;break;
       case PairAction::Open:c.op=Op::PairServo;c.value=1;break;
@@ -1484,8 +1498,23 @@ class Firmware {
         const auto c2=pairCommand(step.action[1],step.target[1]);
         pairIssued_=true;
         if(c1.op!=Op::Idle&&!local_.execute(c1,now)) {pairFail(now,"pair local command rejected");return;}
-        if(c2.op!=Op::Idle) {
+        if(pairPhase_==PairPhase::Pass) {
+          pairLeadOrigin_=local_.status(now).position;
+        } else if(c2.op!=Op::Idle) {
           pending_=c2;pendingAt_=now;++sequence_;sendCommand(now);
+        }
+        return;
+      }
+      if(pairPhase_==PairPhase::Pass && !pairFollowerIssued_) {
+        if(pending_.op!=Op::Idle)return;
+        const auto own=local_.status(now);
+        if(!remotePairQuiet_) {pairFail(now,"follower moved before release");return;}
+        if(pairFollowerStart(pairLeadOrigin_,own.position,remoteState_.position-own.position)) {
+          pending_=pairCommand(PairAction::Move,step.target[1]);pendingAt_=now;++sequence_;
+          pairFollowerIssued_=true;sendCommand(now);
+          log("PAIR","K2 release: K1 travelled %.3f m",double(pairLeadOrigin_-own.position));
+        } else if(now-pairAt_>1500 && local_.pairQuiet(now)) {
+          pairFail(now,"leader stopped before follower release");
         }
         return;
       }
@@ -2297,6 +2326,8 @@ class Firmware {
   float alignLeftOut_=-SharedAlignM;
   bool pairIssued_=false,pairAcked_=false,remotePairCorridor_=false,remotePairQuiet_=false,remotePairServoMoving_=false;
   uint32_t pairAt_=0,pairAckAt_=0;
+  float pairLeadOrigin_=0;
+  bool pairFollowerIssued_=false;
   float remotePairCap_=0.f;
   SharedRunTrace* sharedTrace_=nullptr;
   SharedRunTrace* faultTrace_=nullptr;
@@ -2325,6 +2356,8 @@ class Firmware {
   bool otaReady_ = false;
   bool apStandbyEnabled_ = false, apStandby_ = false;
   bool criticalStandby_ = false, shutdownFallback_ = false;
+  bool batteryRestartRequested_=false;
+  uint32_t batteryRestartAt_=0;
   uint32_t criticalAt_ = 0, criticalNoticeAt_ = 0;
   uint32_t activeCpuMHz_ = 0, lastApUseAt_ = 0, apStandbyCheckAt_ = 0;
 };

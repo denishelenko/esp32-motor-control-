@@ -5,7 +5,7 @@ using namespace bk370;
 int main(){
  for(float l:{15.f,16.f,20.f}){
   PairGeometry g{l,.283161f}; assert(g.valid());
-  assert(std::fabs(g.leftStart()-g.leadTarget()-2)<1e-5);
+  assert(std::fabs(g.leftStart()-g.leadTarget()-1)<1e-5);
   assert(g.startGap()-g.wheelbase>pairMinAxleGap());
   PairObservation o[2]={{-g.inner(),true,false,false,true},{g.inner(),true,false,false,true}};
   auto p=PairPhase::Arm;unsigned phases=0;
@@ -24,8 +24,12 @@ int main(){
     o[0].quiet=false;assert(!pairStepComplete(s,o));o[0].quiet=true;assert(pairStepComplete(s,o));
     p=s.next;assert(++phases<30);
   }
-  assert(p==PairPhase::Done);assert(phases==14);
-  assert(std::fabs(o[0].x-g.leftStart())<1e-5&&std::fabs(o[1].x-g.rightStart())<1e-5);
+  assert(p==PairPhase::Done);assert(phases==9);
+  assert(std::fabs(o[0].x+g.rightStart())<1e-5&&std::fabs(o[1].x-g.rightStart())<1e-5);
+  assert(!o[0].corridor&&!o[1].corridor);
+  assert(!pairFollowerStart(5,4.1f,2.1f));
+  assert(pairFollowerStart(5,4,2.1f));
+  assert(!pairFollowerStart(5,4,1.8f));
   p=PairPhase::RestoreArm;phases=0;
   while(pairActive(p)){
     auto s=pairStep(p,g);

@@ -34,8 +34,8 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .speed{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .speed button,#survey,#clearReference{border:1px solid var(--mid);border-radius:10px;background:var(--ink);color:var(--paper);min-height:40px;padding:0 12px}
 .speed button[aria-pressed="true"]{background:var(--mid);border-color:var(--paper)}
-.rail.shared{position:relative}
-.rail.shared>span{position:absolute;inset-block:0;background:var(--accent);border-radius:4px}
+.rail.shared{position:relative;background:#b94a48}
+.rail.shared>span{position:absolute;inset-block:0;background:#499b59;border-radius:4px}
 .nodeMarker{position:absolute;top:35px;z-index:2;transform:translateX(-50%);border-radius:6px;border:1px solid #171D19;background:#D99A50;color:#171D19;font-weight:800;padding:2px 6px;pointer-events:none}
 .nodeMarker.selected{outline:2px solid var(--paper)}
 #sharedSetup p{color:var(--muted);font-size:.82rem;line-height:1.5}
