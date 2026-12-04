@@ -329,7 +329,7 @@ class Firmware {
     snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu; positionDeadbandMm=%.1f\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup(),double(WheelBalance::PositionDeadbandM*1000));header+=line;
     snprintf(line,sizeof(line),"Result: %s; fault=%u; faultMotor=%u; peakGapCm=%.3f; peakSpeedGapKmh=%.3f; startRelativeGapCm=%+.3f; minBatchV=%.3f; peakA=%.3f\n",r->reason,unsigned(r->finalFault),unsigned(r->finalFaultMotor),double(r->peakGapM*100),double(r->peakSpeedGapKmh),double(r->startRelativeGapM*100),double(r->minVoltage),double(r->peakCurrent));header+=line;
     for(unsigned i=0;i<2;++i){snprintf(line,sizeof(line),"M%u: countsPerM=%.4f; ticksPerTurn=%.4f; referenceCps=%.3f; startRaw=%lld; firstTickMs=%ld; firstTickPwm=%.2f%%; peakRPM=%.1f; peakPWM=%.2f%%; sampledPwm99Ms=%lu\n",i+1,double(r->countsPerM[i]),double(r->ticksPerTurn[i]),double(r->referenceCps[i]),(long long)r->startRaw[i],r->firstTickMs[i]==UINT32_MAX?-1L:long(r->firstTickMs[i]),double(r->firstTickPwm[i])*100/1023,double(r->peakRpm[i]),double(r->peakPwm[i]),(unsigned long)r->saturatedMs[i]);header+=line;}
-    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait. SaturationRef: -1=none 0=M1 1=M2. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
+    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait 5=SoftStop. SaturationRef: -1=none 0=M1 1=M2. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
     header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position is encoder-derived, not absolute.\n";
     header+=LastRunTrace::CsvHeader;d["header"]=header;
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
@@ -1110,7 +1110,8 @@ class Firmware {
     }
     if (c.op == Op::Stop) {
       stopBoth(now, "global stop", Op::Stop);
-      lease_.release();
+      if (motionActive(now)) lease_.acquire(client, now);
+      else lease_.release();
       return;
     }
     if (c.op == Op::Timed && linked_) { stopBoth(now, "calibration"); linked_ = false; }
