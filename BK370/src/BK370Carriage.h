@@ -340,10 +340,11 @@ class Firmware {
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
       serviceSharedTrace(now);
       if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
-        if(voltageRecoveryPending_ && runtimeFault_ && local_.status(now).ready && remoteState_.ready &&
-           runtimePairBlock(now,true,true)==nullptr && recoverSharedPair(now)) {
-          voltageRecoveryPending_=false;
-          log("POWER","Voltage recovered: pair recovery sent; new motion command required");
+        // Restore limits only after both nodes are healthy and stationary.
+        if((voltageRecoveryPending_||pairStopRecoveryPending_) &&
+           local_.status(now).ready && remoteState_.ready && recoverSharedPair(now)) {
+          voltageRecoveryPending_=pairStopRecoveryPending_=false;
+          log("SHARED","Recovery sent after power/STOP; new motion command required");
         }
       }
       recordSharedDiagnostics(now);
@@ -1204,10 +1205,16 @@ class Firmware {
     lastSharedFault_=reason;
     if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
       const auto own=local_.status(now);
+      const auto recoverable=[](uint8_t code) {
+        return code==uint8_t(InaFailure::None)||code==uint8_t(InaFailure::LowVoltage)||
+          code==uint8_t(InaFailure::BusInvalid)||code==uint8_t(InaFailure::CurrentInvalid)||
+          code==uint8_t(InaFailure::Stale);
+      };
       voltageRecoveryPending_=!runtimeFault_ && own.fault==MotorFault::None &&
         remoteState_.fault==MotorFault::None && !own.overCurrent && !remoteState_.overCurrent &&
-        ((!strcmp(reason,"K1_POWER") && local_.sharedPower(now).reason==uint8_t(InaFailure::LowVoltage)) ||
-         (!strcmp(reason,"K2_POWER") && remoteSharedPower_.reason==uint8_t(InaFailure::LowVoltage)));
+        ((!strcmp(reason,"K1_POWER") && recoverable(local_.sharedPower(now).reason)) ||
+         (!strcmp(reason,"K2_POWER") && recoverable(remoteSharedPower_.reason)));
+      pairStopRecoveryPending_=false;
     }
     if(sharedTrace_) {
       if(!sharedTrace_->collecting && !startSharedTrace(now))return;
@@ -1276,7 +1283,7 @@ class Firmware {
   }
   bool recoverSharedPair(uint32_t now) {
     if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
-      if(!runtimeShared_||!remoteRuntimeShared_||!runtimeFault_||pairActive(pairPhase_)||
+      if(!runtimeShared_||!remoteRuntimeShared_||(!runtimeFault_&&!pairCorridorActive())||pairActive(pairPhase_)||
           !diagnosticRadioOnline(now)||now-radioAt_>SharedFreshMs||pending_.op!=Op::Idle||
           !local_.pairQuiet(now)||!remotePairQuiet_||local_.pairServoMoving(now)||remotePairServoMoving_||
           local_.status(now).servo||remoteState_.servo)return false;
@@ -1297,6 +1304,12 @@ class Firmware {
     String payload;
     serializeJson(d, payload);
     socket_.broadcastTXT(payload);
+  }
+  void rejectShared(const char* operation,int node,const char* reason) {
+    char message[180];
+    snprintf(message,sizeof(message),"K%d · %s: %s",node,operation,reason?reason:"OK");
+    notifyClient(message);
+    log("SHARED","REJECT K%d %s %s",node,operation,reason?reason:"OK");
   }
   bool sharedInterlockActive() const { return SharedCable || runtimeShared_ || remoteRuntimeShared_; }
   // A single predicate supplies both control decisions and diagnostic reasons.
@@ -1385,6 +1398,12 @@ class Firmware {
   bool runtimePairHealthy(uint32_t now,bool explicitRetry=false) const {
     return runtimePairBlock(now,explicitRetry)==nullptr;
   }
+  const char* sharedTargetBlock(uint32_t now) const {
+    if(pairActive(pairPhase_)||pairCorridorActive())return "PAIR_CORRIDOR";
+    if(const char* reason=runtimePairBlock(now))return reason;
+    if(pending_.op!=Op::Idle)return "COMMAND_ACK";
+    return nullptr;
+  }
   static const char* diagReason(const char* reason) {return reason?reason:"OK";}
   static bool statusStill(const Status& s) {
     return s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&
@@ -1459,16 +1478,23 @@ class Firmware {
       result=std::min(result,pairFollowCap(i,remoteState_.position-own.position));
     return result;
   }
-  bool pairStartAllowed(uint32_t now,bool alignment=false) const {
+  const char* pairStartBlock(uint32_t now) const {
     if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) {
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
       const auto own=local_.status(now);
-      return g.valid() && !pairActive(pairPhase_) && pending_.op==Op::Idle &&
-        runtimePairBlock(now,false,true)==nullptr && local_.pairQuiet(now) && remotePairQuiet_ &&
-        !own.servo && !remoteState_.servo && !local_.pairServoMoving(now) && !remotePairServoMoving_ &&
-        pairGapSafe(remoteState_.wheelPosition[0]-own.wheelPosition[1],0,0);
+      if(!g.valid())return "PAIR_TRACK_GEOMETRY";
+      if(pairActive(pairPhase_))return "PAIR_ACTIVE";
+      if(pending_.op!=Op::Idle)return "COMMAND_ACK";
+      if(const char* reason=runtimePairBlock(now,false,true))return reason;
+      if(own.servo||remoteState_.servo||local_.pairServoMoving(now)||remotePairServoMoving_)return "SERVO_ACTIVE";
+      if(!local_.pairQuiet(now)||!remotePairQuiet_)return "WAIT_QUIET";
+      if(!pairGapSafe(remoteState_.wheelPosition[0]-own.wheelPosition[1],0,0))return "PAIR_GAP";
+      return nullptr;
     }
-    return false;
+    return "PROFILE";
+  }
+  bool pairStartAllowed(uint32_t now,bool /*alignment*/=false) const {
+    return pairStartBlock(now)==nullptr;
   }
   void setPairPhase(PairPhase p,uint32_t now) {
     pairPhase_=p;pairIssued_=false;pairAt_=now;pairAckAt_=0;pairAcked_=false;
@@ -1587,7 +1613,7 @@ class Firmware {
     Command config;config.op=Op::SharedSetup;config.value=enabled?1:0;
     config.metres=length;config.direction=-1;
     if (!local_.execute(config,now)) return false;
-    voltageRecoveryPending_=false;
+    voltageRecoveryPending_=pairStopRecoveryPending_=false;
     alignAfterSetup_=enabled&&align&&!runtimeShared_;
     runtimeShared_=enabled;
     runtimeFault_=true; // Cleared only by matching remote acknowledgement.
@@ -1652,7 +1678,10 @@ class Firmware {
       sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
     }
     if(calJogNode_) {calJogNode_=0;calJogDir_=0;calJogSettling_=true;op=Op::Abort;}
-    if (pairActive(pairPhase_)) {pairPhase_=PairPhase::Fault;op=Op::Abort;}
+    if (pairActive(pairPhase_)) {
+      pairStopRecoveryPending_=!strcmp(reason,"pair stopped by operator");
+      runtimeFault_=true;pairPhase_=PairPhase::Fault;op=Op::Abort;
+    }
     surveying_ = false;
     parking_ = false;
     armParking(false);
@@ -1783,13 +1812,14 @@ class Firmware {
       return;
     }
     if (!strcmp(type,"shared_pair")) {
-      if(!beginPair(now))notifyClient("Парна робота недоступна. Потрібні обидві справні, відкалібровані й нерухомі каретки.");
+      if(!beginPair(now))rejectShared("Парна робота",selected,diagReason(pairStartBlock(now)));
       else lease_.acquire(client,now,false);
       return;
     }
     if(pairCorridorActive() && strcmp(type,"stop") && strcmp(type,"brake") &&
         strcmp(type,"battery_reset") && strcmp(type,"link")) {
-      notifyClient("Спочатку поверніть каретки у власні зони через звичайний режим або повторіть парну роботу.");
+      if(!strcmp(type,"jog") && !strcmp(d["direction"]|"","stop"))return;
+      rejectShared("Команда",selected,"PAIR_CORRIDOR");
       return;
     }
     if ((runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup) &&
@@ -1886,7 +1916,9 @@ class Firmware {
     }
     else if (!strcmp(type, "target")) {
       c.op = Op::Target;
-      if (!d["position"].is<float>()) return;
+      if (!d["position"].is<float>() && !d["position"].is<int>()) {
+        rejectShared("Ціль",selected,"INVALID_TARGET");return;
+      }
       c.metres = d["position"].as<float>();
       const float railLimit = (selected == 1 ? local_.trackLength() : trackLengthM_[1]) * 0.5f;
       if (!sharedInterlockActive() && (!isfinite(c.metres) || fabsf(c.metres) > railLimit + RailCommandToleranceM)) return;
@@ -1942,7 +1974,13 @@ class Firmware {
     }
 
     if(c.op==Op::Stop && !SharedCable && !MixedGan) {
-      // A paired scenario is handled above; ordinary STOP is addressed to the selected node.
+      // Linked STOP addresses both nodes.
+      if(linked_) {
+        stopBoth(now,"synchronized stop");
+        lease_.release();
+        notifyClient("СТОП: обидві каретки.");
+        return;
+      }
       if(calJogNode_==selected) {
         calJogNode_=0;calJogDir_=0;calJogSettling_=true;
       }
@@ -1981,7 +2019,7 @@ class Firmware {
       if(const char* reason=sharedJogBlock(now,selected,c.direction)) {
         log("SHARED","JOG REJECT K%d dir=%d %s",selected,int(c.direction),reason);
         if(calJogNode_)stopBoth(now,"calibration jog interlock");
-        notifyClient("Ручний рух: потрібні свіжа телеметрія, нерухома друга каретка та безпечний проміжок.");return;
+        rejectShared("Ручний рух",selected,reason);return;
       }
       calJogNode_=selected;calJogDir_=c.direction;calJogAt_=now;
       c.value=1;c.speed=5;
@@ -1999,15 +2037,22 @@ class Firmware {
     if (runtimeShared_) {
       const bool moves=c.op==Op::Start || c.op==Op::Program || c.op==Op::Target ||
         (c.op==Op::Servo && c.direction);
-      if (c.op==Op::Timed || c.op==Op::Survey ||
-          (moves && !runtimePairHealthy(now))) {
-        notifyClient("Спільний трос: потрібні обидві підтверджені мітки, безпечна відстань і свіжий зв’язок.");return;
+      if (c.op==Op::Timed||c.op==Op::Survey) {
+        rejectShared("Рух",selected,"SHARED_UNSUPPORTED");return;
+      }
+      if(moves) {
+        const char* reason=c.op==Op::Target?sharedTargetBlock(now):runtimePairBlock(now);
+        if(reason){rejectShared("Рух",selected,reason);return;}
+        if(pending_.op!=Op::Idle){rejectShared("Рух",selected,"COMMAND_ACK");return;}
       }
       if (c.op==Op::Target) {
         const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
-        if (!g.contains(selected==1?-1:1,c.metres)) {
-          notifyClient("Ціль за межами зони цієї каретки.");return;
+        const int side=selected==1?-1:1;
+        if(!g.valid()||!std::isfinite(c.metres)||c.metres<g.low(side)-.001f||c.metres>g.high(side)+.001f) {
+          rejectShared("Ціль",selected,"ZONE_LIMIT");return;
         }
+        c.metres=std::clamp(c.metres,g.low(side),g.high(side));
+        log("SHARED","TARGET K%d %.3f m linked=%d",selected,double(c.metres),linked_);
       }
       // Linked START uses the selected program for both carriages.
       if (linked_ && c.op==Op::Start) {c.op=Op::Program;c.value=current.program;}
@@ -2242,7 +2287,11 @@ class Firmware {
     d["sharedMode"] = runtimeShared_;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
-    d["sharedRecoveryAvailable"]=runtimeShared_ && runtimeFault_ && !pairActive(pairPhase_);
+    d["sharedRecoveryAvailable"]=runtimeShared_ && (runtimeFault_||pairCorridorActive()) && !pairActive(pairPhase_);
+    d["sharedTargetBlock"]=diagReason(sharedTargetBlock(now));
+    d["sharedPairBlock"]=diagReason(pairStartBlock(now));
+    d["sharedUnderlyingBlock"]=diagReason(runtimePairBlock(now,true));
+    d["sharedMotionPending"]=runtimeShared_&&(pending_.op==Op::Target||pending_.op==Op::Start||pending_.op==Op::Program||pending_.op==Op::Jog);
     d["lastSharedFault"]=lastSharedFault_;
     d["sharedBlock"]=diagReason(runtimePairBlock(now));
     d["sharedLeftBlock1"]=diagReason(sharedJogBlock(now,1,-1,calJogNode_==1));
@@ -2351,7 +2400,7 @@ class Firmware {
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
-  bool voltageRecoveryPending_=false;
+  bool voltageRecoveryPending_=false,pairStopRecoveryPending_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
   PairPhase pairPhase_=PairPhase::Idle;
   bool alignAfterSetup_=false;
