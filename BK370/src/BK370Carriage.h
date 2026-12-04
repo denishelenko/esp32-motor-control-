@@ -1078,7 +1078,11 @@ class Firmware {
     auto lines=d["lines"].to<JsonArray>();
     for(unsigned i=0;i<24;++i) {
       const char* line=nullptr;const uint32_t next=eventLog.next(cursor,line);
-      if(!next)break;lines.add(line);cursor=next;
+      if (!next) {
+        break;
+      }
+      lines.add(line);
+      cursor = next;
     }
     d["cursor"]=cursor;d["pending"]=cursor<eventLog.latest();
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
