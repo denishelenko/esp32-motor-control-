@@ -140,7 +140,7 @@ class Firmware {
         // Read-only diagnostics remain available during battery lock.
         const String uri=server.uri();
         if(server.method()==HTTP_GET && (uri=="/battery/status" || uri=="/logs2" ||
-            uri=="/logs2/meta" || uri=="/logs2/data")) return next();
+            uri=="/logs2/meta" || uri=="/logs2/data" || uri=="/logs" || uri=="/logs/events")) return next();
         if(server.method()==HTTP_POST && uri=="/battery/restart")return next();
         serveBatteryPage();return true;
       }
@@ -159,6 +159,14 @@ class Firmware {
     server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
     server_.on("/logs2/data", HTTP_GET, [this] { serveRunData(); });
     if constexpr (Role == 2) {
+      server_.on("/logs", HTTP_GET, [this] {
+        String html(LOG_HTML);
+        html.replace("Журнал BK370","Журнал BK370 · K2");
+        html.replace("<a href=\"/\">Керування</a>","<a href=\"/logs2\">Останній запуск K2</a> · <a href=\"/battery/status\">Живлення</a>");
+        server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/html; charset=utf-8",html);
+      });
+      server_.on("/logs/events",HTTP_GET,[this]{serveEventLog();});
+      server_.on("/logs/network",HTTP_GET,[this]{serveNetworkHistory();});
       server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
       server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
     }
@@ -166,7 +174,7 @@ class Firmware {
 #ifndef BK_MIXED_GAN
       server_.on("/", HTTP_GET, [this] {
         if (criticalStandby_) { serveBatteryPage(); return; }
-        server_.send(200, "text/html; charset=utf-8", "<meta charset='utf-8'><a href='/logs2'>Останній запуск</a> · <a href='/network'>Мережа</a>");
+        server_.send(200, "text/html; charset=utf-8", "<meta charset='utf-8'><a href='/logs'>Журнал K2</a> · <a href='/logs2'>Останній запуск</a> · <a href='/battery/status'>Живлення</a> · <a href='/network'>Мережа</a>");
       });
 #endif
       if constexpr (!HomeWifi && !MixedGan) server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
@@ -261,13 +269,17 @@ class Firmware {
       else local_.tick(now,permit,local_.pairCorridor()?remotePairCap_:INFINITY,
           runtimeShared_ && online && remoteArmed_);
       recordSharedDiagnostics(now);
+      if constexpr(!MixedGan) {
+        if(now-pwmAt_>=100 || !pwmHistory_.end()) {pwmAt_=now;recordPwm(1,local_.status(now),now);}
+        if constexpr(UseIna226) recordPower(1,local_.status(now),now);
+      }
       if (enterCriticalStandby(now)) return;
       if (now - sentAt_ >= 80) sendStatus(now);
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
       // No bulk HTTP while this carriage is moving.
       const auto runState=local_.status(now);
       if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1] &&
-          (!runtimeShared_ || (remoteHttpSafe_ && online && now-radioAt_<=SharedFreshMs && local_.pairQuiet(now)))) {
+          (!runtimeShared_ || (local_.pairQuiet(now) && (!online || (remoteHttpSafe_ && now-radioAt_<=SharedFreshMs))))) {
         const uint32_t at=millis();
         server_.handleClient();
         networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
@@ -327,6 +339,13 @@ class Firmware {
       else local_.tick(now,permit,local_.pairCorridor()?pairSpeedCap(0,now):INFINITY,runtimeShared_);
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
       serviceSharedTrace(now);
+      if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+        if(voltageRecoveryPending_ && runtimeFault_ && local_.status(now).ready && remoteState_.ready &&
+           runtimePairBlock(now,true,true)==nullptr && recoverSharedPair(now)) {
+          voltageRecoveryPending_=false;
+          log("POWER","Voltage recovered: pair recovery sent; new motion command required");
+        }
+      }
       recordSharedDiagnostics(now);
       if (enterCriticalStandby(now)) return;
       if (now - pwmAt_ >= 100 || !pwmHistory_.end()) {
@@ -358,7 +377,7 @@ class Firmware {
       if (!motionActive(now)) lease_.release();
       if (now - broadcastAt_ >= 200) broadcast(now);
     }
-    if constexpr (Role != 2) sampleNetwork(now, online && remoteHandshake_);
+    if constexpr (Role!=2 || !MixedGan) sampleNetwork(now, online && (Role==2 ? remoteArmed_ : remoteHandshake_));
     if constexpr (Role != 0) {
       const bool radioOnline = diagnosticRadioOnline(now);
       if (diagnosticWasOnline_ && !radioOnline) ++radioDisconnects_;
@@ -909,7 +928,7 @@ class Firmware {
     uint8_t carriage;
     bool averageValid;
   };
-  static constexpr uint32_t PowerCapacity = 1280;  // At least 60 s at 10 Hz from each carriage.
+  static constexpr uint32_t PowerCapacity = Role==2?(MixedGan?1:640):1280;  // At least 60 s at 10 Hz from each carriage.
 
   void recordPower(uint8_t index, const Status &s, uint32_t now) {
     if (!s.hasIna226 || s.inaPeaks.sequence == powerSeq_[index]) return;
@@ -920,7 +939,7 @@ class Firmware {
   }
 
   void serializePower(JsonDocument &result, bool sameBoot) {
-    const uint8_t sources = (UseIna226 ? 1 : 0) | (Role == 1 && remoteState_.hasIna226 ? 2 : 0);
+    const uint8_t sources = (UseIna226 ? (Role==2 ? 2 : 1) : 0) | (Role == 1 && remoteState_.hasIna226 ? 2 : 0);
     result["inaSources"] = sources;
     if (!sources) return;
     auto rows = result["power"].to<JsonArray>();
@@ -985,7 +1004,7 @@ class Firmware {
   }
 
   void serializePwm(JsonDocument &result, bool sameBoot) {
-    result["pwmSources"] = 1 | (Role == 1 && remoteBoot_ ? 2 : 0);
+    result["pwmSources"] = (Role==2 ? 2 : 1) | (Role == 1 && remoteBoot_ ? 2 : 0);
     auto rows = result["pwm"].to<JsonArray>();
     const uint32_t requested = sameBoot ? strtoul(server_.arg("pwmAfter").c_str(), nullptr, 10) : 0;
     uint32_t cursor = pwmHistory_.resume(requested);
@@ -1015,9 +1034,9 @@ class Firmware {
     const bool wifiUp = HomeWifi ? WiFi.status() == WL_CONNECTED : (WiFi.getMode() & WIFI_AP) != 0;
     const auto &n = networkDiag_;
     NetworkPoint point{now,n.disconnects.load(),n.gotIp.load(),n.wsOpened,n.wsClosed,n.leaseTimeouts,n.reason.load(),n.maxLoopGap,n.maxBroadcastGap,ESP.getFreeHeap(),
-      Role == 1 && remoteBoot_ ? now-radioAt_ : UINT32_MAX,
-      int16_t(HomeWifi && wifiUp ? WiFi.RSSI() : -127),int16_t(Role == 1 && radioOnline ? remoteRssi_ : -127),
-      uint16_t(socket_.connectedClients()),uint8_t(wifiUp),uint8_t(Role == 1 && radioOnline)};
+      Role != 0 && remoteBoot_ ? now-radioAt_ : UINT32_MAX,
+      int16_t(HomeWifi && wifiUp ? WiFi.RSSI() : -127),int16_t(Role != 0 && radioOnline ? remoteRssi_ : -127),
+      uint16_t(Role==2?0:socket_.connectedClients()),uint8_t(wifiUp),uint8_t(Role != 0 && radioOnline)};
     networkHistory_.push(point);
   }
   void serializeNetworkHistory(JsonObject d, uint32_t requestedBoot, uint32_t requestedAfter) {
@@ -1025,7 +1044,7 @@ class Firmware {
     const uint32_t first = networkHistory_.begin(), end = networkHistory_.end();
     const bool truncated = after < first || after > end;
     if (truncated) after = first;
-    d["boot"] = boot_; d["truncated"] = truncated; d["mode"] = HomeWifi ? "STA" : "AP"; d["radio"] = Role == 1;
+    d["boot"] = boot_; d["truncated"] = truncated; d["mode"] = HomeWifi ? "STA" : "AP"; d["radio"] = Role != 0;
     auto rows = d["rows"].to<JsonArray>();
     for (unsigned count=0; after<end && count<20; ++count,++after) {
       const auto &p = networkHistory_.at(after); auto r=rows.add<JsonArray>();
@@ -1183,6 +1202,13 @@ class Firmware {
   }
   void captureSharedFailure(uint32_t now,const char* reason) {
     lastSharedFault_=reason;
+    if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+      const auto own=local_.status(now);
+      voltageRecoveryPending_=!runtimeFault_ && own.fault==MotorFault::None &&
+        remoteState_.fault==MotorFault::None && !own.overCurrent && !remoteState_.overCurrent &&
+        ((!strcmp(reason,"K1_POWER") && local_.sharedPower(now).reason==uint8_t(InaFailure::LowVoltage)) ||
+         (!strcmp(reason,"K2_POWER") && remoteSharedPower_.reason==uint8_t(InaFailure::LowVoltage)));
+    }
     if(sharedTrace_) {
       if(!sharedTrace_->collecting && !startSharedTrace(now))return;
       traceFaultPending_=true;
@@ -1294,6 +1320,8 @@ class Firmware {
     const auto own=local_.status(now);
     const auto& moving=node==1?own:remoteState_;
     const auto& other=node==1?remoteState_:own;
+    if(own.fault!=MotorFault::None)return "K1_MOTOR_FAULT";
+    if(remoteState_.fault!=MotorFault::None)return "K2_MOTOR_FAULT";
     if(!own.powered)return "K1_POWER";
     if(!remoteState_.powered)return "K2_POWER";
     if(!own.ready)return "K1_NOT_READY";
@@ -1558,6 +1586,7 @@ class Firmware {
     Command config;config.op=Op::SharedSetup;config.value=enabled?1:0;
     config.metres=length;config.direction=-1;
     if (!local_.execute(config,now)) return false;
+    voltageRecoveryPending_=false;
     alignAfterSetup_=enabled&&align&&!runtimeShared_;
     runtimeShared_=enabled;
     runtimeFault_=true; // Cleared only by matching remote acknowledgement.
@@ -2303,7 +2332,7 @@ class Firmware {
   Carriage<UseIna226> local_;
 #endif
   NetworkDiagnostics networkDiag_;
-  NetworkHistory<Role == 2 ? 1 : 600> networkHistory_;
+  NetworkHistory<Role==2?(MixedGan?1:300):600> networkHistory_;
   uint32_t networkSampleAt_ = 0;
   WebServer server_{80};
   WebSocketsServer socket_{81};
@@ -2321,6 +2350,7 @@ class Firmware {
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
+  bool voltageRecoveryPending_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
   PairPhase pairPhase_=PairPhase::Idle;
   bool alignAfterSetup_=false;
@@ -2345,9 +2375,9 @@ class Firmware {
   uint32_t parkIdleAt_ = 0;
   uint32_t remoteLogSequence_ = 0, acknowledgedLogSequence_ = 0;
   float trackLengthM_[2] = {2 * TrackHalfLengthM, 2 * TrackHalfLengthM};
-  PowerPoint powerHistory_[Role == 2 ? 1 : PowerCapacity]{};
+  PowerPoint powerHistory_[PowerCapacity]{};
   uint32_t powerEnd_ = 0;
-  PwmHistory<Role == 2 ? 1 : 1600> pwmHistory_;
+  PwmHistory<Role==2?(MixedGan?1:800):1600> pwmHistory_;
   RunSummary runs_[2];
   uint32_t pwmAt_ = 0;
   uint16_t powerSeq_[2]{};

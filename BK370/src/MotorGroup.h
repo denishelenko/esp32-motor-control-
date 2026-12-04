@@ -627,7 +627,7 @@ class MotorGroup {
       }
     }
     if (now - lastPowered_ < 100) return;
-    if (now - lastUpdate_ < 10) return;
+    if (now - lastUpdate_ < 20) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
     const float targetMps=computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,speedCapMps);
@@ -712,7 +712,7 @@ class MotorGroup {
                            uint32_t now,float& progressDifference,float speedCapMps,bool stopping=false) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
-    const bool slowShared=runtimeShared_ && std::isfinite(speedCapMps) && speedCapMps<=.60f;
+    const bool slowShared=std::isfinite(speedCapMps) && speedCapMps<=.60f;
     if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.80f);
     if(controlSeconds>0)for(unsigned i=0;i<2;++i)
       sharedFilteredMps_[i]+=controlSeconds/(.08f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
@@ -737,15 +737,17 @@ class MotorGroup {
     if (controlSeconds>0)
       sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
                    wheelBalance_.trim(0),wheelBalance_.trim(1));
+    const float rawMax=std::max(fabsf(wheelMps(0)),fabsf(wheelMps(1)));
+    // Taper both drives before the hard speed limit.
+    const float capScale=std::isfinite(speedCapMps) ?
+      (speedCapMps>0 ? std::clamp((speedCapMps-rawMax)/(speedCapMps*.20f),0.f,1.f) : 0.f) : 1.f;
     for (unsigned i = 0; i < 2; ++i) {
-      // Adjust the leading wheel target; both PI loops retain independent correction.
-      if (fabsf(wheelMps(i)) >= speedCapMps) {
-        // Keep the hard cap without repeatedly resetting PI.
-        if(!slowShared || speedCapMps<=0)integral_[i]=0;
+      if(capScale<=0.f) {
+        if(speedCapMps<=0)integral_[i]=0;
         else if(integral_[i]>0)integral_[i]*=.90f;
         effectiveTargetKmh_[i]=0;
-        write(i, 0, now);
-        if (faulted()) { stop(now, "motor PWM error"); return false; }
+        write(i,0,now);
+        if(faulted()) {stop(now,"motor PWM error");return false;}
         continue;
       }
       const float correction=wheelBalance_.controlTrim(i);
@@ -754,8 +756,11 @@ class MotorGroup {
       const float reachable=wheelBalance_.reachableTarget(i,targetMps);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
+      const float oldIntegral=integral_[i];
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
           correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction);
+      if(capScale<1.f)integral_[i]=std::min(integral_[i],oldIntegral);
+      duty*=capScale;
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
