@@ -54,8 +54,10 @@ constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f
 constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
-constexpr uint16_t EmptyMv = 9000, FullMv = 12400;
-constexpr uint16_t CutoffMv = EmptyMv, LowBatteryMv = 10000, RecoveryMv = 10200;
+constexpr uint16_t EmptyMv = 9600, FullMv = 12400;
+constexpr uint16_t CutoffMv = 10000, LowBatteryMv = 10000, RecoveryMv = 10200;
+constexpr uint16_t ShutdownMv = 9600;
+static_assert(ShutdownMv < CutoffMv && CutoffMv <= RecoveryMv, "Battery thresholds must be ordered");
 constexpr uint32_t BatteryRecoveryMs = 2000;
 constexpr float LowBatteryMaxKmh = 5.f;
 constexpr uint8_t Channel = 6;

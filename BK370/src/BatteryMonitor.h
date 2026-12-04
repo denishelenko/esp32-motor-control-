@@ -32,6 +32,8 @@ class BatteryMonitor {
   uint16_t recoveryMv() const { return RecoveryMv; }
   bool batteryLow() const { return batteryLow_; }
   bool batteryCritical() const { return voltageLocked_; }
+  bool batteryShutdown() const { return shutdownRequested_; }
+  void reduceSampling() { reducedSampling_.store(true, std::memory_order_release); }
   uint16_t millivolts = 0;
   bool valid = false, locked = false, currentValid = false, overCurrent = false;
   float amps = 0, tripAmps = 0;
@@ -146,6 +148,9 @@ class BatteryMonitor {
   bool ready(uint32_t now) const { return allowed(now) && lowSamples_ == 0; }
  private:
   void updateBatteryVoltage(uint32_t now, uint16_t minMv) {
+    if (minMv <= ShutdownMv) shutdownRequested_ = true;
+    // Do not re-enable motion after a voltage rebound.
+    if (voltageLocked_) return;
     if (minMv <= LowBatteryMv) batteryLow_ = true;
     if (minMv <= CutoffMv) {
       if (lowSamples_ < UINT8_MAX) ++lowSamples_;
@@ -169,11 +174,7 @@ class BatteryMonitor {
     }
     if (now - voltageRecoveryAt_ < BatteryRecoveryMs) return;
     batteryLow_ = voltageRecoveryActive_ = false;
-    if (!voltageLocked_) return;
-    voltageLocked_ = false;
-    voltageTripMv_ = 0;
-    locked = overCurrent || currentTrip_.load(std::memory_order_acquire);
-    log("POWER", "Battery voltage recovered; new command required");
+    log("POWER", "Low battery warning cleared");
   }
   struct Batch {
     float sum = 0, peak = 0;
@@ -190,9 +191,9 @@ class BatteryMonitor {
     // INA226 CONFIG: one sample, 588 us bus + 588 us shunt, continuous.
     constexpr uint16_t config = 0x40DF;
     while (!writeRegister(0, config)) vTaskDelay(pdMS_TO_TICKS(500));
-    constexpr TickType_t period = pdMS_TO_TICKS(2) ? pdMS_TO_TICKS(2) : 1;
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
+      const TickType_t period = reducedSampling_.load(std::memory_order_acquire) ? pdMS_TO_TICKS(50) : (pdMS_TO_TICKS(2) ? pdMS_TO_TICKS(2) : 1);
       if (xTaskDelayUntil(&wake, period) == pdFALSE) wake = xTaskGetTickCount();
       uint16_t shunt = 0, bus = 0;
       const bool busValid = readRegister(2, bus) && bus >= 4000 && bus <= 12000;
@@ -272,6 +273,8 @@ class BatteryMonitor {
   bool recoveryStarted_ = false;
   uint8_t lowSamples_ = 0;
   bool voltageLocked_ = false, batteryLow_ = false, voltageRecoveryActive_ = false;
+  bool shutdownRequested_ = false;
+  std::atomic<bool> reducedSampling_{false};
   uint32_t voltageRecoveryAt_ = 0;
   uint16_t voltageTripMv_=0, minimumBatchMv_=0;
   std::atomic<bool> currentTrip_{false};

@@ -508,7 +508,7 @@ function connect(){
  let receivedState=false;
  socket.onmessage=e=>{
   if(socket!==ws)return;
-  try{const s=JSON.parse(e.data);if(s.type==="state"){const first=!receivedState;receivedState=true;setState(s);if(first&&socket.readyState===1)socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));}if(s.type==="notice")$("notice").textContent=s.message}catch(_){}
+  try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;receivedState=true;setState(s);if(first&&socket.readyState===1)socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));}if(s.type==="notice")$("notice").textContent=s.message}catch(_){}
  };
  socket.onclose=e=>disconnect(socket,"WebSocket закрито · код "+(e?.code??"—"));
  socket.onerror=()=>disconnect(socket,"Помилка WebSocket");

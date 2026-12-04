@@ -9,6 +9,8 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <esp_system.h>
+#include <esp_sleep.h>
+#include <driver/gpio.h>
 #include "Motion.h"
 #include "WebUi.h"
 #include "LogPage.h"
@@ -78,6 +80,9 @@ class Firmware {
     eventLog.begin(Role == 2 ? 2 : 1);
     log("BOOT", "role=%d Wi-Fi=%s INA226=%s serial=115200", Role, HomeWifi ? "STA" : "AP", UseIna226 ? "on" : "off");
     log("BOOT", "reset reason=%d", int(esp_reset_reason()));
+#ifndef BK_MIXED_GAN
+    releaseSleepOutputs();
+#endif
     local_.begin(SharedCable && Role != 0 ? (Role == 1 ? -1 : 1) : 0, Role == 2);
     boot_ = esp_random() | 1U;
     deviceName_ = loadDeviceName(Role == 2 ? RemoteHostName : SiteHostName);
@@ -121,6 +126,12 @@ class Firmware {
       }
     }
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+#ifndef BK_MIXED_GAN
+    server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
+      if (criticalStandby_) { serveBatteryPage(); return; }
+      next();
+    });
+#endif
     server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
     server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
     server_.on("/logs2/data", HTTP_GET, [this] { serveRunData(); });
@@ -129,6 +140,12 @@ class Firmware {
       server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
     }
     if constexpr (Role == 2) {
+#ifndef BK_MIXED_GAN
+      server_.on("/", HTTP_GET, [this] {
+        if (criticalStandby_) { serveBatteryPage(); return; }
+        server_.send(200, "text/html; charset=utf-8", "<meta charset='utf-8'><a href='/logs2'>Останній запуск</a> · <a href='/network'>Мережа</a>");
+      });
+#endif
       if constexpr (!HomeWifi && !MixedGan) server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
         wakeApStandby(millis()); return next();
       });
@@ -182,6 +199,11 @@ class Firmware {
   }
 
   void tick() {
+#ifndef BK_MIXED_GAN
+    if constexpr (UseIna226 && InaMeasuresBatteryFeed) {
+      if (criticalStandby_) { tickCriticalStandby(); return; }
+    }
+#endif
     networkDiag_.tick(millis());
     if constexpr (HomeWifi) serviceHomeWifi();
     if (otaReady_) ArduinoOTA.handle();
@@ -204,6 +226,7 @@ class Firmware {
     if constexpr (Role == 2) {
       if (!online) remoteArmed_ = false;
       local_.tick(now, online && remoteArmed_ && (!SharedCable || pairPermit_));
+      if (enterCriticalStandby(now)) return;
       if (now - sentAt_ >= 80) sendStatus(now);
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
       // No bulk HTTP while this carriage is moving.
@@ -240,6 +263,7 @@ class Firmware {
       }
       const bool permit = !SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered);
       local_.tick(now, permit);
+      if (enterCriticalStandby(now)) return;
       if (now - pwmAt_ >= 100 || !pwmHistory_.end()) {
         pwmAt_ = now;
         recordPwm(0, local_.status(now), now);
@@ -345,7 +369,114 @@ class Firmware {
     server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
   }
 #endif
+  bool enterCriticalStandby(uint32_t now) {
+#ifndef BK_MIXED_GAN
+    if constexpr (UseIna226 && InaMeasuresBatteryFeed) {
+      if (!(local_.status(now).inaPeaks.flags & InaBatteryCritical)) return false;
+      criticalStandby_ = true;
+      criticalAt_ = now;
+      if constexpr (Role == 2) {
+        local_.stop(now, "critical battery standby");
+        remoteArmed_ = false;
+      } else {
+        stopBoth(now, "critical battery standby");
+        lease_.release();
+        linked_ = false;
+      }
+      local_.enterBatteryStandby();
+      if (otaReady_) { ArduinoOTA.end(); otaReady_ = false; }
+      if constexpr (HomeWifi) WiFi.setSleep(true);
+      if (getCpuFrequencyMhz() > 80 && !setCpuFrequencyMhz(80))
+        log("POWER", "Critical standby: CPU clock unchanged");
+      log("POWER", "Battery standby: drives and LEDs off; replace battery");
+      if constexpr (Role == 2) sendStatus(now);
+      else {
+        String notice = "{\"type\":\"battery_standby\"}";
+        socket_.broadcastTXT(notice);
+      }
+      return true;
+    }
+#endif
+    return false;
+  }
+#ifndef BK_MIXED_GAN
+  void serveBatteryPage() {
+    const auto status = local_.status(millis());
+    String html = "<!doctype html><html lang='uk'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Замініть батарею</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#171D19;color:#F2EDE3;font:16px system-ui;text-align:center}section{padding:24px}h1{font-size:clamp(28px,6vw,48px);margin:12px 0}strong{font-size:28px;color:#D99A50}p{color:#BAC2B2}</style><section><svg width='64' height='38' viewBox='0 0 64 38' fill='none' stroke='#D99A50' stroke-width='3'><rect x='2' y='3' width='54' height='32' rx='5'/><path d='M57 13h5v12h-5M29 10v12M29 26v2'/></svg><h1>Замініть батарею</h1>";
+    if (status.mv) { html += "<strong>"; html += String(status.mv/1000.f, 2); html += " В</strong>"; }
+    html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після заміни батареї перезапустіть каретку.</p></section></html>";
+    server_.sendHeader("Cache-Control", "no-store");
+    server_.send(200, "text/html; charset=utf-8", html);
+  }
+  template<class Fn> static void eachSleepOutput(Fn fn) {
+    const auto &motors = motorSettingsFor(Role == 2);
+    for (const auto &motor : motors) { fn(motor.pwmA); fn(motor.pwmB); }
+    for (uint8_t pin : {ServoPin, StrobePin, GreenPin, RedPin}) fn(pin);
+  }
+  void releaseSleepOutputs() {
+    // Configure LOW before releasing any previous hold.
+    eachSleepOutput([](uint8_t pin) {
+      const auto gpio = static_cast<gpio_num_t>(pin);
+      gpio_set_level(gpio, 0); gpio_set_direction(gpio, GPIO_MODE_OUTPUT); gpio_hold_dis(gpio);
+    });
+    gpio_deep_sleep_hold_dis();
+  }
+  void enterBatteryDeepSleep(uint32_t now) {
+    local_.stop(now, "battery shutdown");
+    bool held = true;
+    const auto &motors = motorSettingsFor(Role == 2);
+    for (const auto &motor : motors) { ledcDetach(motor.pwmA); ledcDetach(motor.pwmB); }
+    eachSleepOutput([&held](uint8_t pin) {
+      const auto gpio = static_cast<gpio_num_t>(pin);
+      const bool levelOk = gpio_set_level(gpio, 0) == ESP_OK;
+      const bool directionOk = gpio_set_direction(gpio, GPIO_MODE_OUTPUT) == ESP_OK;
+      const bool holdOk = gpio_hold_en(gpio) == ESP_OK;
+      held &= levelOk && directionOk && holdOk;
+    });
+    if constexpr (Role != 0) { if (radioReady_) esp_now_deinit(); radioReady_ = false; }
+    MDNS.end();
+    WiFi.mode(WIFI_OFF);
+    if (!held) {
+      // Stay locked with the radio off if a safe hold cannot be established.
+      shutdownFallback_ = true;
+      log("POWER", "GPIO hold failed; manual power-off required");
+      return;
+    }
+    gpio_deep_sleep_hold_en();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    log("POWER", "Battery shutdown: deep sleep until external reset");
+    esp_deep_sleep_start();
+  }
+  void tickCriticalStandby() {
+    if (shutdownFallback_) { delay(100); return; }
+    const uint32_t now = millis();
+    local_.tick(now, false);
+    if (local_.batteryShutdown() && now - criticalAt_ >= 650U) {
+      enterBatteryDeepSleep(now); return;
+    }
+    if constexpr (HomeWifi) serviceHomeWifi();
+    if constexpr (Role == 2) {
+      // Report the locked state to Main; never permit motion.
+      if (networkReady()) receiveRadio(now);
+      if (now - sentAt_ >= 200U) sendStatus(now);
+    } else {
+      // Main issued an abort on entry; absent commands also trip the remote watchdog.
+      if constexpr (Role == 1) {
+        if (radioReady_ && now - criticalAt_ >= 650U) { esp_now_deinit(); radioReady_ = false; }
+      }
+      socket_.loop();
+      if (socket_.connectedClients() && now - criticalNoticeAt_ >= 500U) {
+        criticalNoticeAt_ = now;
+        String notice = "{\"type\":\"battery_standby\"}";
+        socket_.broadcastTXT(notice);
+      }
+    }
+    server_.handleClient();
+    delay(10);
+  }
+#endif
   void wakeApStandby(uint32_t now) {
+    if (criticalStandby_) return;
     lastApUseAt_ = now;
     if (!apStandby_) return;
     apStandby_ = false;
@@ -425,6 +556,7 @@ class Firmware {
     if (OtaPassword[0]) MDNS.enableArduino(3232, true);
   }
   void startOta() {
+    if (criticalStandby_) return;
     if (!OtaPassword[0]) {
       log("OTA", "disabled: set MC_OTA_PASSWORD in the firmware configuration; flash once over USB");
       return;
@@ -929,6 +1061,7 @@ class Firmware {
     if (deserializeJson(d, data, length)) return;
     const char *type = d["type"] | "";
     const uint32_t now = millis();
+    if (criticalStandby_) return;
     if (!strcmp(type, "emergency_stop")) {
       stopBoth(now,"emergency stop from browser"); lease_.release();
       notifyClient("Аварійна зупинка з браузера."); return;
@@ -1432,6 +1565,8 @@ class Firmware {
   String deviceName_;
   bool otaReady_ = false;
   bool apStandbyEnabled_ = false, apStandby_ = false;
+  bool criticalStandby_ = false, shutdownFallback_ = false;
+  uint32_t criticalAt_ = 0, criticalNoticeAt_ = 0;
   uint32_t activeCpuMHz_ = 0, lastApUseAt_ = 0, apStandbyCheckAt_ = 0;
 };
 

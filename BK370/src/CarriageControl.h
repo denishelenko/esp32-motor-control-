@@ -169,8 +169,7 @@ class Carriage {
     strobing_ = strobing;
     const bool testing = test_ != LightTest::Off;
     const bool testBlink = (now - testAt_) / 125 % 2 == 0;
-    led(RedPin, (UseIna226 && battery.batteryCritical()) ||
-        (operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0)), red_);
+    led(RedPin, operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0), red_);
     led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : greenReady && !standby_), green_);
     led(StrobePin, operational && (testing ? test_ == LightTest::Strobe && testBlink : strobing && (now - strobeAt_) / 125 % 2 == 0), strobe_);
   }
@@ -179,6 +178,12 @@ class Carriage {
         motors.wheelsQuiet(now, 500) && !servo.enabled && !servo.moving(now) && test_ == LightTest::Off;
   }
   void setStandby(bool enabled) { standby_ = enabled; }
+  bool batteryShutdown() const { return UseIna226 && battery.batteryShutdown(); }
+  void enterBatteryStandby() {
+    standby_ = true;
+    led(RedPin, false, red_); led(GreenPin, false, green_); led(StrobePin, false, strobe_);
+    if constexpr (UseIna226) battery.reduceSampling();
+  }
   Status status(uint32_t now) const {
     Status s;
     s.position = motors.position; s.target = motors.target;
