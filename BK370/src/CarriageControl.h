@@ -62,6 +62,7 @@ class Carriage {
       if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
           cmd.op != Op::MotorStop) return false;
     }
+    if (motors.softStopActive() && cmd.op != Op::Abort && cmd.op != Op::Stop && cmd.op != Op::MotorStop) return false;
     if (motors.mode == Mode::WheelTest && cmd.op != Op::Abort && cmd.op != Op::Stop &&
         cmd.op != Op::MotorStop) return false;
     auto direction = static_cast<Direction>(cmd.direction);
@@ -71,7 +72,11 @@ class Carriage {
     if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
     if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
       const bool wheelTest = motors.mode == Mode::WheelTest;
-      motors.stop(now, "command · brake LOW/LOW");
+#ifndef BK_MIXED_GAN
+      if (cmd.op == Op::Stop && powerAllowed(now)) motors.requestSoftStop(now);
+      else
+#endif
+        motors.stop(now, "command · brake LOW/LOW");
       test_ = LightTest::Off;
       if (cmd.op == Op::Stop && !wheelTest) {
         if (powerAllowed(now)) servo.close(now);
@@ -209,7 +214,7 @@ class Carriage {
     s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
     s.servoClosed = servo.closedAngle;
     s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
-    s.ready = powerReady(now) && motors.ready();
+    s.ready = powerReady(now) && motors.ready() && !motors.softStopActive();
     s.canZero = motors.canZero(now);
     s.powered = powerAllowed(now) && !motors.faulted();
     s.fault = motors.fault;
