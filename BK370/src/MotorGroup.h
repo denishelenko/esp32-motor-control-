@@ -24,7 +24,7 @@ class MotorGroup {
   int16_t targetCentiKmh = 0;
   int16_t applied[2]{};
   bool centered = false, encodersReady = false;
-  float fromReference() const { return side_ ? -side_ * (position - referenceM_) : position - referenceM_; }
+  float fromReference() const { return side_ && !runtimeShared_ ? -side_ * (position - referenceM_) : position - referenceM_; }
   int64_t countFromReference(unsigned index) const { return count[index] - origin_[index]; }
   float wheelPosition(bool right) const {
     const unsigned index = right == Motor1OnRight ? 0 : 1;
@@ -133,11 +133,34 @@ class MotorGroup {
         wheelPosition(true) > totalMetres * 0.5f))) return false;
     low_ = -centreLimit;
     high_ = centreLimit;
+    separateLength_ = totalMetres;
     target = constrain(target, low_, high_);
     log("TRACK", "total=%.3f m centre limits=%+.3f..%+.3f m", totalMetres, low_, high_);
     return true;
   }
-  float trackLength() const { return side_ ? SharedCableM : (high_ - low_) + WheelbaseMm / 1000.0f; }
+  float trackLength() const { return runtimeShared_ ? runtimeLength_ : side_ ? SharedCableM : (high_ - low_) + WheelbaseMm / 1000.0f; }
+  bool configureSharedCable(bool enabled,float length,int side,uint32_t now) {
+    if ((side_ && !runtimeShared_) || (side != -1 && side != 1) ||
+        !refreshEncoders(now) || !canResetReference(now)) return false;
+    const RuntimeSharedGeometry g{length,WheelbaseMm/1000.f};
+    if (enabled && !g.valid()) return false;
+    if (runtimeShared_ == enabled && (!enabled || fabsf(length-runtimeLength_)<.001f)) return true;
+    if (enabled) {
+      runtimeLength_=length; side_=side;
+      low_=g.low(side); high_=g.high(side);
+      if (!allowedSharedPreset(speed)) speed=SharedMaxPreset;
+    } else {
+      side_=0;
+      high_=separateLength_*.5f-HalfWheelbaseM;
+      low_=-high_;
+    }
+    runtimeShared_=enabled;
+    centered=surveyed_=false;
+    position=target=referenceM_=0;
+    stopPending_=false;
+    log("SHARED","enabled=%d length=%.3f; mark physical centre again",enabled,length);
+    return true;
+  }
   uint8_t startSpeedDkmh = DefaultStartSpeedDkmh, finishSpeedDkmh = DefaultFinishSpeedDkmh;
   uint8_t decelDm = DefaultDecelDm;
   MotionTuning tuning{};
@@ -156,7 +179,7 @@ class MotorGroup {
         now - lastPowered_ >= ReferenceQuietMs && wheelsQuiet(now, ReferenceQuietMs);
   }
   bool canZero(uint32_t now) const {
-    return canResetReference(now) && (!side_ || !centered || (!referenceFault() && atOuterMark()));
+    return canResetReference(now) && (runtimeShared_ || !side_ || !centered || (!referenceFault() && atOuterMark()));
   }
   bool surveyed() const { return surveyed_; }
   bool clearReference(uint32_t now) {
@@ -167,21 +190,21 @@ class MotorGroup {
     return true;
   }
   bool atOuterMark() const {
-    const float mark = side_ * SharedOuterM;
+    const float mark = runtimeShared_ ? (side_ < 0 ? low_ : high_) : side_ * SharedOuterM;
     return centered && mode == Mode::Idle && fabsf(positionForTarget(mark) - mark) <= TargetToleranceM;
   }
   bool parked(uint32_t now) const {
-    return side_ && centered && mode == Mode::Idle && now - lastEncoderChange_ >= BrakeQuietMs &&
+    return side_ && !runtimeShared_ && centered && mode == Mode::Idle && now - lastEncoderChange_ >= BrakeQuietMs &&
            fabsf(positionForTarget(side_ * SharedOuterM) - side_ * SharedOuterM) <= ParkToleranceM;
   }
   bool park(uint32_t now) {
-    if (!side_ || !surveyed_ || mode != Mode::Idle) return false;
+    if (runtimeShared_ || !side_ || !surveyed_ || mode != Mode::Idle) return false;
     if (parked(now)) return true;
     parkCorrections_ = 0;
     return beginTarget(side_ * SharedOuterM, Mode::Park, now);
   }
   bool survey(uint32_t now) {
-    if (!side_ || !atOuterMark() || now - lastEncoderChange_ < BrakeQuietMs) return false;
+    if (runtimeShared_ || !side_ || !atOuterMark() || now - lastEncoderChange_ < BrakeQuietMs) return false;
     surveyed_ = false;
     return beginTarget(side_ * SharedInnerM, Mode::Survey, now);
   }
@@ -199,7 +222,7 @@ class MotorGroup {
     wheelBalance_.reset();
     centered = true;
     surveyed_ = false;
-    referenceM_ = side_ * SharedOuterM;
+    referenceM_ = runtimeShared_ ? 0.f : side_ * SharedOuterM;
     position = target = referenceM_;
     stopPending_ = false;
     if (fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun) {
@@ -241,7 +264,9 @@ class MotorGroup {
     return true;
   }
   void setSpeed(uint8_t kmh) {
-    if (!speedPreset(kmh) || speed == kmh) return;
+    if (!speedPreset(kmh)) return;
+    if (side_ && !allowedSharedPreset(kmh)) kmh=SharedMaxPreset;
+    if (speed == kmh) return;
     log("MOTOR", "speed limit: %.1f km/h", presetKmh(kmh));
     speed = kmh;
   }
@@ -281,6 +306,7 @@ class MotorGroup {
   }
   bool jog(Direction direction, uint32_t now) {
     if (!validDirection(direction)) return false;
+    if (runtimeShared_ && !surveyed_) return false;
     if (side_ && !surveyed_ && (centered || int8_t(direction) != side_)) return false;
     if (mode != Mode::Jog || direction_ != direction) {
       if (!start(Mode::Jog, direction, now, 650)) return false;
@@ -294,7 +320,7 @@ class MotorGroup {
     return mode == Mode::Timed && now - started_ < duration_ ? duration_ - (now - started_) : 0;
   }
   bool wheelTestReady(uint32_t now) const {
-    return mode == Mode::Idle && permitted_ && ready() && calibrated() &&
+    return !runtimeShared_ && mode == Mode::Idle && permitted_ && ready() && calibrated() &&
         !applied[0] && !applied[1] && wheelsQuiet(now, ReferenceQuietMs);
   }
   bool startWheelTest(unsigned motor, uint32_t now) {
@@ -378,6 +404,7 @@ class MotorGroup {
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY) {
     permitted_ = permit;
+    if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
     if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
     const uint32_t sampleMs = now - sampledAt_;
     const bool freshSpeed = sampleMs >= 20;
@@ -402,7 +429,17 @@ class MotorGroup {
     const bool positionKnown = centered && calibrated();
     const float leftAxleCentre = wheel[Motor1OnRight ? 1 : 0];
     const float rightAxleCentre = wheel[Motor1OnRight ? 0 : 1];
-    const float overrunM = side_ ? SharedOverrunM : 0.0f;
+    if (runtimeShared_ && !surveyed_) {
+      // Mark the common centre, then reposition by hand with encoders powered.
+      if (positionKnown && !faulted() && wheelsQuiet(now,ReferenceQuietMs) &&
+          leftAxleCentre>=low_ && rightAxleCentre<=high_ &&
+          fabsf(wheel[0]-wheel[1])<=.05f) surveyed_=true;
+      else {
+        stop(now,"shared calibration: position outside assigned zone");
+        return;
+      }
+    }
+    const float overrunM = side_ && !runtimeShared_ ? SharedOverrunM : 0.0f;
     if (positionKnown && !faulted() &&
         (leftAxleCentre < low_ - overrunM || rightAxleCentre > high_ + overrunM)) {
       surveyed_ = false;
@@ -828,7 +865,8 @@ class MotorGroup {
   bool start(Mode modeWanted, Direction direction, uint32_t now, uint32_t duration = 0) {
     if (softStopping_) return false;
     if (!refreshEncoders(now)) { stop(now, "encoder read error before start"); return false; }
-    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered)) return false;
+    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered) ||
+        (runtimeShared_ && (!centered || !surveyed_))) return false;
     if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
                           float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) {
       latch(MotorFault::WheelMismatch);
@@ -944,6 +982,8 @@ class MotorGroup {
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
   int8_t stoppedDirection_ = 0;
   int side_ = 0;
+  bool runtimeShared_=false;
+  float runtimeLength_=SharedCableM, separateLength_=2*TrackHalfLengthM;
   float effectiveTargetKmh_[2]{};
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, referenceM_ = 0;

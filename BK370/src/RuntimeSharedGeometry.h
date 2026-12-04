@@ -1,0 +1,43 @@
+#pragma once
+#include <cmath>
+#include <algorithm>
+
+namespace bk370 {
+constexpr float SharedMaxKmh = 15.f;
+constexpr unsigned SharedMaxPreset = 15;
+constexpr float SharedMinimumGapM = .30f;
+// Initial engineering estimate; verify braking and body clearance on the real cable.
+constexpr float SharedBrakeEstimateMps2 = .8f;
+constexpr float SharedReactionSeconds = .25f;
+constexpr unsigned SharedFreshMs = 200;
+
+struct RuntimeSharedGeometry {
+  float length = 0, wheelbase = 0;
+  bool valid() const {
+    return std::isfinite(length) && std::isfinite(wheelbase) && wheelbase > 0 &&
+           length <= 100.f && outer() > inner() + .10f;
+  }
+  float inner() const { return .50f + wheelbase*.5f; }
+  float outer() const { return length*.5f - .50f - wheelbase*.5f; }
+  float low(int side) const { return side < 0 ? -outer() : inner(); }
+  float high(int side) const { return side < 0 ? -inner() : outer(); }
+  bool contains(int side,float x) const {
+    return valid() && (side == -1 || side == 1) && std::isfinite(x) &&
+           x >= low(side) && x <= high(side);
+  }
+};
+
+inline bool allowedSharedPreset(unsigned code) {
+  return code == 5 || code == 75 || code == 10 || code == 15;
+}
+inline float sharedStopDistance(float v) {
+  v=std::max(0.f,v);
+  return v*SharedReactionSeconds + v*v/(2.f*SharedBrakeEstimateMps2);
+}
+inline bool sharedOdometryGapOk(float gap,float leftTowardRight,float rightTowardLeft) {
+  return std::isfinite(gap) && std::isfinite(leftTowardRight) &&
+         std::isfinite(rightTowardLeft) &&
+         gap >= SharedMinimumGapM + sharedStopDistance(leftTowardRight) +
+                sharedStopDistance(rightTowardLeft);
+}
+}

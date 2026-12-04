@@ -210,7 +210,7 @@ class Firmware {
     if constexpr (Role != 2) {
       expireOperator(millis());
       uint32_t at=millis();
-      server_.handleClient();
+      if (!sharedInterlockActive() || !motionActive(millis())) server_.handleClient();
       networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
       expireOperator(millis());
       at=millis();
@@ -225,7 +225,8 @@ class Firmware {
     const bool online = networkReady() && remoteBoot_ && now - radioAt_ < LinkTimeout;
     if constexpr (Role == 2) {
       if (!online) remoteArmed_ = false;
-      local_.tick(now, online && remoteArmed_ && (!SharedCable || pairPermit_));
+      local_.tick(now, online && remoteArmed_ && (!SharedCable || pairPermit_) &&
+          (!runtimeShared_ || (pairPermit_ && now-radioAt_<=SharedFreshMs)));
       if (enterCriticalStandby(now)) return;
       if (now - sentAt_ >= 80) sendStatus(now);
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
@@ -242,7 +243,7 @@ class Firmware {
         if (!online && wasOnline_) {
           log("RADIO", "BK2 disconnected");
           runs_[1].lost();
-          if (linked_ || SharedCable) stopBoth(now, "paired carriage lost");
+          if (linked_ || sharedInterlockActive()) stopBoth(now, "paired carriage lost");
           linked_ = false;
           pending_ = Command{};
           sequence_++;
@@ -250,7 +251,7 @@ class Firmware {
         if (pending_.op != Op::Idle && pending_.op != Op::Abort && now - pendingAt_ >= 500) {
           notifyClient("Немає підтвердження від другої каретки");
           if (pending_.op != Op::LightTest) {
-            if (linked_ || SharedCable) stopBoth(now, "command acknowledgment timeout");
+            if (linked_ || sharedInterlockActive()) stopBoth(now, "command acknowledgment timeout");
             linked_ = false;
             pending_ = Command{};
             pending_.op = Op::Abort;
@@ -261,7 +262,20 @@ class Firmware {
         }
         if (now - sentAt_ >= 45) sendCommand(now);
       }
-      const bool permit = !SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered);
+      const bool runtimeSafe=runtimePairHealthy(now);
+      if constexpr (Role == 1 && !MixedGan && !SharedCable) {
+        if (sharedInterlockActive() && !runtimeSafe && !runtimeFault_) {
+          const auto own=local_.status(now);
+          if (own.mode!=Mode::Idle || own.pwm[0] || own.pwm[1] || own.servo ||
+              remoteState_.mode!=Mode::Idle || remoteState_.pwm[0] || remoteState_.pwm[1] || remoteState_.servo) {
+            runtimeFault_=true;
+            stopBoth(now,"shared odometry/telemetry interlock");
+            notifyClient("Спільний трос: захист зупинив обидві каретки. Перевірте позиції та повторно підтвердьте режим.");
+          }
+        }
+      }
+      const bool permit = (!SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered)) &&
+          (!(runtimeShared_ || remoteRuntimeShared_) || runtimeSafe);
       local_.tick(now, permit);
       if (enterCriticalStandby(now)) return;
       if (now - pwmAt_ >= 100 || !pwmHistory_.end()) {
@@ -651,7 +665,8 @@ class Firmware {
     p.sequence = sequence_;
     p.command = pending_;
     p.logSequence = remoteLogSequence_;
-    p.pairPermit = local_.status(now).powered && remoteHandshake_ && now - radioAt_ < LinkTimeout;
+    p.pairPermit = local_.status(now).powered && remoteHandshake_ && now - radioAt_ < LinkTimeout &&
+        (!(runtimeShared_ || remoteRuntimeShared_) || runtimePairHealthy(now));
     send(p, now);
   }
   void sendStatus(uint32_t now) {
@@ -661,7 +676,10 @@ class Firmware {
     p.accepted = commandAccepted_;
     p.status = local_.status(now);
     // Status packets do not execute commands; reuse the spare value for confirmed geometry.
-    if constexpr (!MixedGan) p.command.metres = local_.trackLength();
+    if constexpr (!MixedGan) {
+      p.command.metres = local_.trackLength();
+      p.command.value = runtimeShared_ ? 1 : 0;
+    }
     const char *line = nullptr;
     p.logSequence = eventLog.next(acknowledgedLogSequence_, line);
     if (p.logSequence) {
@@ -704,12 +722,13 @@ class Firmware {
           if (p.command.op != Op::Idle) wakeApStandby(now);
         }
         commandAccepted_ = p.command.op == Op::Idle || local_.execute(p.command, now);
+        if (commandAccepted_ && p.command.op==Op::SharedSetup) runtimeShared_=p.command.value==1;
         if (!commandAccepted_) log("RADIO", "rejected operation=%u", unsigned(p.command.op));
       } else {
         if (!p.statusPacket || (p.receiver != 0 && p.receiver != boot_)) continue;
         remoteHandshake_ = p.receiver == boot_;
         if (remoteBoot_ != p.sender) {
-          if (linked_ || SharedCable) local_.stop(now, "remote restarted");
+          if (linked_ || sharedInterlockActive()) local_.stop(now, "remote restarted");
           surveying_ = false;
           parking_ = false;
           armParking(false);
@@ -729,17 +748,19 @@ class Firmware {
           eventLog.append(p.logLine);
         }
         remoteState_ = p.status;
+        if constexpr (!MixedGan) remoteRuntimeShared_=p.command.value==1;
         if (isfinite(p.command.metres) && p.command.metres >= MinTrackLengthM && p.command.metres <= MaxTrackLengthM)
           trackLengthM_[1] = p.command.metres;
         recordPwm(1, remoteState_, receivedAt);
         recordPower(1, remoteState_, receivedAt);
         recordRadioRx(receivedAt, f.rssi);
         if (p.receiver == boot_ && p.sequence == sequence_ && pending_.op != Op::Idle) {
+          if (pending_.op==Op::SharedSetup) runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
           if (!p.accepted) {
             notifyClient(pending_.op == Op::Zero || pending_.op == Op::ClearReference ?
                 "Каретка 2: мітку не змінено. Зупиніть колеса та перевірте енкодери й етап калібрування." :
                 "Друга каретка відхилила команду");
-            if ((linked_ || SharedCable) && pending_.op != Op::LightTest) {
+            if ((linked_ || sharedInterlockActive()) && pending_.op != Op::LightTest) {
               stopBoth(now, "remote rejected command");
               linked_ = false;
               continue;
@@ -938,6 +959,34 @@ class Firmware {
     serializeJson(d, payload);
     socket_.broadcastTXT(payload);
   }
+  bool sharedInterlockActive() const { return SharedCable || runtimeShared_ || remoteRuntimeShared_; }
+  bool runtimePairHealthy(uint32_t now) const {
+    if constexpr (Role!=1 || MixedGan || SharedCable || !UseIna226) return false;
+    if (!runtimeShared_ || !remoteRuntimeShared_ || runtimeFault_ || pending_.op==Op::SharedSetup ||
+        !networkReady() || !remoteHandshake_ || !remoteBoot_ || now-radioAt_>SharedFreshMs ||
+        fabsf(local_.trackLength()-trackLengthM_[1])>.001f) return false;
+    const auto own=local_.status(now);
+    if (!own.ready || !own.powered || !own.centered || !own.surveyed ||
+        !remoteState_.ready || !remoteState_.powered || !remoteState_.centered || !remoteState_.surveyed) return false;
+    const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    return sharedOdometryGapOk(gap,std::max(own.wheelMps[0],own.wheelMps[1]),
+        std::max(-remoteState_.wheelMps[0],-remoteState_.wheelMps[1]));
+  }
+  bool configureRuntimePair(bool enabled,float length,uint32_t now,bool online) {
+    if constexpr (Role!=1 || MixedGan || SharedCable || !UseIna226) return false;
+    if (!online || pending_.op!=Op::Idle || motionActive(now)) return false;
+    const RuntimeSharedGeometry g{length,WheelbaseMm/1000.f};
+    if (enabled && !g.valid()) return false;
+    Command config;config.op=Op::SharedSetup;config.value=enabled?1:0;
+    config.metres=length;config.direction=-1;
+    if (!local_.execute(config,now)) return false;
+    runtimeShared_=enabled;
+    runtimeFault_=true; // Cleared only by matching remote acknowledgement.
+    linked_=false;
+    config.direction=1;
+    pending_=config;pendingAt_=now;++sequence_;sendCommand(now);
+    return true;
+  }
   void armParking(bool armed) {
     parkArmed_ = armed;
     parkCounting_ = false;
@@ -1087,13 +1136,30 @@ class Firmware {
       return;
     }
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
+    if (!strcmp(type,"shared_mode") || (runtimeShared_ && !strcmp(type,"track_length"))) {
+      const bool enabled=!strcmp(type,"track_length") || (d["enabled"] | false);
+      const float length=d["metres"] | local_.trackLength();
+      if (!configureRuntimePair(enabled,length,now,online))
+        notifyClient("Спільний трос: зупиніть обидві каретки, перевірте довжину та зв’язок.");
+      else notifyClient(enabled ? "Спільний трос: повторно позначте фізичний центр і розташуйте каретки у своїх зонах." :
+          "Окремі троси: повторно позначте центри.");
+      return;
+    }
+    if (!strcmp(type,"shared_pair")) {
+      notifyClient("Парний прохід через центр ще не дозволений: потрібна перевірка незалежного контролю відстані.");
+      return;
+    }
+    if ((runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup) &&
+        strcmp(type,"stop") && strcmp(type,"brake")) {
+      notifyClient("Очікуємо підтвердження режиму від обох кареток.");return;
+    }
     if (local_.status(now).mode == Mode::WheelTest && strcmp(type, "stop") && strcmp(type, "brake")) {
       notifyClient("Триває перевірка колеса. За потреби натисніть СТОП.");
       return;
     }
     if (!strcmp(type, "wheel_test")) {
       const int motor = d["motor"] | 0;
-      if (selected != 1 || motor < 1 || motor > 2 || !(d["stand"] | false) ||
+      if (runtimeShared_ || selected != 1 || motor < 1 || motor > 2 || !(d["stand"] | false) ||
           motionActive(now) || !local_.wheelTestReady(now)) {
         notifyClient("Перевірка колеса недоступна. Закріпіть каретку, підніміть колеса й зупиніть приводи.");
         return;
@@ -1120,7 +1186,11 @@ class Firmware {
     Command c;
     const auto current = selected == 1 ? local_.status(now) : remoteState_;
     const uint8_t currentPreset = speedPreset(current.speed) ? current.speed : DefaultSpeedPreset;
-    const int speed = presetCode(d["speed"] | presetKmh(currentPreset));
+    int speed = presetCode(d["speed"] | presetKmh(currentPreset));
+    if (sharedInterlockActive() && speed==20) {
+      if (!strcmp(type,"speed")) {notifyClient("Спільний трос: максимум 15 км/год.");return;}
+      speed=SharedMaxPreset;
+    }
     if (speedPreset(speed)) c.speed = speed;
     else return;
     const char *direction = d["direction"] | "";
@@ -1176,7 +1246,7 @@ class Firmware {
       if (!d["position"].is<float>()) return;
       c.metres = d["position"].as<float>();
       const float railLimit = (selected == 1 ? local_.trackLength() : trackLengthM_[1]) * 0.5f;
-      if (!SharedCable && (!isfinite(c.metres) || fabsf(c.metres) > railLimit + RailCommandToleranceM)) return;
+      if (!sharedInterlockActive() && (!isfinite(c.metres) || fabsf(c.metres) > railLimit + RailCommandToleranceM)) return;
     } else if (!strcmp(type, "start")) c.op = Op::Start;
     else if (!strcmp(type, "program")) {
       c.op = Op::Program;
@@ -1208,7 +1278,7 @@ class Firmware {
       c.op = Op::LightTest;
     }
     else if (!strcmp(type, "zero")) c.op = Op::Zero;
-    else if (!strcmp(type, "clear_reference") && SharedCable && Role == 1) c.op = Op::ClearReference;
+    else if (!strcmp(type, "clear_reference") && sharedInterlockActive() && Role == 1) c.op = Op::ClearReference;
     else if (!strcmp(type, "survey") && SharedCable && Role == 1) c.op = Op::Survey;
     else if (!strcmp(type, "battery_reset")) c.op = Op::Reset;
     else if (!strcmp(type, "timed_test")) {
@@ -1247,6 +1317,22 @@ class Firmware {
       else lease_.release();
       return;
     }
+    if (runtimeShared_) {
+      const bool moves=c.op==Op::Start || c.op==Op::Program || c.op==Op::Target ||
+        c.op==Op::Jog || (c.op==Op::Servo && c.direction);
+      if (c.op==Op::Timed || c.op==Op::Survey ||
+          (moves && !runtimePairHealthy(now))) {
+        notifyClient("Спільний трос: потрібні обидві підтверджені мітки, безпечна відстань і свіжий зв’язок.");return;
+      }
+      if (c.op==Op::Target) {
+        const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+        if (!g.contains(selected==1?-1:1,c.metres)) {
+          notifyClient("Ціль за межами зони цієї каретки.");return;
+        }
+      }
+      // Linked START uses the selected program for both carriages.
+      if (linked_ && c.op==Op::Start) {c.op=Op::Program;c.value=current.program;}
+    }
     if (c.op == Op::Timed && linked_) { stopBoth(now, "calibration"); linked_ = false; }
     if constexpr (Role == 1 && SharedCable) {
       const auto own = local_.status(now);
@@ -1273,11 +1359,11 @@ class Firmware {
     }
     const bool referenceCommand = c.op == Op::Zero || c.op == Op::ClearReference;
     if (referenceCommand) {
-      if ((selected == 2 || linked_ || SharedCable) && pending_.op != Op::Idle) {
+      if ((selected == 2 || linked_ || sharedInterlockActive()) && pending_.op != Op::Idle) {
         notifyClient("Дочекайтеся підтвердження попередньої команди.");
         return;
       }
-      if ((linked_ || SharedCable) && (!online || local_.status(now).mode != Mode::Idle || remoteState_.mode != Mode::Idle || surveying_ || parking_)) {
+      if ((linked_ || sharedInterlockActive()) && (!online || local_.status(now).mode != Mode::Idle || remoteState_.mode != Mode::Idle || surveying_ || parking_)) {
         notifyClient("Зупиніть обидві каретки перед зміною мітки.");
         return;
       }
@@ -1288,10 +1374,10 @@ class Firmware {
     }
     const bool synchronized = c.op == Op::Survey || (linked_ && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
         c.op != Op::ServoTiming && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
-        (!SharedCable || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
+        (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
-    if ((remote || SharedCable) && (pending_.op == Op::Zero || pending_.op == Op::ClearReference) &&
+    if ((remote || sharedInterlockActive()) && (pending_.op == Op::Zero || pending_.op == Op::ClearReference) &&
         c.op != Op::Stop && c.op != Op::MotorStop) {
       notifyClient("Дочекайтеся підтвердження зміни мітки другої каретки.");
       return;
@@ -1316,8 +1402,8 @@ class Firmware {
       return;
     }
     auto localCommand = c;
-    if (SharedCable && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
-    if (!SharedCable && c.op == Op::Target) {
+    if (sharedInterlockActive() && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
+    if (!sharedInterlockActive() && c.op == Op::Target) {
       const float shift = HalfWheelbaseM * min(1.0f, fabsf(c.metres));
       localCommand.metres -= copysignf(shift, c.metres);
       if (!MixedGan) c.metres = localCommand.metres;
@@ -1353,7 +1439,7 @@ class Firmware {
       armParking(true);
     if (remote) {
       if (c.op == Op::Survey) surveying_ = true;
-      if (SharedCable && synchronized && c.op == Op::Target) c.metres = fabsf(c.metres);
+      if (sharedInterlockActive() && synchronized && c.op == Op::Target) c.metres = fabsf(c.metres);
       pending_ = c;
       pendingAt_ = now;
       sequence_++;
@@ -1465,6 +1551,12 @@ class Firmware {
     JsonDocument d;
     d["type"] = "state";
     d["linked"] = linked_;
+    d["sharedAvailable"] = Role==1 && !MixedGan && !SharedCable && UseIna226;
+    d["sharedMode"] = runtimeShared_;
+    d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
+    d["sharedReady"] = runtimePairHealthy(now);
+    d["sharedPairAvailable"] = false; // Independent ranging/braking validation required.
+    d["sharedMaxKmh"] = SharedMaxKmh;
     d["notice"] = notice_;
     d["motionOwned"] = lease_.active;
     d["autonomous"] = lease_.active && lease_.autonomous;
@@ -1513,6 +1605,9 @@ class Firmware {
     if (SharedCable) {
       d["outerM"] = SharedOuterM;
       d["innerM"] = SharedInnerM;
+    } else if (runtimeShared_) {
+      const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+      d["railM"]=g.length*.5f;d["outerM"]=g.outer();d["innerM"]=g.inner();
     }
     const bool online = networkReady() && remoteBoot_ && now - radioAt_ < LinkTimeout;
     d["nodeOnline"] = online && remoteHandshake_;
@@ -1549,6 +1644,7 @@ class Firmware {
   uint32_t radioRxPackets_=0, radioDisconnects_=0, radioMaxGapMs_=0;
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
+  bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
   bool surveying_ = false, pairPermit_ = false, parking_ = false, parkCounting_ = false;
   bool parkArmed_ = false;
   uint32_t parkIdleAt_ = 0;

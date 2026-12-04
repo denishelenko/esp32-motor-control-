@@ -66,6 +66,11 @@ class Carriage {
     if (motors.mode == Mode::WheelTest && cmd.op != Op::Abort && cmd.op != Op::Stop &&
         cmd.op != Op::MotorStop) return false;
     auto direction = static_cast<Direction>(cmd.direction);
+    if (cmd.op == Op::SharedSetup) {
+      if constexpr (!UseIna226) return false;
+      return powerReady(now) && !servo.enabled && !servo.moving(now) &&
+        cmd.value<=1 && motors.configureSharedCable(cmd.value==1,cmd.metres,cmd.direction,now);
+    }
     if (cmd.op == Op::Zero) return motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");

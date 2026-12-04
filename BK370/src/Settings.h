@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <initializer_list>
 #include "MainOtaSettings.h"
+#include "RuntimeSharedGeometry.h"
 
 namespace bk370 {
 struct MotorSettings {
