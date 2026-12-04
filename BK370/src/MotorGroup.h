@@ -177,6 +177,17 @@ class MotorGroup {
       log("SHARED","zone ready %.3f..%.3f",low_,high_);
     }
   }
+  bool recoverPairCorridor(uint32_t now) {
+    if(!runtimeShared_||!refreshEncoders(now)||!pairQuiet(now))return false;
+    const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
+    if(!g.valid())return false;
+    pairCorridor_=false;surveyed_=false;
+    low_=-g.outer();high_=g.outer();
+    target=position;stopPending_=false;
+    updateRuntimeZone(now);
+    log("PAIR","recovery: corridor closed; reference retained; zone=%d",surveyed_);
+    return true;
+  }
   bool pairCorridor() const {return pairCorridor_;}
   bool pairQuiet(uint32_t now) const {
     return mode==Mode::Idle && !applied[0] && !applied[1] &&

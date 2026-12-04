@@ -1,5 +1,6 @@
 #pragma once
 #include "MotorGroup.h"
+#include "SharedRunTrace.h"
 #include <new>
 #ifdef ARDUINO
 #include <esp_heap_caps.h>
@@ -71,6 +72,10 @@ class Carriage {
       return powerReady(now) && !servo.enabled && !servo.moving(now) &&
         cmd.value<=1 && motors.configureSharedCable(cmd.value==1,cmd.metres,cmd.direction,now);
     }
+    if(cmd.op==Op::PairRecover) {
+      if constexpr (!UseIna226) return false;
+      return !servo.enabled && !servo.moving(now) && motors.recoverPairCorridor(now);
+    }
     if (cmd.op==Op::PairArm || cmd.op==Op::PairDisarm) {
       if constexpr (!UseIna226) return false;
       if (!powerReady(now) || servo.enabled || servo.moving(now) ||
@@ -94,7 +99,7 @@ class Carriage {
     if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
       const bool wheelTest = motors.mode == Mode::WheelTest;
 #ifndef BK_MIXED_GAN
-      if (cmd.op == Op::Stop && powerAllowed(now)) motors.requestSoftStop(now);
+      if (cmd.op == Op::Stop && !cmd.value && powerAllowed(now)) motors.requestSoftStop(now);
       else
 #endif
         motors.stop(now, "command · brake LOW/LOW");
@@ -162,6 +167,14 @@ class Carriage {
     }
   }
  public:
+  SharedPowerTrace sharedPower(uint32_t now) const {
+    SharedPowerTrace p;
+    if constexpr(UseIna226) {
+      p.age=battery.sampleAge(now);p.minimumMv=battery.minBatchMv();
+      p.tripMv=battery.voltageTripMv();p.reason=uint8_t(battery.failure(now));p.lowSamples=battery.lowSamples();
+    }
+    return p;
+  }
   bool pairCorridor() const {return motors.pairCorridor();}
   bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
   bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
@@ -173,8 +186,18 @@ class Carriage {
     if (!permit) {
       const bool active = motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1];
       servo.off();
-      if (active) motors.stop(now, battery.overCurrent ? "INA226 overcurrent; motors and servo stopped" :
-          !linkOk ? "radio/shared interlock" : "INA226/power interlock");
+      if (active) {
+        if constexpr(UseIna226) {
+          if(!powerAllowed(now)) {
+            const auto p=sharedPower(now);
+            log("POWER","stop reason=%u mv=%u min=%u A=%.2f peak=%.2f age=%lu",
+                unsigned(p.reason),unsigned(battery.millivolts),unsigned(p.minimumMv),
+                double(battery.amps),double(battery.peaks.interval),(unsigned long)p.age);
+          }
+        }
+        motors.stop(now, battery.overCurrent ? "INA226 overcurrent; motors and servo stopped" :
+            !linkOk ? "radio/shared interlock" : "INA226/power interlock");
+      }
     }
     motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY));
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);

@@ -4,7 +4,7 @@
 namespace bk370 {
 enum class Direction : int8_t { Left = -1, Right = 1 };
 enum class Mode : uint8_t { Idle, Target, Program, Jog, Timed, Survey, Park, WheelTest };
-enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, SpeedProfile, ServoTiming, TrackLength, CurrentLimit, WheelTest, SharedSetup, PairArm, PairMove, PairServo, PairDisarm };
+enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, SpeedProfile, ServoTiming, TrackLength, CurrentLimit, WheelTest, SharedSetup, PairArm, PairMove, PairServo, PairDisarm, PairRecover };
 enum class LightTest : uint8_t { Off, Red, Green, Strobe };
 struct Command {
   Op op = Op::Idle;

@@ -23,6 +23,7 @@
 #include "NetworkPage.h"
 #include "LastRunPage.h"
 #include "SharedLogPage.h"
+#include "SharedRunTrace.h"
 #ifndef MC_HOME_SSID
 #define MC_HOME_SSID ""
 #endif
@@ -37,7 +38,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3715; // Both nodes must use matching firmware.
+constexpr uint32_t RadioMagic = 0x424b3716; // Both nodes must use matching firmware.
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
@@ -80,6 +81,11 @@ class Firmware {
  public:
   void begin() {
     eventLog.begin(Role == 2 ? 2 : 1);
+    if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+      void* mem=heap_caps_malloc(sizeof(SharedRunTrace),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+      if(mem)sharedTrace_=new(mem) SharedRunTrace;
+      else log("WARN","Shared trace unavailable: no PSRAM allocation");
+    }
     log("BOOT", "role=%d Wi-Fi=%s INA226=%s serial=115200", Role, HomeWifi ? "STA" : "AP", UseIna226 ? "on" : "off");
     log("BOOT", "reset reason=%d", int(esp_reset_reason()));
 #ifndef BK_MIXED_GAN
@@ -172,6 +178,8 @@ class Firmware {
         server_.send(200,"text/html; charset=utf-8",SHARED_LOG_HTML);
       });
       server_.on("/logs/shared/data", HTTP_GET, [this] { serveSharedLog(); });
+      server_.on("/logs/shared/run/meta", HTTP_GET, [this] { serveSharedRunMeta(); });
+      server_.on("/logs/shared/run/data", HTTP_GET, [this] { serveSharedRunData(); });
       server_.on("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
       server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
       server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
@@ -291,6 +299,7 @@ class Firmware {
               remoteState_.mode!=Mode::Idle || remoteState_.pwm[0] || remoteState_.pwm[1] || remoteState_.servo) {
             const char* reason=calJogNode_?sharedJogBlock(now,calJogNode_,calJogDir_,true):runtimePairBlock(now);
             log("SHARED","STOP %s",diagReason(reason));
+            captureSharedFailure(now,diagReason(reason));
             runtimeFault_=true;
             stopBoth(now,"shared odometry/telemetry interlock");
             notifyClient("Спільний трос: захист зупинив обидві каретки. Перевірте позиції та повторно підтвердьте режим.");
@@ -302,6 +311,7 @@ class Firmware {
       if constexpr (MixedGan) local_.tick(now,permit);
       else local_.tick(now,permit,local_.pairCorridor()?pairSpeedCap(0,now):INFINITY,runtimeShared_);
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
+      serviceSharedTrace(now);
       recordSharedDiagnostics(now);
       if (enterCriticalStandby(now)) return;
       if (now - pwmAt_ >= 100 || !pwmHistory_.end()) {
@@ -712,6 +722,11 @@ class Firmware {
       p.command.metres = local_.trackLength();
       p.command.value = (runtimeShared_ ? 1 : 0) | (local_.pairCorridor()?2:0) |
           (local_.pairQuiet(now)?4:0) | (local_.pairServoMoving(now)?8:0);
+      // Status-only fields transport the actual INA226 diagnostic without growing the packet.
+      const auto power=local_.sharedPower(now);
+      p.command.duration=power.age;p.command.direction=int8_t(power.reason);p.command.speed=power.lowSamples;
+      p.command.servoClosed=uint8_t(power.minimumMv);p.command.servoOpen=uint8_t(power.minimumMv>>8);
+      p.command.servoOpenTicks=uint8_t(power.tripMv);p.command.servoClosedTicks=uint8_t(power.tripMv>>8);
     }
     const char *line = nullptr;
     p.logSequence = eventLog.next(acknowledgedLogSequence_, line);
@@ -794,6 +809,10 @@ class Firmware {
           remotePairCorridor_=(p.command.value&2)!=0;
           remotePairQuiet_=(p.command.value&4)!=0;
           remotePairServoMoving_=(p.command.value&8)!=0;
+          remoteSharedPower_.age=p.command.duration;remoteSharedPower_.reason=uint8_t(p.command.direction);
+          remoteSharedPower_.lowSamples=p.command.speed;
+          remoteSharedPower_.minimumMv=uint16_t(p.command.servoClosed)|(uint16_t(p.command.servoOpen)<<8);
+          remoteSharedPower_.tripMv=uint16_t(p.command.servoOpenTicks)|(uint16_t(p.command.servoClosedTicks)<<8);
         }
         if (isfinite(p.command.metres) && p.command.metres >= MinTrackLengthM && p.command.metres <= MaxTrackLengthM)
           trackLengthM_[1] = p.command.metres;
@@ -804,6 +823,13 @@ class Firmware {
           if(sharedInterlockActive() && pending_.op!=Op::Jog)
             log("RADIO","BK2 ack op=%u seq=%lu ok=%u",unsigned(pending_.op),(unsigned long)sequence_,unsigned(p.accepted));
           if (pending_.op==Op::SharedSetup) runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
+          if(pending_.op==Op::PairRecover) {
+            runtimeFault_=!p.accepted||pairCorridorActive();
+            if(!runtimeFault_) {
+              setPairPhase(PairPhase::Idle,now);
+              notifyClient("Парний захист скинуто. Координати збережено. Перевірте центри та зони.");
+            }
+          }
           if (!p.accepted) {
             notifyClient(pending_.op == Op::Zero || pending_.op == Op::ClearReference ?
                 "Каретка 2: мітку не змінено. Зупиніть колеса та перевірте енкодери й етап калібрування." :
@@ -1007,6 +1033,10 @@ class Firmware {
     d["radioAgeMs"]=remoteBoot_?now-radioAt_:0;d["remoteOnline"]=diagnosticRadioOnline(now);
     d["rssi"]=remoteRssi_;d["mainShared"]=runtimeShared_;d["remoteShared"]=remoteRuntimeShared_;
     d["faultLatched"]=runtimeFault_;d["pairPhase"]=unsigned(pairPhase_);
+    d["lastSharedFault"]=lastSharedFault_;
+    d["traceId"]=sharedTrace_?sharedTrace_->id:0;
+    d["traceRows"]=sharedTrace_?sharedTrace_->size():0;
+    d["traceComplete"]=sharedTrace_&&sharedTrace_->complete;
     d["pendingOp"]=unsigned(pending_.op);d["pendingAgeMs"]=pending_.op==Op::Idle?0:now-pendingAt_;
     d["sequence"]=sequence_;d["linked"]=linked_;d["jogNode"]=calJogNode_;d["settling"]=calJogSettling_;
     d["leaseOwner"]=lease_.owner;d["leaseAgeMs"]=lease_.age(now);
@@ -1032,6 +1062,12 @@ class Firmware {
       n["leftWheel"]=s.wheelPosition[0];n["rightWheel"]=s.wheelPosition[1];
       n["pwm1"]=s.pwm[0];n["pwm2"]=s.pwm[1];n["mps1"]=s.wheelMps[0];n["mps2"]=s.wheelMps[1];
       n["count1"]=s.count[0];n["count2"]=s.count[1];
+      n["wheelErrorM"]=s.wheelPosition[1]-s.wheelPosition[0]-WheelbaseMm/1000.f;
+      if constexpr(!MixedGan) {
+        const auto power=i?remoteSharedPower_:local_.sharedPower(now);
+        n["powerReason"]=power.reason;n["powerAgeMs"]=power.age;n["minMv"]=power.minimumMv;
+        n["tripMv"]=power.tripMv;n["peakA"]=s.inaPeaks.interval;n["tripA"]=s.tripAmps;
+      }
       if constexpr(!MixedGan) {
         n["quiet"]=i?remotePairQuiet_:local_.pairQuiet(now);
         n["corridor"]=i?remotePairCorridor_:local_.pairCorridor();
@@ -1047,6 +1083,110 @@ class Firmware {
     d["cursor"]=cursor;d["pending"]=cursor<eventLog.latest();
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
     server_.send(200,"application/json; charset=utf-8",body);
+  }
+  SharedNodeTrace makeSharedNode(const Status& s,const SharedPowerTrace& power,bool online,bool quiet,bool corridor) const {
+    SharedNodeTrace n;
+    n.power=power;n.position=s.position;n.target=s.target;n.left=s.wheelPosition[0];n.right=s.wheelPosition[1];
+    n.amps=s.amps;n.peakA=s.inaPeaks.interval;n.startPeakA=s.inaPeaks.startup;n.tripA=s.tripAmps;n.limitA=s.currentLimitA;
+    n.mv=s.mv;n.powerFlags=s.inaPeaks.flags;n.targetCentiKmh=s.targetCentiKmh;
+    n.mode=uint8_t(s.mode);n.fault=uint8_t(s.fault);n.faultMotor=s.faultMotor;n.servoAngle=s.servoTarget;
+    n.flags=(online?1:0)|(s.ready?2:0)|(s.powered?4:0)|(s.centered?8:0)|(s.calibrated?16:0)|
+        (s.surveyed?32:0)|(s.currentValid?64:0)|(s.locked?128:0)|(s.overCurrent?256:0)|
+        (s.servo?512:0)|(quiet?1024:0)|(corridor?2048:0);
+    for(unsigned j=0;j<2;++j){n.count[j]=s.count[j];n.cps[j]=s.countsPerSecond[j];n.velocity[j]=s.wheelMps[j];n.pwm[j]=s.pwm[j];}
+    return n;
+  }
+  void captureSharedTrace(uint32_t now,const char* event="",bool force=false) {
+    if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+      if(!sharedTrace_||!sharedTrace_->collecting||(!force&&!sharedTrace_->due(now)))return;
+      SharedTraceRow row;
+      row.at=now;row.radioAge=remoteBoot_?now-radioAt_:UINT32_MAX;row.radioPackets=radioRxPackets_;
+      row.remoteBoot=remoteBoot_;row.sequence=sequence_;row.phase=uint8_t(pairPhase_);row.pending=uint8_t(pending_.op);
+      row.jog=uint8_t(calJogNode_);row.flags=(runtimeShared_?1:0)|(remoteRuntimeShared_?2:0)|
+        (runtimeFault_?4:0)|(calJogSettling_?8:0)|(linked_?16:0)|(pairActive(pairPhase_)?32:0);
+      row.rssi=remoteRssi_;row.cap1=pairCorridorActive()?pairSpeedCap(0,now):SharedMaxKmh/3.6f;
+      row.cap2=pairCorridorActive()?pairSpeedCap(1,now):SharedMaxKmh/3.6f;
+      row.block=diagReason(calJogNode_?sharedJogBlock(now,calJogNode_,calJogDir_,true):runtimePairBlock(now));
+      row.event=event;
+      row.node[0]=makeSharedNode(local_.status(now),local_.sharedPower(now),networkReady(),local_.pairQuiet(now),local_.pairCorridor());
+      row.node[1]=makeSharedNode(remoteState_,remoteSharedPower_,diagnosticRadioOnline(now),remotePairQuiet_,remotePairCorridor_);
+      sharedTrace_->add(row,force);
+    }
+  }
+  void captureSharedFailure(uint32_t now,const char* reason) {
+    lastSharedFault_=reason;
+    if(sharedTrace_) {
+      if(!sharedTrace_->collecting)sharedTrace_->begin(now);
+      sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
+    }
+  }
+  void serviceSharedTrace(uint32_t now) {
+    if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+      if(!sharedTrace_)return;
+      const bool active=motionActive(now)||!statusStill(local_.status(now))||
+          (diagnosticRadioOnline(now)&&!statusStill(remoteState_));
+      if(runtimeShared_&&active&&!sharedTrace_->collecting) {
+        sharedTrace_->begin(now);captureSharedTrace(now,"RUN_START",true);
+      }
+      if(sharedTrace_->collecting) {
+        captureSharedTrace(now);sharedTrace_->service(now,active);
+      }
+    }
+  }
+  void serveSharedRunMeta() {
+    if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
+    if(!sharedTrace_) {runError(503,"Немає пам’яті PSRAM для спільного запису.");return;}
+    const auto& t=*sharedTrace_;
+    if(!t.id||!t.size()) {runError(404,"Спільний запуск ще не записано.");return;}
+    if(!t.complete) {runError(409,"Запис ще триває; дочекайтеся зупинки.");return;}
+    JsonDocument d;
+    d["boot"]=boot_;d["run"]=t.id;d["rows"]=t.size();d["dropped"]=t.dropped();d["durationMs"]=t.finishedAt-t.startedAt;
+    d["maxGapMs"]=t.maxGap;d["reason"]=t.reason;d["lastSharedFault"]=lastSharedFault_;
+    String header="BK370 shared last run | version=1 | main boot=";
+    header+=String(boot_);header+=" | run=";header+=String(t.id);header+="\n";
+    header+="Rows=";header+=String(t.size());header+="; dropped=";header+=String(t.dropped());
+    header+="; maxSampleGapMs=";header+=String(t.maxGap);header+="; durationMs=";header+=String(t.finishedAt-t.startedAt);
+    header+="\nStop: ";header+=t.reason;header+="\n";
+    header+="Main sampling 20ms nominal; K2 status typically 80ms. Repeated radioPackets means repeated K2 sample. radioAgeMs measures receive age, not sensor timestamp.\n";
+    header+="Node flags: 1 online, 2 ready, 4 powered, 8 centered, 16 calibrated, 32 zone, 64 currentValid, 128 locked, 256 overCurrent, 512 servo, 1024 quiet, 2048 corridor.\n";
+    header+="Run flags: 1 mainShared, 2 remoteShared, 4 latched, 8 settling, 16 linked, 32 pairActive. PowerReason: 0 none, 1 overcurrent, 2 low_voltage, 3 bus_invalid, 4 current_invalid, 5 stale, 6 locked. PWM signed raw -1023..1023. Counts relative to last reference.\n";
+    header+="WheelErrorM = right axle - left axle - wheelbase. Gap is encoder-derived, not absolute range. Position and gap valid only when both centered. Caps are coordinator limits, not measured speeds.\n";
+    header+="elapsedMs,mainMs,radioAgeMs,radioPackets,remoteBoot,commandSeq,pairPhase,pendingOp,jogNode,runFlags,rssi,capK1Kmh,capK2Kmh,block,event";
+    for(unsigned i=1;i<=2;++i) {
+      const char* p=SharedRunTrace::NodeHeader();
+      while(*p){header+=",K";header+=String(i);header+="_";while(*p&&*p!=',')header+=*p++;if(*p==',')++p;}
+    }
+    header+=",axleGapM,centreGapM\n";d["header"]=header;
+    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json; charset=utf-8",body);
+  }
+  void serveSharedRunData() {
+    if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
+    if(!sharedTrace_||!sharedTrace_->complete) {runError(409,"Немає завершеного запису.");return;}
+    const auto& t=*sharedTrace_;
+    if(strtoul(server_.arg("boot").c_str(),nullptr,10)!=boot_||
+        strtoul(server_.arg("run").c_str(),nullptr,10)!=t.id) {runError(409,"Запис змінився.");return;}
+    const size_t after=strtoul(server_.arg("after").c_str(),nullptr,10);
+    if(after>=t.size()){runError(400,"Некоректний курсор.");return;}
+    String body;body.reserve(64*700);char row[1600];
+    for(size_t i=after;i<std::min(t.size(),after+64);++i) {
+      if(t.csvRow(row,sizeof(row),i,WheelbaseMm/1000.f)<0){runError(500,"Рядок CSV перевищив буфер.");return;}
+      body+=row;
+    }
+    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
+  }
+  bool recoverSharedPair(uint32_t now) {
+    if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
+      if(!runtimeShared_||!remoteRuntimeShared_||!runtimeFault_||pairActive(pairPhase_)||
+          !diagnosticRadioOnline(now)||now-radioAt_>SharedFreshMs||pending_.op!=Op::Idle||
+          !local_.pairQuiet(now)||!remotePairQuiet_||local_.pairServoMoving(now)||remotePairServoMoving_||
+          local_.status(now).servo||remoteState_.servo)return false;
+      Command c;c.op=Op::PairRecover;
+      if(!local_.execute(c,now))return false;
+      pending_=c;pendingAt_=now;++sequence_;sendCommand(now);
+      log("PAIR","recovery requested; motion remains blocked until ACK");
+      return true;
+    }
+    return false;
   }
   void notifyClient(const char *msg) {
     log("NOTICE", "%s", msg);
@@ -1107,6 +1247,8 @@ class Firmware {
     if(calJogNode_)return "MANUAL_JOG";
     if(calJogSettling_)return "JOG_SETTLING";
     const auto own=local_.status(now);
+    if(own.fault!=MotorFault::None)return "K1_MOTOR_FAULT";
+    if(remoteState_.fault!=MotorFault::None)return "K2_MOTOR_FAULT";
     if(!own.powered)return "K1_POWER";
     if(!remoteState_.powered)return "K2_POWER";
     if(!own.ready)return "K1_NOT_READY";
@@ -1145,7 +1287,7 @@ class Firmware {
       if(remoteBoot_&&now-radioAt_<LinkTimeout&&!statusStill(remoteState_))return false;
       switch(pending_.op) {
         case Op::Idle:case Op::Stop:case Op::Abort:case Op::MotorStop:
-        case Op::SharedSetup:case Op::Reset:case Op::Zero:case Op::ClearReference:
+        case Op::SharedSetup:case Op::PairRecover:case Op::Reset:case Op::Zero:case Op::ClearReference:
         case Op::Speed:case Op::TrackLength:case Op::SpeedProfile:case Op::ServoTiming:case Op::CurrentLimit:
           break;
         default:return false;
@@ -1231,7 +1373,9 @@ class Firmware {
   bool beginPair(uint32_t now,bool restore=false) {
     if(!pairStartAllowed(now))return false;
     runtimeFault_=false;
+    linked_=false; // The sequence owns both carriages independently of the link button.
     setPairPhase(restore?PairPhase::RestoreArm:PairPhase::Arm,now);
+    if(sharedTrace_) {sharedTrace_->begin(now);captureSharedTrace(now,"PAIR_START",true);}
     notifyClient(restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
     return true;
   }
@@ -1248,6 +1392,7 @@ class Firmware {
     return c;
   }
   void pairFail(uint32_t now,const char* why) {
+    captureSharedFailure(now,why);
     runtimeFault_=true;pairPhase_=PairPhase::Fault;
     stopBoth(now,why);
     notifyClient("Парна робота: зупинено обидві каретки. Перевірте журнал, позиції та відстань. Автоповтор вимкнено.");
@@ -1256,8 +1401,10 @@ class Firmware {
     if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) {
       if (!pairActive(pairPhase_))return;
       if (!runtimePairHealthy(now) || now-pairAt_>PairPhaseTimeoutMs) {
-        log("PAIR","phase=%u block=%s",unsigned(pairPhase_),diagReason(runtimePairBlock(now)));
-        pairFail(now,"pair interlock or phase timeout");return;
+        const char* block=runtimePairBlock(now);
+        const char* reason=block?block:"PAIR_PHASE_TIMEOUT";
+        log("PAIR","phase=%u block=%s",unsigned(pairPhase_),reason);
+        pairFail(now,reason);return;
       }
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
       if (!g.valid()) {pairFail(now,"pair geometry invalid");return;}
@@ -1366,6 +1513,9 @@ class Firmware {
   void stopBoth(uint32_t now, const char *reason, Op op = Op::Abort) {
     log("STOP", "%s", reason);
     lastSystemStop_ = reason; lastSystemStopAt_ = now;
+    if(sharedTrace_&&sharedTrace_->collecting) {
+      sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
+    }
     if(calJogNode_) {calJogNode_=0;calJogDir_=0;calJogSettling_=true;op=Op::Abort;}
     if (pairActive(pairPhase_)) {pairPhase_=PairPhase::Fault;op=Op::Abort;}
     surveying_ = false;
@@ -1476,6 +1626,10 @@ class Firmware {
       if(!strcmp(type,"stop")||!strcmp(type,"brake")) {
         stopBoth(now,"pair stopped by operator");lease_.release();
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
+      return;
+    }
+    if(!strcmp(type,"shared_recover")) {
+      if(!recoverSharedPair(now))notifyClient("Скидання парного захисту недоступне: потрібні зв’язок, нерухомість обох кареток і підтвердження команд.");
       return;
     }
     if(pairCorridorActive() && (!strcmp(type,"start")||!strcmp(type,"program")||
@@ -1652,6 +1806,22 @@ class Firmware {
       c.servoOpen = uint8_t(openAngle);
     }
 
+    if(c.op==Op::Stop && !SharedCable && !MixedGan) {
+      // A paired scenario is handled above; ordinary STOP is addressed to the selected node.
+      if(calJogNode_==selected) {
+        calJogNode_=0;calJogDir_=0;calJogSettling_=true;
+      }
+      c.value=1; // Immediate addressed stop; keep servo closing and fault protection.
+      log("STOP","selected K%d",selected);
+      if(sharedTrace_&&sharedTrace_->collecting)captureSharedTrace(now,selected==1?"STOP_K1":"STOP_K2",true);
+      if(selected==1) {
+        if(!local_.execute(c,now))notifyClient("K1: команда СТОП відхилена.");
+      } else {
+        pending_=c;pendingAt_=now;++sequence_;sendCommand(now);
+        if(!online)notifyClient("K2: очікування зв’язку для підтвердження СТОП.");
+      }
+      return;
+    }
     if ((c.op == Op::Stop || c.op == Op::MotorStop) && !lease_.allowed(client)) {
       stopBoth(now, "stop from another client");
       lease_.release();
@@ -1931,6 +2101,8 @@ class Firmware {
     d["sharedMode"] = runtimeShared_;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
+    d["sharedRecoveryAvailable"]=runtimeShared_ && runtimeFault_ && !pairActive(pairPhase_);
+    d["lastSharedFault"]=lastSharedFault_;
     d["sharedBlock"]=diagReason(runtimePairBlock(now));
     d["sharedLeftBlock1"]=diagReason(sharedJogBlock(now,1,-1,calJogNode_==1));
     d["sharedRightBlock1"]=diagReason(sharedJogBlock(now,1,1,calJogNode_==1));
@@ -2042,6 +2214,9 @@ class Firmware {
   bool pairIssued_=false,pairAcked_=false,remotePairCorridor_=false,remotePairQuiet_=false,remotePairServoMoving_=false;
   uint32_t pairAt_=0,pairAckAt_=0;
   float remotePairCap_=0.f;
+  SharedRunTrace* sharedTrace_=nullptr;
+  SharedPowerTrace remoteSharedPower_{};
+  const char* lastSharedFault_="";
   bool remoteHttpSafe_=false,diagWasShared_=false;
   uint32_t diagAt_=0;unsigned diagFlags_=0;
   const char* diagLast_[5]={"","","","",""};
