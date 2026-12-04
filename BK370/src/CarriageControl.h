@@ -38,7 +38,7 @@ class Carriage {
   // Repeated jog heartbeats do not replace the report.
   bool execute(const Command &cmd, uint32_t now) {
     traceServoBeforeStop_ = servo.enabled;
-    const bool newMotion=cmd.op==Op::Target || cmd.op==Op::Timed || cmd.op==Op::Program ||
+    const bool newMotion=cmd.op==Op::Target || cmd.op==Op::PairMove || cmd.op==Op::Timed || cmd.op==Op::Program ||
       cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park || cmd.op==Op::WheelTest ||
       (cmd.op==Op::Jog && (motors.mode!=Mode::Jog || motors.traceDirection()!=cmd.direction));
     const bool ok=executeImpl(cmd,now);
@@ -71,6 +71,22 @@ class Carriage {
       return powerReady(now) && !servo.enabled && !servo.moving(now) &&
         cmd.value<=1 && motors.configureSharedCable(cmd.value==1,cmd.metres,cmd.direction,now);
     }
+    if (cmd.op==Op::PairArm || cmd.op==Op::PairDisarm) {
+      if constexpr (!UseIna226) return false;
+      if (!powerReady(now) || servo.enabled || servo.moving(now) ||
+          !motors.configurePairCorridor(cmd.op==Op::PairArm,now)) return false;
+      return cmd.op==Op::PairDisarm || servo.close(now);
+    }
+    if (cmd.op==Op::PairMove || cmd.op==Op::PairServo) {
+      if (!motors.pairCorridor() || !motors.pairQuiet(now) || !powerReady(now) || motors.faulted()) return false;
+      if (cmd.op==Op::PairMove)
+        return !servo.enabled && !servo.moving(now) && motors.moveTo(cmd.metres,now);
+      if (cmd.value==1) return servo.openPreset(servo.selected,false,now);
+      if (cmd.value==0) return servo.close(now);
+      return false;
+    }
+    if (motors.pairCorridor() && cmd.op!=Op::Abort && cmd.op!=Op::Stop &&
+        cmd.op!=Op::MotorStop && cmd.op!=Op::Reset && cmd.op!=Op::Idle) return false;
     if (cmd.op == Op::Zero) return motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
@@ -144,7 +160,10 @@ class Carriage {
     }
   }
  public:
-  void tick(uint32_t now, bool linkOk) {
+  bool pairCorridor() const {return motors.pairCorridor();}
+  bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
+  bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
+  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY) {
     traceServoBeforeStop_ = servo.enabled;
     traceLinkOk_=linkOk;
     if constexpr (UseIna226) battery.tick(now);
@@ -155,7 +174,7 @@ class Carriage {
       if (active) motors.stop(now, battery.overCurrent ? "INA226 overcurrent; motors and servo stopped" :
           !linkOk ? "radio/shared interlock" : "INA226/power interlock");
     }
-    motors.tick(now, permit, UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY);
+    motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY));
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
     servo.tick(now);

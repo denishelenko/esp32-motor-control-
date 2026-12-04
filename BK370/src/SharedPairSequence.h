@@ -1,0 +1,93 @@
+#pragma once
+#include <cmath>
+#include <algorithm>
+#include <cstdint>
+
+namespace bk370 {
+// Experimental limits; measure the real body overhang and braking before testing.
+constexpr float PairBodyOverhangM=.10f, PairPositionErrorM=.05f;
+constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
+constexpr float PairLeadM=2.f, PairFollowM=2.f, PairGoalM=1.f;
+constexpr float PairTestMaxMps=.50f, PairSettleM=.03f;
+constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
+constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
+
+struct PairGeometry {
+  float length=0, wheelbase=0;
+  float outer() const { return length*.5f-.5f-wheelbase*.5f; }
+  float inner() const { return .5f+wheelbase*.5f; }
+  float rightStart() const { return outer()-.15f; }
+  float startGap() const { return wheelbase+2*PairBodyOverhangM+PairClearanceM+PairPositionErrorM+PairStageReserveM; }
+  float leftStart() const { return rightStart()-startGap(); }
+  float leadTarget() const { return leftStart()-PairLeadM; }
+  float restoreLeft() const { return -inner()-.15f; }
+  bool valid() const {
+    return std::isfinite(length)&&std::isfinite(wheelbase)&&wheelbase>0&&length<=100&&
+      rightStart()>PairGoalM&&leadTarget()>-PairGoalM+PairSettleM&&
+      PairFollowM>startGap()&&restoreLeft()>-outer()+PairSettleM;
+  }
+};
+inline float pairStopDistance(float v) {
+  v=std::max(0.f,v);return v*PairLatencyS+v*v/(2*PairBrakeMps2);
+}
+inline float pairClosingCap(float space) {
+  if(!std::isfinite(space)||space<=0)return 0;
+  return std::sqrt(PairBrakeMps2*PairBrakeMps2*PairLatencyS*PairLatencyS+2*PairBrakeMps2*space)-PairBrakeMps2*PairLatencyS;
+}
+inline float pairMinAxleGap() {return PairClearanceM+2*PairBodyOverhangM+PairPositionErrorM;}
+inline bool pairGapSafe(float gap,float vLeft,float vRight) {
+  return std::isfinite(gap)&&std::isfinite(vLeft)&&std::isfinite(vRight)&&
+    gap>=pairMinAxleGap()+pairStopDistance(vLeft)+pairStopDistance(-vRight);
+}
+inline float pairFollowCap(unsigned i,float centreGap) {
+  const float error=centreGap-PairFollowM;
+  const float correction=i==0?error:-error;
+  return std::clamp(PairTestMaxMps-.5f*std::max(0.f,correction-.05f),.15f,PairTestMaxMps);
+}
+
+enum class PairPhase:uint8_t { Idle, Arm, StageRight, StageLeft, Ready, SoloCenter,
+  SoloOpen, SoloClose, SoloReturn, Lead, Pass, PairOpen, PairClose, ReturnRight,
+  ReturnLeft, Done, RestoreArm, RestoreRight, RestoreLeft, Disarm, Fault };
+enum class PairAction:uint8_t { None, Arm, Move, Open, Close, Disarm };
+struct PairStep { PairAction action[2]{}; float target[2]{}; PairPhase next=PairPhase::Fault; };
+inline bool pairActive(PairPhase p) {return p!=PairPhase::Idle&&p!=PairPhase::Done&&p!=PairPhase::Fault;}
+inline PairStep pairStep(PairPhase p,const PairGeometry& g) {
+  using P=PairPhase;using A=PairAction;
+  switch(p) {
+    case P::Arm:return {{A::Arm,A::Arm},{0,0},P::StageRight};
+    case P::StageRight:return {{A::None,A::Move},{0,g.rightStart()},P::StageLeft};
+    case P::StageLeft:return {{A::Move,A::None},{g.leftStart(),0},P::Ready};
+    case P::Ready:return {{A::None,A::None},{0,0},P::SoloCenter};
+    case P::SoloCenter:return {{A::Move,A::None},{0,0},P::SoloOpen};
+    case P::SoloOpen:return {{A::Open,A::None},{0,0},P::SoloClose};
+    case P::SoloClose:return {{A::Close,A::None},{0,0},P::SoloReturn};
+    case P::SoloReturn:return {{A::Move,A::None},{g.leftStart(),0},P::Lead};
+    case P::Lead:return {{A::Move,A::None},{g.leadTarget(),0},P::Pass};
+    case P::Pass:return {{A::Move,A::Move},{-PairGoalM,PairGoalM},P::PairOpen};
+    case P::PairOpen:return {{A::Open,A::Open},{0,0},P::PairClose};
+    case P::PairClose:return {{A::Close,A::Close},{0,0},P::ReturnRight};
+    case P::ReturnRight:return {{A::None,A::Move},{0,g.rightStart()},P::ReturnLeft};
+    case P::ReturnLeft:return {{A::Move,A::None},{g.leftStart(),0},P::Done};
+    case P::RestoreArm:return {{A::Arm,A::Arm},{0,0},P::RestoreRight};
+    case P::RestoreRight:return {{A::None,A::Move},{0,g.rightStart()},P::RestoreLeft};
+    case P::RestoreLeft:return {{A::Move,A::None},{g.restoreLeft(),0},P::Disarm};
+    case P::Disarm:return {{A::Disarm,A::Disarm},{0,0},P::Idle};
+    default:return {};
+  }
+}
+struct PairObservation {float x=0;bool quiet=false,corridor=false,servoOpen=false,servoClosed=false;};
+inline bool pairStepComplete(const PairStep& s,const PairObservation (&o)[2]) {
+  for(unsigned i=0;i<2;++i) {
+    if(!o[i].quiet)return false;
+    switch(s.action[i]) {
+      case PairAction::Arm:if(!o[i].corridor||!o[i].servoClosed)return false;break;
+      case PairAction::Disarm:if(o[i].corridor)return false;break;
+      case PairAction::Move:if(!std::isfinite(o[i].x)||std::fabs(o[i].x-s.target[i])>PairSettleM)return false;break;
+      case PairAction::Open:if(!o[i].servoOpen)return false;break;
+      case PairAction::Close:if(!o[i].servoClosed)return false;break;
+      default:break;
+    }
+  }
+  return true;
+}
+}

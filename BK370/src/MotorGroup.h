@@ -8,6 +8,7 @@
 #include "SyncMetrics.h"
 #include "LastRunTrace.h"
 #include "PositionTicks.h"
+#include "SharedPairSequence.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -144,6 +145,7 @@ class MotorGroup {
         !refreshEncoders(now) || !canResetReference(now)) return false;
     const RuntimeSharedGeometry g{length,WheelbaseMm/1000.f};
     if (enabled && !g.valid()) return false;
+    if (pairCorridor_) return false;
     if (runtimeShared_ == enabled && (!enabled || fabsf(length-runtimeLength_)<.001f)) return true;
     if (enabled) {
       runtimeLength_=length; side_=side;
@@ -159,6 +161,27 @@ class MotorGroup {
     position=target=referenceM_=0;
     stopPending_=false;
     log("SHARED","enabled=%d length=%.3f; mark physical centre again",enabled,length);
+    return true;
+  }
+  bool pairCorridor() const {return pairCorridor_;}
+  bool pairQuiet(uint32_t now) const {
+    return mode==Mode::Idle && !applied[0] && !applied[1] &&
+        wheelsQuiet(now,PairQuietMs) && fabsf(wheelMps(0))<=.02f && fabsf(wheelMps(1))<=.02f;
+  }
+  bool configurePairCorridor(bool enabled,uint32_t now) {
+    if (!runtimeShared_ || !centered || !surveyed_ || !ready() ||
+        !refreshEncoders(now) || !pairQuiet(now)) return false;
+    const PairGeometry g{runtimeLength_,WheelbaseMm/1000.f};
+    if (!g.valid()) return false;
+    const RuntimeSharedGeometry normal{runtimeLength_,WheelbaseMm/1000.f};
+    if (!enabled && (!normal.contains(side_,position) ||
+        wheelPosition(false)+HalfWheelbaseM<normal.low(side_) ||
+        wheelPosition(true)-HalfWheelbaseM>normal.high(side_))) return false;
+    low_=enabled?-g.outer():normal.low(side_);
+    high_=enabled?g.outer():normal.high(side_);
+    pairCorridor_=enabled;
+    target=position;stopPending_=false;
+    log("PAIR","corridor=%d %.3f..%.3f",enabled,low_,high_);
     return true;
   }
   uint8_t startSpeedDkmh = DefaultStartSpeedDkmh, finishSpeedDkmh = DefaultFinishSpeedDkmh;
@@ -405,6 +428,7 @@ class MotorGroup {
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY) {
     permitted_ = permit;
     if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
+    if (pairCorridor_) speedCapMps=min(speedCapMps,PairTestMaxMps);
     if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
     const uint32_t sampleMs = now - sampledAt_;
     const bool freshSpeed = sampleMs >= 20;
@@ -982,7 +1006,7 @@ class MotorGroup {
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
   int8_t stoppedDirection_ = 0;
   int side_ = 0;
-  bool runtimeShared_=false;
+  bool runtimeShared_=false, pairCorridor_=false;
   float runtimeLength_=SharedCableM, separateLength_=2*TrackHalfLengthM;
   float effectiveTargetKmh_[2]{};
   bool surveyed_ = false;

@@ -83,9 +83,10 @@ class ServoOutput {
     travelMs_ = 0;
     angle = 0;
   }
-  void close(uint32_t now) {
-    if (!write(closedAngle, now)) { off(); return; }
+  bool close(uint32_t now) {
+    if (!write(closedAngle, now)) { off(); return false; }
     enabled = cycling_ = false;
+    return true;
   }
   bool configure(uint8_t closeDegrees, uint8_t openDegrees) {
     if (closeDegrees >= openDegrees || openDegrees > 180) return false;

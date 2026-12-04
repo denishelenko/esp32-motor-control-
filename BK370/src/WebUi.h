@@ -156,7 +156,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 </main><div id="replaceBattery" role="alert" hidden><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button id="staleStop" type="button" disabled style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800">Аварійний СТОП</button><a href="/network" target="_blank" rel="noopener">Діагностика мережі</a></div><script>
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
-let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15;
+let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8;
 document.title="Керування каретками";
 document.querySelector("h1").textContent=single?"Каретка":"Каретки";
 if(single){document.getElementById("link").hidden=true;document.querySelector('[data-carriage="2"]').hidden=true;}
@@ -400,11 +400,11 @@ function redraw(){
  const sharedReady=legacyShared?bothReady&&state.every(x=>x.surveyed):serverSharedReady;
  $("sharedToggleLabel").hidden=!sharedAvailable;
  $("sharedModeToggle").checked=shared&&!legacyShared;
- $("sharedModeToggle").disabled=!bothStopped||state.some(x=>x.servoEnabled);
+ $("sharedModeToggle").disabled=pairRunning||!bothStopped||state.some(x=>x.servoEnabled);
  $("sharedModeToggle").title=sharedMismatch?"Підтвердьте режим повторно після зупинки обох кареток":"";
  $("pairProgram").hidden=!shared||legacyShared;
- $("pairProgram").disabled=!sharedPairAvailable||!sharedReady;
- $("pairProgram").title=sharedPairAvailable?"Парний сценарій":"Очікує перевірки захисту від зіткнення";
+ $("pairProgram").disabled=pairRunning||!sharedPairAvailable;
+ $("pairProgram").title=sharedPairAvailable?`Тестовий парний сценарій · до ${pairTestMaxKmh.toFixed(1)} км/год`:"Потрібні зв’язок, мітки та спокій обох кареток";
  $("pairProgram").classList.toggle("active",pairSelected);
  $("pairProgram").setAttribute("aria-pressed",String(pairSelected));
  document.querySelector(".readout").hidden=shared;
@@ -464,15 +464,16 @@ function redraw(){
  $("targetIcon").style.left=pct(p);$("targetDot").style.left=targetPct(t);
  if(!drag)$("target").value=t;
  all("[data-speed]").forEach(b=>{
-  b.disabled=gan||!c.online||(shared&&Number(b.dataset.speed)>sharedMaxKmh);
+  b.disabled=pairRunning||pairCorridor||gan||!c.online||(shared&&Number(b.dataset.speed)>sharedMaxKmh);
   b.setAttribute("aria-pressed",!gan&&Math.min(shared?sharedMaxKmh:20,Number(c.speed))===Number(b.dataset.speed));
  });
- const operating=state.some(x=>x.online&&(x.moving||x.servoEnabled||x.lightTest))||surveying||parking||parkWaitMs>0;
+ const operating=pairRunning||state.some(x=>x.online&&(x.moving||x.servoEnabled||x.lightTest))||surveying||parking||parkWaitMs>0;
  $("stop").textContent=operating?"СТОП":"СТАРТ";
  $("stop").title=operating?"Штатна зупинка; за потреби використовуйте аварійний STOP.":"Запуск";
  const canStart=c.ready&&positionKnown&&(!gan||ganLimit>0.01)&&(!shared||sharedReady);
- $("stop").disabled=!operating&&!canStart;
- all("[data-program]").forEach(b=>b.disabled=!canStart);
+ $("stop").disabled=!operating&&!(pairSelected?sharedPairAvailable:(canStart||(pairCorridor&&sharedPairAvailable)));
+ all("[data-program]").forEach(b=>b.disabled=pairRunning||!(canStart||(pairCorridor&&sharedPairAvailable)));
+ if(pairRunning||pairCorridor){$("target").disabled=true;$("left").disabled=$("right").disabled=$("zero").disabled=true;$("servoOn").disabled=$("servoOff").disabled=true;}else{$("servoOn").disabled=$("servoOff").disabled=!c.online;}
  const phase=visual.angle<targetAngle-1?"відкривається":visual.angle>targetAngle+1?"закривається":targetAngle?"відкрито":"закрито";
  $("servoState").textContent=c.servoEnabled?phase+" · "+Math.round(visual.angle)+"°":"вимкнено · 0°";
  $("servoArm").style.transform="translateY(-50%) rotate("+(visual.angle-90)+"deg)";
@@ -486,6 +487,8 @@ function redraw(){
 function setState(s){
  shared=legacyShared||!!s.sharedMode;sharedAvailable=!!s.sharedAvailable;sharedMismatch=!!s.sharedMismatch;
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
+ pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
+ if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  if(!shared)pairSelected=false;
  wheelTestReady=!!s.wheelTestReady;
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
