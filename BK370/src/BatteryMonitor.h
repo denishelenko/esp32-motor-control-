@@ -72,7 +72,7 @@ class BatteryMonitor {
   uint32_t sampleAge(uint32_t now) const { return now - freshAt_; }
   InaFailure failure(uint32_t now) const {
     if (overCurrent || currentTrip_.load(std::memory_order_acquire)) return InaFailure::OverCurrent;
-    if (voltageLocked_) return InaFailure::LowVoltage;
+    if (voltageLocked_ || voltageSag_) return InaFailure::LowVoltage;
     if (!valid) return InaFailure::BusInvalid;
     if (!currentValid) return InaFailure::CurrentInvalid;
     if (sampleAge(now)>750) return InaFailure::Stale;
@@ -80,7 +80,7 @@ class BatteryMonitor {
     return InaFailure::None;
   }
   bool allowed(uint32_t now) const {
-    return valid && currentValid && !locked && !currentTrip_.load(std::memory_order_acquire) && now - freshAt_ <= 750;
+    return valid && currentValid && !locked && !voltageSag_ && !currentTrip_.load(std::memory_order_acquire) && now - freshAt_ <= 750;
   }
   void tick(uint32_t now) {
     if (currentTrip_.load(std::memory_order_acquire) && !overCurrent) {
@@ -112,14 +112,15 @@ class BatteryMonitor {
     minimumBatchMv_ = valid ? uint32_t(min(batch.busRaw,batch.minBusRaw)) * 5 / 4 : 0;
     if (valid) {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
-      if (now - freshAt_ > 750) voltageRecoveryActive_ = false;
+      if (now - freshAt_ > 250) clearVoltageTimers();
       freshAt_ = now;
       if constexpr (InaMeasuresBatteryFeed) {
-        updateBatteryVoltage(now, minimumBatchMv_);
+        const uint16_t maxMv = uint32_t(batch.maxBusRaw) * 5 / 4;
+        updateBatteryVoltage(now, minimumBatchMv_, maxMv);
       }
     } else {
+      clearVoltageTimers();
       lowSamples_ = 0;
-      voltageRecoveryActive_ = false;
     }
     if (batteryLow_) peaks.flags |= InaBatteryLow;
     if (voltageLocked_) peaks.flags |= InaBatteryCritical;
@@ -147,39 +148,57 @@ class BatteryMonitor {
   }
   bool ready(uint32_t now) const { return allowed(now) && lowSamples_ == 0; }
  private:
-  void updateBatteryVoltage(uint32_t now, uint16_t minMv) {
-    if (minMv <= ShutdownMv) shutdownRequested_ = true;
-    // Do not re-enable motion after a voltage rebound.
+  void clearVoltageTimers() {
+    cutoffTiming_ = shutdownTiming_ = voltageRecoveryActive_ = false;
+  }
+  static bool confirmed(bool below, uint32_t now, uint32_t duration, bool &timing, uint32_t &since) {
+    if (!below) { timing = false; return false; }
+    if (!timing) { timing = true; since = now; }
+    return now - since >= duration;
+  }
+  void updateBatteryVoltage(uint32_t now, uint16_t minMv, uint16_t maxMv) {
+    // Stop immediately on a severe dip, but do not latch sleep from one sample.
+    if (minMv <= ShutdownMv && !voltageLocked_ && !voltageSag_) {
+      voltageSag_ = true;
+      voltageTripMv_ = minMv;
+      log("POWER", "Battery sag at %u mV; outputs disabled until stable recovery", unsigned(minMv));
+    }
+    const bool shutdown = confirmed(maxMv <= ShutdownMv, now, BatteryShutdownConfirmMs,
+                                    shutdownTiming_, shutdownSince_);
+    const bool cutoff = confirmed(maxMv <= CutoffMv, now, BatteryCutoffConfirmMs,
+                                  cutoffTiming_, cutoffSince_);
+    if (shutdown && !shutdownRequested_) {
+      shutdownRequested_ = true;
+      log("POWER", "Battery shutdown confirmed at %u mV", unsigned(minMv));
+    }
+    if ((cutoff || shutdown) && !voltageLocked_) {
+      voltageTripMv_ = minMv;
+      voltageLocked_ = locked = batteryLow_ = true;
+      log("POWER", "Battery critical confirmed at %u mV; outputs disabled", unsigned(minMv));
+    }
     if (voltageLocked_) return;
     if (minMv <= LowBatteryMv) batteryLow_ = true;
-    if (minMv <= CutoffMv) {
+    if (maxMv <= CutoffMv) {
       if (lowSamples_ < UINT8_MAX) ++lowSamples_;
-      if (!voltageLocked_) {
-        voltageTripMv_ = minMv;
-        log("POWER", "Battery critical at %u mV; outputs disabled", unsigned(minMv));
-      }
-      voltageLocked_ = locked = true;
-      voltageRecoveryActive_ = false;
-      return;
-    }
-    lowSamples_ = 0;
+    } else lowSamples_ = 0;
     if (minMv < RecoveryMv || !currentValid) {
       voltageRecoveryActive_ = false;
       return;
     }
-    if (!batteryLow_) return;
+    if (!batteryLow_ && !voltageSag_) return;
     if (!voltageRecoveryActive_) {
       voltageRecoveryActive_ = true;
       voltageRecoveryAt_ = now;
     }
     if (now - voltageRecoveryAt_ < BatteryRecoveryMs) return;
-    batteryLow_ = voltageRecoveryActive_ = false;
-    log("POWER", "Low battery warning cleared");
+    batteryLow_ = voltageSag_ = voltageRecoveryActive_ = false;
+    voltageTripMv_ = 0;
+    log("POWER", "Battery voltage stable; new command required");
   }
   struct Batch {
     float sum = 0, peak = 0;
     uint32_t count = 0;
-    uint16_t busRaw = 0, minBusRaw = UINT16_MAX;
+    uint16_t busRaw = 0, minBusRaw = UINT16_MAX, maxBusRaw = 0;
     bool busValid = false, clipped = false;
   };
 
@@ -206,6 +225,7 @@ class BatteryMonitor {
       if (busValid) {
         batch_.busRaw = bus;
         batch_.minBusRaw = min(batch_.minBusRaw, bus);
+        batch_.maxBusRaw = max(batch_.maxBusRaw, bus);
         batch_.busValid = true;
       }
       if (shuntValid) {
@@ -273,7 +293,9 @@ class BatteryMonitor {
   bool recoveryStarted_ = false;
   uint8_t lowSamples_ = 0;
   bool voltageLocked_ = false, batteryLow_ = false, voltageRecoveryActive_ = false;
-  bool shutdownRequested_ = false;
+  bool shutdownRequested_ = false, voltageSag_ = false;
+  bool cutoffTiming_ = false, shutdownTiming_ = false;
+  uint32_t cutoffSince_ = 0, shutdownSince_ = 0;
   std::atomic<bool> reducedSampling_{false};
   uint32_t voltageRecoveryAt_ = 0;
   uint16_t voltageTripMv_=0, minimumBatchMv_=0;

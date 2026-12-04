@@ -404,6 +404,7 @@ class Firmware {
     const auto status = local_.status(millis());
     String html = "<!doctype html><html lang='uk'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Замініть батарею</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#171D19;color:#F2EDE3;font:16px system-ui;text-align:center}section{padding:24px}h1{font-size:clamp(28px,6vw,48px);margin:12px 0}strong{font-size:28px;color:#D99A50}p{color:#BAC2B2}</style><section><svg width='64' height='38' viewBox='0 0 64 38' fill='none' stroke='#D99A50' stroke-width='3'><rect x='2' y='3' width='54' height='32' rx='5'/><path d='M57 13h5v12h-5M29 10v12M29 26v2'/></svg><h1>Замініть батарею</h1>";
     if (status.mv) { html += "<strong>"; html += String(status.mv/1000.f, 2); html += " В</strong>"; }
+    if (local_.batteryTripMv()) { html += "<p>Напруга спрацювання: "; html += String(local_.batteryTripMv()/1000.f, 2); html += " В</p>"; }
     html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При 9,6 В зв’язок вимкнеться. Після заміни батареї перезапустіть каретку.</p></section></html>";
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "text/html; charset=utf-8", html);

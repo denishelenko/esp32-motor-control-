@@ -57,6 +57,7 @@ constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds
 constexpr uint16_t EmptyMv = 9600, FullMv = 12400;
 constexpr uint16_t CutoffMv = 10000, LowBatteryMv = 10000, RecoveryMv = 10200;
 constexpr uint16_t ShutdownMv = 9600;
+constexpr uint32_t BatteryCutoffConfirmMs = 2000, BatteryShutdownConfirmMs = 1000;
 static_assert(ShutdownMv < CutoffMv && CutoffMv <= RecoveryMv, "Battery thresholds must be ordered");
 constexpr uint32_t BatteryRecoveryMs = 2000;
 constexpr float LowBatteryMaxKmh = 5.f;

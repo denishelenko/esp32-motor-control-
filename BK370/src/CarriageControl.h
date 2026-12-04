@@ -179,6 +179,7 @@ class Carriage {
   }
   void setStandby(bool enabled) { standby_ = enabled; }
   bool batteryShutdown() const { return UseIna226 && battery.batteryShutdown(); }
+  uint16_t batteryTripMv() const { return UseIna226 ? battery.voltageTripMv() : 0; }
   void enterBatteryStandby() {
     standby_ = true;
     led(RedPin, false, red_); led(GreenPin, false, green_); led(StrobePin, false, strobe_);
