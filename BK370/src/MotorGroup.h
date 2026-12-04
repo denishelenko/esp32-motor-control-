@@ -7,6 +7,7 @@
 #include "DriveDiagnostics.h"
 #include "SyncMetrics.h"
 #include "LastRunTrace.h"
+#include "PositionTicks.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -427,8 +428,13 @@ class MotorGroup {
     if (positionKnown && boundaryLeft <= stopLeadM() &&
         (mode == Mode::Timed || mode == Mode::Jog)) { stop(now, "track limit"); return; }
 
-    const float remaining = sign * (target - (positionKnown ? positionForTarget(target) : position));
     const bool positioning = positionCommand();
+    const bool tickPositioning = positionKnown && ordinaryPositionCommand();
+    const auto error = tickPositioning ? targetTickError(sign) :
+        PositionTickError{sign * (target - (positionKnown ? positionForTarget(target) : position)),
+                          sign * (target - (positionKnown ? positionForTarget(target) : position))};
+    const float remaining = float(error.actualM);
+    const float controlRemaining = float(error.controlM);
     if (positioning) {
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
@@ -438,7 +444,7 @@ class MotorGroup {
         return;
       }
 
-      if (serviceFinalApproach(remaining, now)) return;
+      if (serviceFinalApproach(remaining, controlRemaining, now)) return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
         return;
@@ -467,7 +473,7 @@ class MotorGroup {
     if (now - lastUpdate_ < 10) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
-    const float targetMps=computeTargetSpeed(sign,positioning,remaining,positionKnown,boundaryLeft,elapsed,creeping,speedCapMps);
+    const float targetMps=computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,speedCapMps);
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     float progressDifference=0;
     if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference,speedCapMps)) return;
@@ -610,20 +616,35 @@ class MotorGroup {
     if (metres == high_) return wheelPosition(true) - HalfWheelbaseM;
     return position;
   }
+  bool ordinaryPositionCommand() const { return mode == Mode::Target || mode == Mode::Program; }
+  PositionTickError targetTickError(int sign) const {
+    const int axle = target == low_ ? (Motor1OnRight ? 1 : 0) :
+                     target == high_ ? (Motor1OnRight ? 0 : 1) : -1;
+    const int64_t ticks[2]{count[0] - origin_[0], count[1] - origin_[1]};
+    return positionTickError(double(target) - double(referenceM_), sign, ticks, metersPerCount_, axle);
+  }
+  // Accept a quiet short stop, not an overshoot or a stall away from the target.
+  static constexpr float PositionSettleToleranceM = .025f;
+  static constexpr float PositionNumericToleranceM = .000001f;
   float stopLeadM() const { return tuning.stopMm/1000.f; }
   float pwmCeiling(unsigned i) const {
     const float requestedCeiling = maxPwm / 100.0f;
     return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
   }
   enum class FinalPhase : uint8_t { Drive, Brake, Creep };
-  bool serviceFinalApproach(float remaining, uint32_t now) {
-    if (finalPhase_ == FinalPhase::Drive && remaining > stopLeadM()) return false;
+  bool serviceFinalApproach(float remaining, float controlRemaining, uint32_t now) {
+    const bool ordinary = ordinaryPositionCommand();
+    const bool quietNearTarget = ordinary && remaining >= 0 &&
+        remaining <= PositionSettleToleranceM && now - started_ >= 100U &&
+        now - lastEncoderChange_ >= 100U &&
+        fabsf(wheelMps(0)) <= .02f && fabsf(wheelMps(1)) <= .02f;
+    if (finalPhase_ == FinalPhase::Drive && controlRemaining > stopLeadM() && !quietNearTarget) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
     if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
       stop(now, "braking or creep timed out");
       return true;
     }
-    const float tolerance = mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
+    const float tolerance = ordinary ? PositionSettleToleranceM : mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
     if (finalPhase_ == FinalPhase::Drive || (finalPhase_ == FinalPhase::Creep && remaining <= tolerance)) {
       targetCentiKmh = 0;
       finalPhase_ = FinalPhase::Brake;
@@ -657,7 +678,14 @@ class MotorGroup {
       surveyed_ = true;
       log("ENCODER", "shared cable survey complete at %.3f m", position);
     }
-    if (fabsf(remaining) > ProgramOvershootToleranceM || mode != Mode::Program) {
+    if (ordinary) {
+      // Do not advance a program after an overshoot or an excessive short stop.
+      if (remaining < -PositionNumericToleranceM || remaining > tolerance || mode == Mode::Target) {
+        stop(now, remaining < -PositionNumericToleranceM ? "target overshot" :
+                  remaining > tolerance ? "stopped short; no automatic restart" : "at target, wheels stopped");
+        return true;
+      }
+    } else {
       stop(now, remaining < -TargetToleranceM ? "target overshot" : remaining > tolerance ? "stopped short; no automatic restart" : "at target, wheels stopped");
       return true;
     }

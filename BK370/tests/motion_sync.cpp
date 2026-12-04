@@ -140,6 +140,34 @@ int main(){
  for(uint32_t t=570;t<=1200;t+=10){tick(approach,t);pins(0);}
  assert(approach.mode==Mode::Idle&&!approach.faulted());
  std::cout<<"PASS normal target near stop: no brake-and-restart creep\n";
+ // Directional integer target and quiet short stop.
+ assert(directedGoalTick(3721.497,1)==3721);
+ assert(directedGoalTick(-3721.497,-1)==-3721);
+ const float steps[2]{.0005f,.0005f};
+ const int64_t counts[2]{100,101}, negative[2]{-100,-101};
+ const double offset=100.75*double(steps[0]);
+ auto e=positionTickError(offset,1,counts,steps,-1);
+ assert(e.actualM>0 && e.controlM==0);
+ auto reverse=positionTickError(-offset,-1,negative,steps,-1);
+ assert(reverse.actualM>0 && reverse.controlM==0);
+ const float unequal[2]{.0005f,.0006f};
+ const int64_t unequalCounts[2]{100,83};
+ auto mixed=positionTickError(.0501,1,unequalCounts,unequal,-1);
+ assert(mixed.actualM>0 && mixed.controlM==0);
+ for (auto dir:{Direction::Left,Direction::Right}) {
+   prepare();MotorGroup m;center(m);
+   const int sign=int8_t(dir);
+   assert(m.moveTo(sign*.3f,350));
+   for(uint32_t t=360;t<=550;t+=10)tick(m,t);
+   const int64_t near=std::llround(.282f*m.traceCountsPerM(0));
+   encoderCount[0]=encoderCount[1]=sign*near;
+   for(uint32_t t=560;t<=1200;t+=10)tick(m,t);
+   assert(m.mode==Mode::Idle&&!m.faulted());
+   assert(std::string(m.lastStopReason)=="at target, wheels stopped");
+   assert(sign*m.position<=.3f);
+   pins(0);
+ }
+ std::cout<<"PASS integer goals and quiet 18 mm short stop in both directions\n";
  SharedUiState ui;assert(ui.selected==1);assert(ui.set(1,SharedUiState::Start,2.5f));assert(ui.drafts[0].has(SharedUiState::Start)&&!ui.drafts[1].has(SharedUiState::Start));assert(MotorOverCurrentTripA == 8.0f);assert(ui.set(2,SharedUiState::CurrentA,8));assert(!ui.set(2,SharedUiState::CurrentA,8.1f));assert(!ui.set(2,SharedUiState::CurrentA,10));assert(ui.set(1,SharedUiState::AccelShare,33));assert(ui.set(1,SharedUiState::BrakeShare,33));assert(!ui.set(1,SharedUiState::AccelShare,71));assert(!ui.set(2,SharedUiState::CurrentA,.4f));assert(!ui.set(1,SharedUiState::RampCm,NAN));assert(!ui.set(0,SharedUiState::Start,2.0f));assert(!ui.set(1,SharedUiState::ClosedMs,123));
  ui.reconcile(1,SharedUiState::Start,2.0f);assert(ui.drafts[0].has(SharedUiState::Start));ui.reconcile(1,SharedUiState::Start,2.5f);assert(!ui.drafts[0].has(SharedUiState::Start));
  MotionLease lease;lease.heartbeat(7,100);assert(lease.owner==MotionLease::None);assert(lease.acquire(8,200));assert(!lease.acquire(7,201));lease.heartbeat(7,1400);assert(lease.expired(1700));lease.heartbeat(8,1600);assert(!lease.expired(1700));assert(lease.disconnected(8)&&!lease.disconnected(7));lease.release();assert(lease.acquire(7,1700));
