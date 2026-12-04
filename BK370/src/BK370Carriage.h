@@ -1043,6 +1043,8 @@ class Firmware {
     d["traceId"]=sharedTrace_?sharedTrace_->id:0;
     d["traceRows"]=sharedTrace_?sharedTrace_->size():0;
     d["traceComplete"]=sharedTrace_&&sharedTrace_->complete;
+    d["faultTraceId"]=faultTrace_?faultTrace_->id:0;
+    d["faultTraceRows"]=faultTrace_?faultTrace_->size():0;
     d["pendingOp"]=unsigned(pending_.op);d["pendingAgeMs"]=pending_.op==Op::Idle?0:now-pendingAt_;
     d["sequence"]=sequence_;d["linked"]=linked_;d["jogNode"]=calJogNode_;d["settling"]=calJogSettling_;
     d["leaseOwner"]=lease_.owner;d["leaseAgeMs"]=lease_.age(now);
@@ -1123,10 +1125,26 @@ class Firmware {
       sharedTrace_->add(row,force);
     }
   }
+  bool startSharedTrace(uint32_t now) {
+    if(!sharedTrace_)return false;
+    if(sharedTrace_==faultTrace_) {
+      if(!spareTrace_) {
+        void* mem=heap_caps_malloc(sizeof(SharedRunTrace),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        if(mem)spareTrace_=new(mem) SharedRunTrace;
+        else return false;
+      }
+      sharedTrace_=spareTrace_;spareTrace_=nullptr;
+    }
+    sharedTrace_->id=sharedTraceSerial_;
+    sharedTrace_->begin(now);sharedTraceSerial_=sharedTrace_->id;
+    traceFaultPending_=false;
+    return true;
+  }
   void captureSharedFailure(uint32_t now,const char* reason) {
     lastSharedFault_=reason;
     if(sharedTrace_) {
-      if(!sharedTrace_->collecting)sharedTrace_->begin(now);
+      if(!sharedTrace_->collecting && !startSharedTrace(now))return;
+      traceFaultPending_=true;
       sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
     }
   }
@@ -1135,18 +1153,22 @@ class Firmware {
       if(!sharedTrace_)return;
       const bool active=motionActive(now)||!statusStill(local_.status(now))||
           (diagnosticRadioOnline(now)&&!statusStill(remoteState_));
-      if(runtimeShared_&&active&&!sharedTrace_->collecting) {
-        sharedTrace_->begin(now);captureSharedTrace(now,"RUN_START",true);
-      }
+      if(runtimeShared_&&active&&!sharedTrace_->collecting && startSharedTrace(now))
+        captureSharedTrace(now,"RUN_START",true);
       if(sharedTrace_->collecting) {
         captureSharedTrace(now);sharedTrace_->service(now,active);
+        if(traceFaultPending_&&sharedTrace_->complete) {
+          if(faultTrace_&&faultTrace_!=sharedTrace_)spareTrace_=faultTrace_;
+          faultTrace_=sharedTrace_;traceFaultPending_=false;
+        }
       }
     }
   }
   void serveSharedRunMeta() {
     if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
-    if(!sharedTrace_) {runError(503,"Немає пам’яті PSRAM для спільного запису.");return;}
-    const auto& t=*sharedTrace_;
+    const auto* trace=server_.arg("kind")=="fault"?faultTrace_:sharedTrace_;
+    if(!trace) {runError(404,"Запис недоступний.");return;}
+    const auto& t=*trace;
     if(!t.id||!t.size()) {runError(404,"Спільний запуск ще не записано.");return;}
     if(!t.complete) {runError(409,"Запис ще триває; дочекайтеся зупинки.");return;}
     JsonDocument d;
@@ -1171,8 +1193,9 @@ class Firmware {
   }
   void serveSharedRunData() {
     if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
-    if(!sharedTrace_||!sharedTrace_->complete) {runError(409,"Немає завершеного запису.");return;}
-    const auto& t=*sharedTrace_;
+    const auto* trace=server_.arg("kind")=="fault"?faultTrace_:sharedTrace_;
+    if(!trace||!trace->complete) {runError(409,"Немає завершеного запису.");return;}
+    const auto& t=*trace;
     if(strtoul(server_.arg("boot").c_str(),nullptr,10)!=boot_||
         strtoul(server_.arg("run").c_str(),nullptr,10)!=t.id) {runError(409,"Запис змінився.");return;}
     const size_t after=strtoul(server_.arg("after").c_str(),nullptr,10);
@@ -1393,7 +1416,7 @@ class Firmware {
     linked_=false; // The sequence owns both carriages independently of the link button.
     alignLeftOut_=std::min(local_.status(now).position,-SharedAlignM);
     setPairPhase(alignment?PairPhase::AlignArm:restore?PairPhase::RestoreArm:PairPhase::Arm,now);
-    if(sharedTrace_) {sharedTrace_->begin(now);captureSharedTrace(now,alignment?"ALIGN_START":"PAIR_START",true);}
+    if(startSharedTrace(now))captureSharedTrace(now,alignment?"ALIGN_START":"PAIR_START",true);
     notifyClient(alignment?"Вирівнювання K1 −1,30 м / K2 +1,30 м.":restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
     return true;
   }
@@ -1538,6 +1561,7 @@ class Firmware {
     alignAfterSetup_=false;
     lastSystemStop_ = reason; lastSystemStopAt_ = now;
     if(sharedTrace_&&sharedTrace_->collecting) {
+      if(pairActive(pairPhase_) && strcmp(reason,"pair stopped by operator"))traceFaultPending_=true;
       sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
     }
     if(calJogNode_) {calJogNode_=0;calJogDir_=0;calJogSettling_=true;op=Op::Abort;}
@@ -2242,6 +2266,10 @@ class Firmware {
   uint32_t pairAt_=0,pairAckAt_=0;
   float remotePairCap_=0.f;
   SharedRunTrace* sharedTrace_=nullptr;
+  SharedRunTrace* faultTrace_=nullptr;
+  SharedRunTrace* spareTrace_=nullptr;
+  uint32_t sharedTraceSerial_=0;
+  bool traceFaultPending_=false;
   SharedPowerTrace remoteSharedPower_{};
   const char* lastSharedFault_="";
   bool remoteHttpSafe_=false,diagWasShared_=false;
