@@ -165,7 +165,7 @@ class Carriage {
   bool pairCorridor() const {return motors.pairCorridor();}
   bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
   bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
-  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY) {
+  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false) {
     traceServoBeforeStop_ = servo.enabled;
     traceLinkOk_=linkOk;
     if constexpr (UseIna226) battery.tick(now);
@@ -181,7 +181,8 @@ class Carriage {
     if (motors.faulted()) servo.off();
     servo.tick(now);
     traceService(now);
-    const bool operational = permit && !motors.faulted();
+    // Lights describe local hardware, not the coordinator's permission to drive.
+    const bool operational = (linkOk || sharedLightLink) && powerAllowed(now) && !motors.faulted();
     if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
     const bool strobing = servo.enabled && servo.angle >= 90 && servo.angle <= 180 &&
         servo.angle != servo.closedAngle;

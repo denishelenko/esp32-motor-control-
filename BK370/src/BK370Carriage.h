@@ -22,6 +22,7 @@
 #include "NetworkHistory.h"
 #include "NetworkPage.h"
 #include "LastRunPage.h"
+#include "SharedLogPage.h"
 #ifndef MC_HOME_SSID
 #define MC_HOME_SSID ""
 #endif
@@ -166,6 +167,11 @@ class Firmware {
           "<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a><a class=\"logLink\" href=\"/logs2\" target=\"_blank\" rel=\"noopener\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs/events", HTTP_GET, [this] { serveEventLog(); });
+      server_.on("/logs/shared", HTTP_GET, [this] {
+        server_.sendHeader("Cache-Control","no-store");
+        server_.send(200,"text/html; charset=utf-8",SHARED_LOG_HTML);
+      });
+      server_.on("/logs/shared/data", HTTP_GET, [this] { serveSharedLog(); });
       server_.on("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
       server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
       server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
@@ -211,7 +217,7 @@ class Firmware {
     if constexpr (Role != 2) {
       expireOperator(millis());
       uint32_t at=millis();
-      if (!sharedInterlockActive() || !motionActive(millis())) server_.handleClient();
+      if (!sharedInterlockActive() || sharedHttpSafe(millis())) server_.handleClient();
       networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
       expireOperator(millis());
       at=millis();
@@ -229,13 +235,16 @@ class Firmware {
       const bool permit=online && remoteArmed_ && (!SharedCable || pairPermit_) &&
           (!runtimeShared_ || (pairPermit_ && now-radioAt_<=SharedFreshMs));
       if constexpr (MixedGan) local_.tick(now,permit);
-      else local_.tick(now,permit,local_.pairCorridor()?remotePairCap_:INFINITY);
+      else local_.tick(now,permit,local_.pairCorridor()?remotePairCap_:INFINITY,
+          runtimeShared_ && online && remoteArmed_);
+      recordSharedDiagnostics(now);
       if (enterCriticalStandby(now)) return;
       if (now - sentAt_ >= 80) sendStatus(now);
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
       // No bulk HTTP while this carriage is moving.
       const auto runState=local_.status(now);
-      if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1] && !runtimeShared_) {
+      if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1] &&
+          (!runtimeShared_ || (remoteHttpSafe_ && online && now-radioAt_<=SharedFreshMs && local_.pairQuiet(now)))) {
         const uint32_t at=millis();
         server_.handleClient();
         networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
@@ -269,8 +278,10 @@ class Firmware {
         if(calJogSettling_ && pending_.op==Op::Idle && online &&
             local_.pairQuiet(now) && remotePairQuiet_) calJogSettling_=false;
       }
-      if(calJogNode_ && !sharedJogPermit(now,calJogNode_,calJogDir_,true))
+      if(calJogNode_) if(const char* reason=sharedJogBlock(now,calJogNode_,calJogDir_,true)) {
+        log("SHARED","JOG STOP K%d %s",calJogNode_,reason);
         stopBoth(now,"calibration jog timeout or interlock");
+      }
       const bool runtimeSafe=!calJogSettling_ &&
           (calJogNode_ ? sharedJogPermit(now,calJogNode_,calJogDir_,true) : runtimePairHealthy(now));
       if constexpr (Role == 1 && !MixedGan && !SharedCable) {
@@ -278,6 +289,8 @@ class Firmware {
           const auto own=local_.status(now);
           if (own.mode!=Mode::Idle || own.pwm[0] || own.pwm[1] || own.servo ||
               remoteState_.mode!=Mode::Idle || remoteState_.pwm[0] || remoteState_.pwm[1] || remoteState_.servo) {
+            const char* reason=calJogNode_?sharedJogBlock(now,calJogNode_,calJogDir_,true):runtimePairBlock(now);
+            log("SHARED","STOP %s",diagReason(reason));
             runtimeFault_=true;
             stopBoth(now,"shared odometry/telemetry interlock");
             notifyClient("Спільний трос: захист зупинив обидві каретки. Перевірте позиції та повторно підтвердьте режим.");
@@ -287,8 +300,9 @@ class Firmware {
       const bool permit = (!SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered)) &&
           (!(runtimeShared_ || remoteRuntimeShared_) || (runtimeSafe && (!calJogNode_ || calJogNode_==1)));
       if constexpr (MixedGan) local_.tick(now,permit);
-      else local_.tick(now,permit,local_.pairCorridor()?pairSpeedCap(0,now):INFINITY);
+      else local_.tick(now,permit,local_.pairCorridor()?pairSpeedCap(0,now):INFINITY,runtimeShared_);
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
+      recordSharedDiagnostics(now);
       if (enterCriticalStandby(now)) return;
       if (now - pwmAt_ >= 100 || !pwmHistory_.end()) {
         pwmAt_ = now;
@@ -338,6 +352,7 @@ class Firmware {
     server_.send(code,"text/plain; charset=utf-8",message);
   }
   bool runDownloadSafe(uint32_t now) const {
+    if constexpr(Role==1) if(sharedInterlockActive())return sharedHttpSafe(now);
     const auto own=local_.status(now);
     if(own.mode!=Mode::Idle || own.pwm[0] || own.pwm[1])return false;
     if constexpr(Role==1) {
@@ -348,12 +363,11 @@ class Firmware {
     return true;
   }
   void serveRunPage() {
-    if(!runDownloadSafe(millis())) {runError(409,"Зупиніть рух перед завантаженням журналу.");return;}
     String html(LAST_RUN_HTML),nav;
     if constexpr(Role!=2) {
-      nav="<a href=\"/\">Керування</a><a href=\"/logs\">Журнал</a><a href=\"/network\">Мережа</a>";
+      nav="<a href=\"/\">Керування</a><a href=\"/logs\">Журнал</a><a href=\"/logs/shared\">Спільні логи</a><a href=\"/network\">Мережа</a>";
       if constexpr(Role==1 && !MixedGan) {
-        nav+= HomeWifi ? "<a href=\"http://carriage-01.local/logs2\">Каретка 2</a><a href=\"http://carriage-01.local/network\">Мережа каретки 2</a>" : "<a href=\"http://192.168.5.1/logs2\">Каретка 2 (її Wi-Fi)</a><a href=\"http://192.168.5.1/network\">Мережа каретки 2</a>";
+        nav+= HomeWifi ? "<a href=\"http://carriage-02.local/logs2\">Каретка 2</a><a href=\"http://carriage-02.local/network\">Мережа каретки 2</a>" : "<a href=\"http://192.168.5.1/logs2\">Каретка 2 (її Wi-Fi)</a><a href=\"http://192.168.5.1/network\">Мережа каретки 2</a>";
       }
     } else nav="<a href=\"/logs2\">Оновити сторінку</a><a href=\"/network\">Мережа</a>";
     html.replace("__NAV__",nav);
@@ -680,7 +694,11 @@ class Firmware {
     p.pairPermit = local_.status(now).powered && remoteHandshake_ && now - radioAt_ < LinkTimeout &&
         (!(runtimeShared_ || remoteRuntimeShared_) ||
           (!calJogSettling_ && (calJogNode_ ? calJogNode_==2 && sharedJogPermit(now,2,calJogDir_,true) : runtimePairHealthy(now))));
-    if constexpr (!MixedGan) p.status.maxMps=pairSpeedCap(1,now);
+    if constexpr (!MixedGan) {
+      p.status.maxMps=pairSpeedCap(1,now);
+      // Command packets use this spare flag to allow stationary remote HTTP.
+      p.status.ready=sharedHttpSafe(now) && pending_.op==Op::Idle;
+    }
     send(p, now);
   }
   void sendStatus(uint32_t now) {
@@ -730,6 +748,7 @@ class Firmware {
         if (int32_t(p.sequence - appliedSeq_) < 0) continue;
         recordRadioRx(receivedAt, f.rssi);
         pairPermit_ = p.pairPermit;
+        remoteHttpSafe_=p.status.ready;
         remotePairCap_=std::isfinite(p.status.maxMps)?std::clamp(p.status.maxMps,0.f,PairTestMaxMps):0.f;
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
         if (p.sequence == appliedSeq_) continue;
@@ -764,6 +783,8 @@ class Firmware {
           sequence_++;
         }
         if (p.logSequence > remoteLogSequence_) {
+          if(p.logSequence-remoteLogSequence_>1)
+            log("RADIO","BK2 log gap: %lu..%lu",(unsigned long)(remoteLogSequence_+1),(unsigned long)(p.logSequence-1));
           remoteLogSequence_ = p.logSequence;
           eventLog.append(p.logLine);
         }
@@ -780,6 +801,8 @@ class Firmware {
         recordPower(1, remoteState_, receivedAt);
         recordRadioRx(receivedAt, f.rssi);
         if (p.receiver == boot_ && p.sequence == sequence_ && pending_.op != Op::Idle) {
+          if(sharedInterlockActive() && pending_.op!=Op::Jog)
+            log("RADIO","BK2 ack op=%u seq=%lu ok=%u",unsigned(pending_.op),(unsigned long)sequence_,unsigned(p.accepted));
           if (pending_.op==Op::SharedSetup) runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
           if (!p.accepted) {
             notifyClient(pending_.op == Op::Zero || pending_.op == Op::ClearReference ?
@@ -974,6 +997,57 @@ class Firmware {
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "application/json; charset=utf-8", body);
   }
+  void serveSharedLog() {
+    const uint32_t now=millis();
+    JsonDocument d;
+    const uint32_t requestedBoot=strtoul(server_.arg("boot").c_str(),nullptr,10);
+    uint32_t cursor=requestedBoot==boot_?strtoul(server_.arg("after").c_str(),nullptr,10):0;
+    if(cursor>eventLog.latest())cursor=0;
+    d["boot"]=boot_;d["remoteBoot"]=remoteBoot_;d["uptimeMs"]=now;
+    d["radioAgeMs"]=remoteBoot_?now-radioAt_:0;d["remoteOnline"]=diagnosticRadioOnline(now);
+    d["rssi"]=remoteRssi_;d["mainShared"]=runtimeShared_;d["remoteShared"]=remoteRuntimeShared_;
+    d["faultLatched"]=runtimeFault_;d["pairPhase"]=unsigned(pairPhase_);
+    d["pendingOp"]=unsigned(pending_.op);d["pendingAgeMs"]=pending_.op==Op::Idle?0:now-pendingAt_;
+    d["sequence"]=sequence_;d["linked"]=linked_;d["jogNode"]=calJogNode_;d["settling"]=calJogSettling_;
+    d["leaseOwner"]=lease_.owner;d["leaseAgeMs"]=lease_.age(now);
+    d["httpSafe"]=sharedHttpSafe(now);d["notice"]=notice_;d["lastStop"]=lastSystemStop_;
+    d["autoBlock"]=diagReason(runtimePairBlock(now));
+    auto jog=d["jog"].to<JsonArray>();
+    for(int i=1;i<=2;++i) {
+      auto a=jog.add<JsonObject>();a["left"]=diagReason(sharedJogBlock(now,i,-1,calJogNode_==i));
+      a["right"]=diagReason(sharedJogBlock(now,i,1,calJogNode_==i));
+    }
+    const Status own=local_.status(now);
+    const Status samples[2]={own,remoteState_};
+    auto nodes=d["nodes"].to<JsonArray>();
+    for(unsigned i=0;i<2;++i) {
+      const auto& s=samples[i];auto n=nodes.add<JsonObject>();
+      n["online"]=i?diagnosticRadioOnline(now):true;
+      n["mode"]=unsigned(s.mode);n["ready"]=s.ready;n["powered"]=s.powered;
+      n["centered"]=s.centered;n["calibrated"]=s.calibrated;n["surveyed"]=s.surveyed;
+      n["canZero"]=s.canZero;n["fault"]=unsigned(s.fault);n["faultMotor"]=s.faultMotor;
+      n["locked"]=s.locked;n["overCurrent"]=s.overCurrent;n["currentValid"]=s.currentValid;
+      n["volts"]=s.mv/1000.f;n["amps"]=s.amps;n["servo"]=s.servo;
+      n["position"]=s.position;n["target"]=s.target;n["trackM"]=i?trackLengthM_[1]:local_.trackLength();
+      n["leftWheel"]=s.wheelPosition[0];n["rightWheel"]=s.wheelPosition[1];
+      n["pwm1"]=s.pwm[0];n["pwm2"]=s.pwm[1];n["mps1"]=s.wheelMps[0];n["mps2"]=s.wheelMps[1];
+      n["count1"]=s.count[0];n["count2"]=s.count[1];
+      if constexpr(!MixedGan) {
+        n["quiet"]=i?remotePairQuiet_:local_.pairQuiet(now);
+        n["corridor"]=i?remotePairCorridor_:local_.pairCorridor();
+      }
+    }
+    if(own.centered&&remoteState_.centered)d["gapM"]=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    d["eventGap"]=eventLog.latest()>EventLogCapacity&&cursor<eventLog.latest()-EventLogCapacity;
+    auto lines=d["lines"].to<JsonArray>();
+    for(unsigned i=0;i<24;++i) {
+      const char* line=nullptr;const uint32_t next=eventLog.next(cursor,line);
+      if(!next)break;lines.add(line);cursor=next;
+    }
+    d["cursor"]=cursor;d["pending"]=cursor<eventLog.latest();
+    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
+    server_.send(200,"application/json; charset=utf-8",body);
+  }
   void notifyClient(const char *msg) {
     log("NOTICE", "%s", msg);
     notice_ = msg;
@@ -985,57 +1059,137 @@ class Firmware {
     socket_.broadcastTXT(payload);
   }
   bool sharedInterlockActive() const { return SharedCable || runtimeShared_ || remoteRuntimeShared_; }
-  bool sharedJogPermit(uint32_t now,int node,int direction,bool active=false) const {
-    if constexpr(Role!=1 || MixedGan || SharedCable || !UseIna226) return false;
-    if(node<1||node>2||(direction!=-1&&direction!=1)||!runtimeShared_||!remoteRuntimeShared_||runtimeFault_||calJogSettling_||
-        pairCorridorActive()||pairActive(pairPhase_)||!networkReady()||!remoteHandshake_||
-        !remoteBoot_||now-radioAt_>SharedFreshMs||pending_.op==Op::SharedSetup||
-        fabsf(local_.trackLength()-trackLengthM_[1])>.001f ||
-        (calJogNode_ && calJogNode_!=node) ||
-        (active && now-calJogAt_>=CalibrationJogTimeoutMs)) return false;
+  // A single predicate supplies both control decisions and diagnostic reasons.
+  const char* sharedBaseBlock(uint32_t now,bool explicitRetry=false) const {
+    if constexpr(Role!=1 || MixedGan || SharedCable || !UseIna226) return "PROFILE";
+    if(!runtimeShared_ || !remoteRuntimeShared_)return "MODE_MISMATCH";
+    if(runtimeFault_&&!explicitRetry)return "LATCHED";
+    if(!networkReady()||!remoteHandshake_||!remoteBoot_)return "RADIO_SESSION";
+    if(now-radioAt_>SharedFreshMs)return "RADIO_STALE";
+    if(pending_.op==Op::SharedSetup)return "SETUP_ACK";
+    if(fabsf(local_.trackLength()-trackLengthM_[1])>.001f)return "LENGTH_MISMATCH";
+    return nullptr;
+  }
+  const char* sharedJogBlock(uint32_t now,int node,int direction,bool active=false) const {
+    if(node<1||node>2||(direction!=-1&&direction!=1))return "ARGUMENT";
+    if(const char* b=sharedBaseBlock(now))return b;
+    if(calJogSettling_)return "JOG_SETTLING";
+    if(pairCorridorActive()||pairActive(pairPhase_))return "PAIR_CORRIDOR";
+    if(calJogNode_&&calJogNode_!=node)return "OTHER_JOG";
+    if(active&&now-calJogAt_>=CalibrationJogTimeoutMs)return "JOG_TIMEOUT";
     const auto own=local_.status(now);
     const auto& moving=node==1?own:remoteState_;
     const auto& other=node==1?remoteState_:own;
-    if(!own.ready||!remoteState_.ready||!own.powered||!remoteState_.powered||
-       own.servo||remoteState_.servo||other.mode!=Mode::Idle||other.pwm[0]||other.pwm[1]||
-       fabsf(other.wheelMps[0])>.02f||fabsf(other.wheelMps[1])>.02f||
-       (moving.mode!=Mode::Idle&&moving.mode!=Mode::Jog)) return false;
-    if(!active && pending_.op!=Op::Idle && !(calJogNode_==node&&pending_.op==Op::Jog))return false;
-    if(!moving.calibrated || !(moving.maxMps>0))return false;
-    const bool referenced=own.centered&&remoteState_.centered;
-    if(!referenced) return calibrationDirectionAllowed(node,direction,false,false);
-    if(!own.calibrated||!remoteState_.calibrated)return false;
+    if(!own.powered)return "K1_POWER";
+    if(!remoteState_.powered)return "K2_POWER";
+    if(!own.ready)return "K1_NOT_READY";
+    if(!remoteState_.ready)return "K2_NOT_READY";
+    if(own.servo||remoteState_.servo)return "SERVO_ACTIVE";
+    if(other.mode!=Mode::Idle||other.pwm[0]||other.pwm[1]||
+        fabsf(other.wheelMps[0])>.02f||fabsf(other.wheelMps[1])>.02f)return "OTHER_MOVING";
+    if(moving.mode!=Mode::Idle&&moving.mode!=Mode::Jog)return "SELECTED_BUSY";
+    if(!active&&pending_.op!=Op::Idle&&!(calJogNode_==node&&pending_.op==Op::Jog))return "COMMAND_ACK";
+    if(!moving.calibrated||!(moving.maxMps>0))return "MOTOR_CALIBRATION";
+    if(!own.centered||!remoteState_.centered)return nullptr;
+    if(!own.calibrated||!remoteState_.calibrated)return "MOTOR_CALIBRATION";
     const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
     const float v1=std::max(own.wheelMps[0],own.wheelMps[1]),v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
-    if(!std::isfinite(gap)||!std::isfinite(v1)||!std::isfinite(v2))return false;
+    if(!std::isfinite(gap)||!std::isfinite(v1)||!std::isfinite(v2))return "ODOMETRY_INVALID";
     const bool gapSafe=pairGapSafe(gap,v1,v2);
-    // Recovery may only increase the gap; never reverse into a close neighbour.
-    if(!gapSafe && (v1>.02f || v2<-.02f))return false;
-    return calibrationDirectionAllowed(node,direction,true,gapSafe);
+    if(!gapSafe&&(v1>.02f||v2<-.02f))return "CLOSING_WHILE_NEAR";
+    return calibrationDirectionAllowed(node,direction,true,gapSafe)?nullptr:"GAP_TOO_SMALL";
   }
-  bool runtimePairHealthy(uint32_t now,bool explicitRetry=false) const {
-    if constexpr (Role!=1 || MixedGan || SharedCable || !UseIna226) return false;
-    if (calJogNode_ || calJogSettling_ || !runtimeShared_ || !remoteRuntimeShared_ || (runtimeFault_&&!explicitRetry) || pending_.op==Op::SharedSetup ||
-        !networkReady() || !remoteHandshake_ || !remoteBoot_ || now-radioAt_>SharedFreshMs ||
-        fabsf(local_.trackLength()-trackLengthM_[1])>.001f) return false;
+  bool sharedJogPermit(uint32_t now,int node,int direction,bool active=false) const {
+    return sharedJogBlock(now,node,direction,active)==nullptr;
+  }
+  const char* runtimePairBlock(uint32_t now,bool explicitRetry=false) const {
+    if(const char* b=sharedBaseBlock(now,explicitRetry))return b;
+    if(calJogNode_)return "MANUAL_JOG";
+    if(calJogSettling_)return "JOG_SETTLING";
     const auto own=local_.status(now);
-    if (!own.ready || !own.powered || !own.centered || !own.surveyed ||
-        !remoteState_.ready || !remoteState_.powered || !remoteState_.centered || !remoteState_.surveyed) return false;
+    if(!own.powered)return "K1_POWER";
+    if(!remoteState_.powered)return "K2_POWER";
+    if(!own.ready)return "K1_NOT_READY";
+    if(!remoteState_.ready)return "K2_NOT_READY";
+    if(!own.centered)return "K1_NO_CENTRE";
+    if(!remoteState_.centered)return "K2_NO_CENTRE";
+    if(!own.surveyed)return "K1_OUTSIDE_ZONE";
+    if(!remoteState_.surveyed)return "K2_OUTSIDE_ZONE";
     const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
     const float v1=std::max(own.wheelMps[0],own.wheelMps[1]);
     const float v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
-    if constexpr (!MixedGan) {
-      if (local_.pairCorridor() || remotePairCorridor_ || pairActive(pairPhase_)) {
-        const bool transition=pairPhase_==PairPhase::Arm || pairPhase_==PairPhase::RestoreArm || pairPhase_==PairPhase::Disarm;
-        if (!transition && local_.pairCorridor()!=remotePairCorridor_) return false;
+    if constexpr(!MixedGan) {
+      if(local_.pairCorridor()||remotePairCorridor_||pairActive(pairPhase_)) {
+        const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm;
+        if(!transition&&local_.pairCorridor()!=remotePairCorridor_)return "CORRIDOR_MISMATCH";
         const float base=WheelbaseMm/1000.f;
-        if (!std::isfinite(own.position)||!std::isfinite(remoteState_.position) ||
-            fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>.05f ||
-            fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>.05f) return false;
-        return pairGapSafe(gap,v1,v2);
+        if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position)||
+            fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>.05f||
+            fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>.05f)return "WHEEL_GEOMETRY";
+        return pairGapSafe(gap,v1,v2)?nullptr:"PAIR_GAP";
       }
     }
-    return sharedOdometryGapOk(gap,v1,-v2);
+    return sharedOdometryGapOk(gap,v1,-v2)?nullptr:"ZONE_GAP";
+  }
+  bool runtimePairHealthy(uint32_t now,bool explicitRetry=false) const {
+    return runtimePairBlock(now,explicitRetry)==nullptr;
+  }
+  static const char* diagReason(const char* reason) {return reason?reason:"OK";}
+  static bool statusStill(const Status& s) {
+    return s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&
+      fabsf(s.wheelMps[0])<=.02f&&fabsf(s.wheelMps[1])<=.02f;
+  }
+  bool sharedHttpSafe(uint32_t now) const {
+    if(!statusStill(local_.status(now))||calJogNode_||pairActive(pairPhase_)||surveying_||parking_)return false;
+    if constexpr(Role==1) {
+      if(remoteBoot_&&now-radioAt_<LinkTimeout&&!statusStill(remoteState_))return false;
+      switch(pending_.op) {
+        case Op::Idle:case Op::Stop:case Op::Abort:case Op::MotorStop:
+        case Op::SharedSetup:case Op::Reset:case Op::Zero:case Op::ClearReference:
+        case Op::Speed:case Op::TrackLength:case Op::SpeedProfile:case Op::ServoTiming:case Op::CurrentLimit:
+          break;
+        default:return false;
+      }
+    }
+    return true;
+  }
+  void recordSharedDiagnostics(uint32_t now) {
+    if constexpr(MixedGan||SharedCable||Role==0)return;
+    if(!sharedInterlockActive()) {diagWasShared_=false;return;}
+    if(diagWasShared_&&now-diagAt_<250)return;
+    diagAt_=now;
+    const auto own=local_.status(now);
+    if constexpr(Role==1) {
+      const char* reasons[5]={diagReason(runtimePairBlock(now)),
+        diagReason(sharedJogBlock(now,1,-1,calJogNode_==1)),
+        diagReason(sharedJogBlock(now,1,1,calJogNode_==1)),
+        diagReason(sharedJogBlock(now,2,-1,calJogNode_==2)),
+        diagReason(sharedJogBlock(now,2,1,calJogNode_==2))};
+      const char* names[5]={"AUTO","K1 LEFT","K1 RIGHT","K2 LEFT","K2 RIGHT"};
+      for(unsigned i=0;i<5;++i) {
+        if(!diagWasShared_||strcmp(diagLast_[i],reasons[i])) {
+          diagLast_[i]=reasons[i];
+          log("SHARED","%s %s",names[i],reasons[i]);
+        }
+      }
+      const unsigned flags=(own.centered?1:0)|(own.surveyed?2:0)|
+        (remoteState_.centered?4:0)|(remoteState_.surveyed?8:0)|
+        (remotePairQuiet_?16:0)|(calJogSettling_?32:0)|(runtimeFault_?64:0);
+      if(!diagWasShared_||flags!=diagFlags_) {
+        diagFlags_=flags;
+        log("SHARED","flags=%u x1=%+.2f x2=%+.2f age=%lu",flags,
+          double(own.position),double(remoteState_.position),(unsigned long)(now-radioAt_));
+      }
+    } else {
+      const unsigned flags=(pairPermit_?1:0)|(own.ready?2:0)|(own.centered?4:0)|
+        (own.surveyed?8:0)|(own.powered?16:0)|(remoteHttpSafe_?32:0);
+      if(!diagWasShared_||flags!=diagFlags_) {
+        diagFlags_=flags;
+        log("SHARED","permit=%u ready=%u ref=%u zone=%u http=%u",
+          unsigned(pairPermit_),unsigned(own.ready),unsigned(own.centered),unsigned(own.surveyed),unsigned(remoteHttpSafe_));
+      }
+    }
+    diagWasShared_=true;
   }
   bool pairCorridorActive() const {
     if constexpr (!MixedGan) return local_.pairCorridor() || remotePairCorridor_;
@@ -1102,6 +1256,7 @@ class Firmware {
     if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) {
       if (!pairActive(pairPhase_))return;
       if (!runtimePairHealthy(now) || now-pairAt_>PairPhaseTimeoutMs) {
+        log("PAIR","phase=%u block=%s",unsigned(pairPhase_),diagReason(runtimePairBlock(now)));
         pairFail(now,"pair interlock or phase timeout");return;
       }
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
@@ -1308,6 +1463,10 @@ class Firmware {
     if (uiCommand(type, d, selected)) return;
     // An idle system is available to every connected browser.
     if (!motionActive(now)) lease_.release();
+    if(sharedInterlockActive()||!strcmp(type,"shared_mode")) {
+      if(strcmp(type,"jog") || !calJogNode_)
+        log("UI","K%d %.24s",selected,type);
+    }
     if (!lease_.allowed(client) && strcmp(type, "stop") && strcmp(type, "brake")) {
       notifyClient("Рухом керує інший браузер. СТОП доступний усім.");
       return;
@@ -1514,7 +1673,8 @@ class Firmware {
     }
     if(runtimeShared_ && (c.op==Op::Jog || (c.op==Op::MotorStop && calJogNode_))) {
       if(c.op==Op::MotorStop) {stopBoth(now,"calibration jog released");lease_.release();return;}
-      if(!sharedJogPermit(now,selected,c.direction)) {
+      if(const char* reason=sharedJogBlock(now,selected,c.direction)) {
+        log("SHARED","JOG REJECT K%d dir=%d %s",selected,int(c.direction),reason);
         if(calJogNode_)stopBoth(now,"calibration jog interlock");
         notifyClient("Ручний рух: потрібні свіжа телеметрія, нерухома друга каретка та безпечний проміжок.");return;
       }
@@ -1771,6 +1931,11 @@ class Firmware {
     d["sharedMode"] = runtimeShared_;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
+    d["sharedBlock"]=diagReason(runtimePairBlock(now));
+    d["sharedLeftBlock1"]=diagReason(sharedJogBlock(now,1,-1,calJogNode_==1));
+    d["sharedRightBlock1"]=diagReason(sharedJogBlock(now,1,1,calJogNode_==1));
+    d["sharedLeftBlock2"]=diagReason(sharedJogBlock(now,2,-1,calJogNode_==2));
+    d["sharedRightBlock2"]=diagReason(sharedJogBlock(now,2,1,calJogNode_==2));
     d["sharedJogLeft1"]=sharedJogPermit(now,1,-1,calJogNode_==1);
     d["sharedJogRight1"]=sharedJogPermit(now,1,1,calJogNode_==1);
     d["sharedJogLeft2"]=sharedJogPermit(now,2,-1,calJogNode_==2);
@@ -1877,6 +2042,9 @@ class Firmware {
   bool pairIssued_=false,pairAcked_=false,remotePairCorridor_=false,remotePairQuiet_=false,remotePairServoMoving_=false;
   uint32_t pairAt_=0,pairAckAt_=0;
   float remotePairCap_=0.f;
+  bool remoteHttpSafe_=false,diagWasShared_=false;
+  uint32_t diagAt_=0;unsigned diagFlags_=0;
+  const char* diagLast_[5]={"","","","",""};
   bool surveying_ = false, pairPermit_ = false, parking_ = false, parkCounting_ = false;
   bool parkArmed_ = false;
   uint32_t parkIdleAt_ = 0;

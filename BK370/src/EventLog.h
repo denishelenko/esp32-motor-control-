@@ -3,7 +3,7 @@
 
 namespace bk370 {
 constexpr size_t EventLineSize = 104;
-constexpr size_t EventLogCapacity = 96;
+constexpr size_t EventLogCapacity = 192;
 
 class EventLog {
  public:
@@ -71,7 +71,9 @@ inline void log(const char *event, const char *format = "", ...) {
   if (!strcmp(event, "MOVE") || !strcmp(event, "SERVO") ||
       !strcmp(event, "FAULT") || !strcmp(event, "PWM") || !strcmp(event, "SLIP") ||
       !strcmp(event,"STOP") || !strcmp(event,"BOOT") || !strcmp(event,"NOTICE") ||
-      !strcmp(event,"POWER") || !strcmp(event,"WIFI") || !strcmp(event,"RADIO") || !strcmp(event,"NET") || !strcmp(event,"WARN")) eventLog.append(line);
+      !strcmp(event,"POWER") || !strcmp(event,"WIFI") || !strcmp(event,"RADIO") || !strcmp(event,"NET") || !strcmp(event,"WARN") ||
+      !strcmp(event,"SHARED") || !strcmp(event,"PAIR") || !strcmp(event,"ENCODER") ||
+      !strcmp(event,"TRACK") || !strcmp(event,"UI") || !strcmp(event,"LED")) eventLog.append(line);
   else eventLog.print(line);
 }
 }
