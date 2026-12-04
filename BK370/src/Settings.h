@@ -96,10 +96,10 @@ constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;
 constexpr float DefaultSpeedKmh = 5.0f;
 constexpr uint8_t DefaultSpeedPreset = uint8_t(DefaultSpeedKmh);
-constexpr bool speedPreset(int code) { return code == 1 || code == 2 || code == 5 || code == 75 || code == 10 || code == 15 || code == 20 || code == 25; }
+constexpr bool speedPreset(int code) { return code == 5 || code == 75 || code == 10 || code == 15 || code == 20; }
 constexpr float presetKmh(uint8_t code) { return code == 75 ? 7.5f : float(code); }
 inline int presetCode(float kmh) {
-  for (uint8_t code : {uint8_t(1), uint8_t(2), uint8_t(5), uint8_t(75), uint8_t(10), uint8_t(15), uint8_t(20), uint8_t(25)})
+  for (uint8_t code : {uint8_t(5), uint8_t(75), uint8_t(10), uint8_t(15), uint8_t(20)})
     if (kmh == presetKmh(code)) return code;
   return -1;
 }
@@ -111,7 +111,7 @@ constexpr float DriverDutyRisePerSecond = .50f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;
-constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 10;
+constexpr uint8_t DefaultStartSpeedDkmh = 25, DefaultFinishSpeedDkmh = 25;
 constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
 constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;

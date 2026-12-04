@@ -969,7 +969,7 @@ class Firmware {
       test.op = Op::WheelTest;
       test.value = uint8_t(motor);
       test.direction = 1;
-      test.speed = presetCode(1.f);
+      test.speed = 1; // Fixed wheel-test speed, not an operator preset.
       if (!local_.execute(test, now)) {
         notifyClient("Перевірку не запущено. Перевірте енкодери й запас відстані до краю.");
         return;

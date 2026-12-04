@@ -95,7 +95,11 @@ int main(){
  assert(2-shortZones.hold-shortZones.accel-shortZones.brake>.67f);
  assert(shortZones.final<shortZones.brake);
  assert(presetCode(0)==-1 && DefaultSpeedPreset==5);
- assert(presetCode(7.5f)==75&&presetKmh(75)==7.5f&&presetCode(7.4f)==-1&&presetCode(25)==25);
+ assert(presetCode(7.5f)==75&&presetKmh(75)==7.5f&&presetCode(7.4f)==-1);
+ assert(presetCode(1)==-1 && presetCode(2)==-1 && presetCode(25)==-1);
+ assert(!speedPreset(1) && !speedPreset(2) && !speedPreset(25));
+ assert(presetCode(5)==5 && presetCode(10)==10 && presetCode(15)==15 && presetCode(20)==20);
+ assert(DefaultStartSpeedDkmh==25 && DefaultFinishSpeedDkmh==25);
  WheelBalance balance;for(int n=0;n<20;++n)balance.updateLinear(.7f,.4f,.05f,.3f);
  assert(balance.trim(0)>0&&balance.trim(0)<=.3f&&balance.trim(1)==0);
  balance.reset();for(int n=0;n<20;++n)balance.updateLinear(.2f,.7f,.05f,.3f);

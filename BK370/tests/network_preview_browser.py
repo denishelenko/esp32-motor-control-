@@ -26,7 +26,8 @@ with sync_playwright() as p:
     assert page.locator('#balancePositionDiff').inner_text()=='0.00'
     assert page.locator('#balancePct,#startPwm,#risePct').count()==0
     assert page.locator('#calibration > .manual').count()==1
-    assert page.locator('#speedControls [data-speed]').count()==8
+    assert page.locator('#speedControls [data-speed]').count()==5
+    assert page.locator('#speedControls [data-speed]').all_text_contents()==['5','7,5','10','15','20']
     assert page.locator('#speedControls input, #percentSpeed, #metricSpeed').count()==0
     assert page.locator('#speedPresets').is_visible()
     assert page.locator('#speedPresets [aria-pressed="true"]').get_attribute('data-speed')=='5'
