@@ -15,14 +15,21 @@ inline bool validDeviceName(const String &name) {
 inline String loadDeviceName(const char *fallback) {
   Preferences prefs;
   const bool opened = prefs.begin("bk370-id", false);
-  String name = opened ? prefs.getString("hostname", "") : String();
-  if (!validDeviceName(name)) {
-    name = BK370_DEVICE_NAME;
-    if (!validDeviceName(name)) name = fallback;
-    if (opened && !prefs.putString("hostname", name)) Serial.println("[OTA] Identity NVS write failed");
+  const String saved = opened ? prefs.getString("hostname", "") : String();
+  String name = BK370_DEVICE_NAME;
+
+  // Explicit name takes priority.
+  if (!validDeviceName(name)) name = saved;
+  if (!validDeviceName(name)) name = fallback;
+
+  if (opened) {
+    if (name != saved && !prefs.putString("hostname", name)) {
+      Serial.println("[OTA] Identity NVS write failed");
+    }
+    prefs.end();
+  } else {
+    Serial.println("[OTA] Identity NVS unavailable");
   }
-  if (opened) prefs.end();
-  else Serial.println("[OTA] Identity NVS unavailable");
   return name;
 }
 }
