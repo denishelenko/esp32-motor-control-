@@ -37,7 +37,7 @@ int main(){
   p=PairPhase::RestoreArm;phases=0;
   while(pairActive(p)){
     auto s=pairStep(p,g);
-    for(int i=0;i<2;++i){if(s.action[i]==PairAction::Move)o[i].x=s.target[i];if(s.action[i]==PairAction::Disarm)o[i].corridor=false;}
+    for(int i=0;i<2;++i){if(s.action[i]==PairAction::Move)o[i].x=s.target[i];if(s.action[i]==PairAction::Arm)o[i].corridor=true;if(s.action[i]==PairAction::Disarm)o[i].corridor=false;}
     assert(pairGapSafe(o[1].x-o[0].x-g.wheelbase,0,0));assert(pairStepComplete(s,o));p=s.next;assert(++phases<10);
   }
   assert(p==PairPhase::Idle&&!o[0].corridor&&!o[1].corridor);
