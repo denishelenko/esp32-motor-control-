@@ -334,16 +334,19 @@ class MotorGroup {
     const float v=max(sign*wheelMps(0),sign*wheelMps(1));
     const float room=sign>0 ? high_-wheelPosition(true)+HalfWheelbaseM :
         wheelPosition(false)+HalfWheelbaseM-low_;
-    if (!isfinite(v) || v<=SoftStopEndMps || v>SoftStopDecelMps2*SoftStopMaxMs/1000.f ||
+    if (!isfinite(v) || v<=SoftStopEndMps || v>SoftStopMaxMps ||
         sign*wheelMps(0)<0 || sign*wheelMps(1)<0 ||
-        room<=v*v/(2.f*SoftStopDecelMps2)+SoftStopReserveM) {
+        room<=v*v/(2.f*SoftStopBoundaryDecelMps2)+SoftStopReserveM) {
       stop(now, "command · immediate brake (speed or boundary)"); return;
     }
     softStopping_=true;
     softStopAt_=now;
     softStartMps_=v;
     softTargetMps_=v;
-    log("STOP", "soft stop requested: %.2f km/h, room %.2f m", double(v*3.6f), double(room));
+    softRampSeconds_=SoftStopBaseSeconds+SoftStopSecondsPerMps*v;
+    for (unsigned i=0;i<2;++i) softStartDuty_[i]=fabsf(applied[i])/1023.f;
+    log("STOP", "soft stop requested: %.2f km/h, ramp %.3f s, nominal %.3f m, room %.2f m",
+        double(v*3.6f),double(softRampSeconds_),double(v*softRampSeconds_*.5f),double(room));
   }
   void stop(uint32_t now, const char *reason) {
     if (mode != Mode::Idle || applied[0] || applied[1]) {
@@ -432,10 +435,15 @@ class MotorGroup {
           actual>softStartMps_+.35f) {
         stop(now, "soft stop · unexpected wheel speed"); return;
       }
-      const float next=max(0.f,softStartMps_-SoftStopDecelMps2*(now-softStopAt_)/1000.f);
-      const float edge=sqrtf(2.f*SoftStopDecelMps2*max(0.f,room-SoftStopReserveM));
+      const float remaining=softStopRemaining(now);
+      const float next=softStartMps_*remaining;
+      // Keep the conservative edge model until validated on the cable.
+      const float edge=sqrtf(2.f*SoftStopBoundaryDecelMps2*max(0.f,room-SoftStopReserveM));
       softTargetMps_=min(softTargetMps_,min(next,edge));
-      if (softTargetMps_<=SoftStopEndMps || actual<=SoftStopEndMps || !applied[0] || !applied[1]) {
+      if (remaining<=0.f) {
+        stop(now, "command · soft stop ramp elapsed"); return;
+      }
+      if (actual<=SoftStopEndMps || (!applied[0] && !applied[1])) {
         stop(now, "command · soft stop completed"); return;
       }
       if (now-lastUpdate_<10U) return;
@@ -651,7 +659,11 @@ class MotorGroup {
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       float duty=wheelDuty(reachable,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
           correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i]);
-      if (stopping) duty=min(duty,fabsf(applied[i])/1023.f);
+      if (stopping) {
+        // PWM may decrease faster for PI or safety, but never rise.
+        const float envelope=softStartDuty_[i]*softStopRemaining(now);
+        duty=min(duty,min(fabsf(applied[i])/1023.f,envelope));
+      }
       write(i,sign*int(duty*1023.f),now);
       if (faulted()) { stop(now, "motor PWM error"); return false; }
     }
@@ -917,11 +929,16 @@ class MotorGroup {
   uint8_t parkCorrections_ = 0;
   uint32_t faultAt_ = 0, reversalAt_ = 0;
   bool reversalWaiting_ = false;
-  static constexpr float SoftStopDecelMps2=2.5f, SoftStopEndMps=.25f, SoftStopReserveM=.20f;
-  static constexpr uint32_t SoftStopMaxMs=2500;
+  static constexpr float SoftStopBoundaryDecelMps2=2.5f, SoftStopEndMps=.10f, SoftStopReserveM=.20f;
+  static constexpr float SoftStopBaseSeconds=.18f, SoftStopSecondsPerMps=.025f;
+  static constexpr float SoftStopMaxMps=25.f/3.6f;
+  static constexpr uint32_t SoftStopMaxMs=500;
+  float softStopRemaining(uint32_t now) const {
+    return std::clamp(1.f-(now-softStopAt_)/(1000.f*softRampSeconds_),0.f,1.f);
+  }
   bool softStopping_=false;
   uint32_t softStopAt_=0;
-  float softStartMps_=0, softTargetMps_=0;
+  float softStartMps_=0, softTargetMps_=0, softRampSeconds_=.18f, softStartDuty_[2]{};
   bool stopPending_ = false;
   uint32_t stopAt_ = 0;
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
