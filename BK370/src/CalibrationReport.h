@@ -8,6 +8,10 @@ struct CalibrationSample {
   float amps,volts;
   int64_t ticks[2];
   float rpm[2],kmh[2],pwm[2],target[2],trim[2],integral[2];
+  float minBatchV=0;
+  uint32_t powerAgeMs=0;
+  uint8_t powerFlags=0;
+  int8_t saturationRef=-1;
 };
 class CalibrationReport {
  public:

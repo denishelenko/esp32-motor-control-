@@ -6,6 +6,7 @@
 #include "SpeedController.h"
 #include "DriveDiagnostics.h"
 #include "SyncMetrics.h"
+#include "LastRunTrace.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -32,6 +33,27 @@ class MotorGroup {
   bool faulted() const { return fault != MotorFault::None; }
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0;
+  uint32_t stopSequence=0;
+  DriveTracePoint stopPoint{};
+  float traceCountsPerM(unsigned i) const {return countsPerMeter_[i];}
+  float traceTicksPerTurn(unsigned i) const {return wheelTurnMetres_[i]*countsPerMeter_[i];}
+  float traceReferenceCps(unsigned i) const {return referenceCountsPerSecond_[i];}
+  int traceDirection() const {return int8_t(direction_);}
+  DriveTracePoint tracePoint(uint32_t now) const {
+    DriveTracePoint p{}; p.at=now; p.speedAgeMs=now-sampledAt_;
+    p.position=position;p.target=target;p.positionValid=centered&&calibrated();p.encoderValid=encodersReady;
+    p.wheel[0]=wheelPosition(false);p.wheel[1]=wheelPosition(true);
+    p.mode=uint8_t(mode);p.program=program;p.direction=int8_t(direction_);
+    p.phase=reversalWaiting_?3:waiting_?4:uint8_t(finalPhase_);
+    p.fault=uint8_t(fault);p.faultMotor=faultMotor;
+    p.requestedKmh=presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
+    p.saturationRef=wheelBalance_.saturationReference();
+    for(unsigned i=0;i<2;++i){p.raw[i]=count[i];p.relative[i]=countFromReference(i);p.speedKmh[i]=wheelMps(i)*3.6f;
+      const float ticks=traceTicksPerTurn(i);p.rpm[i]=ticks>0?countsPerSecond[i]*60.f/ticks:0;
+      p.effectiveKmh[i]=effectiveTargetKmh_[i];p.trimKmh[i]=wheelBalance_.trim(i)*3.6f;
+      p.pi[i]=integral_[i];p.pwm[i]=applied[i];}
+    return p;
+  }
 
   void begin(int side, bool carriage2) {
     settings_ = motorSettingsFor(carriage2);
@@ -272,6 +294,7 @@ class MotorGroup {
   }
   void stop(uint32_t now, const char *reason) {
     if (mode != Mode::Idle || applied[0] || applied[1]) {
+      stopPoint=tracePoint(now); ++stopSequence;
       lastStopReason = reason; lastStopAt = now;
       log("STOP", "%s", reason);
       if (!waiting_) logMoveEnd(now, reason);
@@ -290,13 +313,13 @@ class MotorGroup {
     reversalWaiting_ = false;
     diagnostics_.reset();
     finalPhase_ = FinalPhase::Drive;
-    for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
+    for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; effectiveTargetKmh_[i]=0; write(i, 0, now); }
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY) {
     permitted_ = permit;
     if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
     const uint32_t sampleMs = now - sampledAt_;
-    const bool freshSpeed = sampleMs >= 50;
+    const bool freshSpeed = sampleMs >= 20;
     if (freshSpeed) {
       for (unsigned i = 0; i < 2; ++i) {
         countsPerSecond[i] = float(count[i] - sampledCounts_[i]) * 1000.0f / sampleMs;
@@ -440,15 +463,19 @@ class MotorGroup {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
     progressDifference = 0;
+    if (!centered && calibrated()) progressDifference = segmentLead(sign);
     if (centered && calibrated()) {
       const float first = float(count[0] - origin_[0]) * metersPerCount_[0];
       const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
     }
-    if (creeping) wheelBalance_.reset();
-    else if (controlSeconds > 0) {
+    if (controlSeconds > 0) {
       wheelBalance_.updateLinear(sign*wheelMps(0),sign*wheelMps(1),controlSeconds,
                                   tuning.balancePct/100.f,progressDifference);
+      if (creeping) wheelBalance_.resetSaturation();
+      else wheelBalance_.updateSaturation(sign*wheelMps(0),sign*wheelMps(1),
+          fabsf(applied[0])/1023.f,fabsf(applied[1])/1023.f,
+          pwmCeiling(0),pwmCeiling(1),controlSeconds);
     }
     if (controlSeconds>0)
       sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
@@ -456,16 +483,18 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       // Adjust the leading wheel target; both PI loops retain independent correction.
       if (fabsf(wheelMps(i)) >= speedCapMps) {
-        integral_[i] = 0;
+        integral_[i] = 0; effectiveTargetKmh_[i]=0;
         write(i, 0, now);
         if (faulted()) { stop(now, "motor PWM error"); return false; }
         continue;
       }
-      const float correction=wheelBalance_.trim(i);
+      const float correction=wheelBalance_.controlTrim(i);
       // Do not reduce available torque just because the speed setpoint is low.
       const float ceiling = pwmCeiling(i);
-      const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
-      const float duty=wheelDuty(targetMps,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
+      const float reachable=wheelBalance_.reachableTarget(i,targetMps);
+      effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction)*3.6f;
+      const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
+      const float duty=wheelDuty(reachable,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
           correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i]);
       write(i,sign*int(duty*1023.f),now);
       if (faulted()) { stop(now, "motor PWM error"); return false; }
@@ -481,6 +510,10 @@ class MotorGroup {
       const float trim1=wheelBalance_.trim(1);
       if (trim0 > 0 || trim1 > 0)
         log("BALANCE", "offset=%.2f/%.2f km/h PI-I=%+.3f/%+.3f", 3.6f*trim0,3.6f*trim1,integral_[0],integral_[1]);
+      if (wheelBalance_.saturationReference()>=0)
+        log("SATURATION", "reference=M%d effective=%.2f/%.2f km/h",wheelBalance_.saturationReference()+1,
+            balancedTargetMps(wheelBalance_.reachableTarget(0,targetMps),wheelBalance_.controlTrim(0))*3.6f,
+            balancedTargetMps(wheelBalance_.reachableTarget(1,targetMps),wheelBalance_.controlTrim(1))*3.6f);
       if (fabsf(progressDifference) >= 0.005f)
         log("BALANCE", "travel difference=%+.1f cm from reference", progressDifference * 100.0f);
     }
@@ -508,7 +541,7 @@ class MotorGroup {
       targetCentiKmh = 0;
       finalPhase_ = FinalPhase::Brake;
       lastPowered_ = brakeAt_ = now;
-      for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; write(i, 0, now); }
+      for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; effectiveTargetKmh_[i]=0; write(i, 0, now); }
       log("BRAKE", "LOW/LOW remaining=%.3f m", remaining);
       if (faulted()) stop(now, "motor PWM error");
       return true;
@@ -629,7 +662,7 @@ class MotorGroup {
     wheelBalance_.reset();
     diagnostics_.reset();
     for (unsigned i = 0; i < 2; ++i) {
-      integral_[i] = 0;
+      integral_[i] = 0; effectiveTargetKmh_[i]=0;
     }
     return true;
   }
@@ -705,6 +738,7 @@ class MotorGroup {
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
   int8_t stoppedDirection_ = 0;
   int side_ = 0;
+  float effectiveTargetKmh_[2]{};
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, referenceM_ = 0;
   float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0, ladderStepM_ = 2.0f;

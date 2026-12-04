@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as d:
     tmp = Path(d)
     hw = (root / 'tests/reference_host_stubs.h').read_text()
-    start = hw.index('struct InaPeaks')
+    start = hw.index('enum class InaFailure')
     end = hw.index('struct ServoOutput', start)
     hw = hw[:start] + hw[end:]
     hw = hw.replace('bool cycle(uint8_t,uint32_t){return true;}', 'bool cycle(uint8_t,uint32_t){enabled=true;return true;}')

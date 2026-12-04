@@ -1,5 +1,9 @@
 #pragma once
 #include "MotorGroup.h"
+#include <new>
+#ifdef ARDUINO
+#include <esp_heap_caps.h>
+#endif
 
 namespace bk370 {
 template<bool UseIna226>
@@ -7,6 +11,15 @@ class Carriage {
  public:
   void begin(int side, bool carriage2) {
     motors.begin(side, carriage2);
+    if (!trace_) {
+#ifdef ARDUINO
+      void *mem=heap_caps_malloc(sizeof(LastRunTrace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if(mem) trace_=new(mem) LastRunTrace;
+#else
+      trace_=new(std::nothrow) LastRunTrace;
+#endif
+      if(!trace_) log("WARN", "Run trace unavailable: no PSRAM allocation");
+    }
     if constexpr (UseIna226) battery.begin();
     servo.begin();
     lastActivityAt_ = millis();
@@ -16,11 +29,32 @@ class Carriage {
     }
   }
   void stop(uint32_t now, const char *reason) {
+    traceServoBeforeStop_ = servo.enabled;
     motors.stop(now, reason);
     servo.off();
     test_ = LightTest::Off;
+    traceService(now);
   }
+  // Repeated jog heartbeats do not replace the report.
   bool execute(const Command &cmd, uint32_t now) {
+    traceServoBeforeStop_ = servo.enabled;
+    const bool newMotion=cmd.op==Op::Target || cmd.op==Op::Timed || cmd.op==Op::Program ||
+      cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park ||
+      (cmd.op==Op::Jog && (motors.mode!=Mode::Jog || motors.traceDirection()!=cmd.direction));
+    const bool ok=executeImpl(cmd,now);
+    if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
+      const float cpm[2]={motors.traceCountsPerM(0),motors.traceCountsPerM(1)};
+      const float cpt[2]={motors.traceTicksPerTurn(0),motors.traceTicksPerTurn(1)};
+      const float ref[2]={motors.traceReferenceCps(0),motors.traceReferenceCps(1)};
+      traceStopSequence_=motors.stopSequence;
+      trace_->begin(now,cmd,tracePoint(now),motors.trackLength(),cpm,cpt,ref);
+    }
+    traceService(now);
+    return ok;
+  }
+  const LastRunTrace *runTrace() const {return trace_;}
+ private:
+  bool executeImpl(const Command &cmd, uint32_t now) {
     if constexpr (UseIna226) {
       if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
           cmd.op != Op::MotorStop) return false;
@@ -90,7 +124,10 @@ class Carriage {
       default: return false;
     }
   }
+ public:
   void tick(uint32_t now, bool linkOk) {
+    traceServoBeforeStop_ = servo.enabled;
+    traceLinkOk_=linkOk;
     if constexpr (UseIna226) battery.tick(now);
     const bool permit = linkOk && powerAllowed(now);
     if (!permit) {
@@ -103,6 +140,7 @@ class Carriage {
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
     servo.tick(now);
+    traceService(now);
     const bool operational = permit && !motors.faulted();
     if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
     const bool strobing = servo.enabled && servo.angle >= 90 && servo.angle <= 180 &&
@@ -175,6 +213,37 @@ class Carriage {
   const char* lastStopReason() const { return motors.lastStopReason; }
   uint32_t lastStopAt() const { return motors.lastStopAt; }
  private:
+  void fillTracePower(DriveTracePoint &p,uint32_t now) const {
+    p.servo=servo.enabled; p.linkOk=traceLinkOk_;
+    if constexpr (UseIna226) {
+      p.voltageValid=battery.valid; p.currentValid=battery.currentValid;
+      p.mv=battery.valid?battery.millivolts:0; p.voltageMin=battery.minBatchMv();
+      p.amps=battery.amps; p.peakA=battery.peaks.interval; p.tripA=battery.tripAmps;
+      p.currentLimit=battery.overCurrentLimit(); p.powerFlags=battery.peaks.flags;
+      p.powerReason=uint8_t(battery.failure(now)); p.voltageTrip=battery.voltageTripMv(); p.powerAgeMs=battery.sampleAge(now);
+    }
+  }
+  DriveTracePoint tracePoint(uint32_t now) const {
+    auto p=motors.tracePoint(now); fillTracePower(p,now); return p;
+  }
+  void traceService(uint32_t now) {
+    if(!trace_ || !trace_->collecting)return;
+    if(traceStopSequence_!=motors.stopSequence) {
+      traceStopSequence_=motors.stopSequence;
+      if(!trace_->stopping && motors.mode==Mode::Idle) {
+        auto pre=motors.stopPoint; fillTracePower(pre,now);
+        pre.servo = traceServoBeforeStop_;
+        trace_->sample(pre,true);
+        trace_->markStop(pre,tracePoint(now),motors.lastStopReason);
+      }
+    }
+    if(trace_->due(now))trace_->sample(tracePoint(now));
+    if(trace_->stopping) {
+      const uint32_t elapsed=now-trace_->stoppedAt;
+      const bool quiet=elapsed>=350U && motors.wheelsQuiet(now,350U);
+      if(quiet || elapsed>=LastRunTrace::SettleTimeoutMs)trace_->finish(tracePoint(now),quiet);
+    }
+  }
   bool powerAllowed(uint32_t now) const {
     if constexpr (UseIna226) return battery.allowed(now);
     return true;
@@ -196,6 +265,9 @@ class Carriage {
     old = on;
     digitalWrite(pin, on);
   }
+  LastRunTrace *trace_=nullptr;
+  uint32_t traceStopSequence_=0;
+  bool traceLinkOk_=false, traceServoBeforeStop_=false;
   MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
   BatteryMonitor battery;
   ServoOutput servo;

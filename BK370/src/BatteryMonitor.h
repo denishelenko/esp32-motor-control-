@@ -65,6 +65,7 @@ class BatteryMonitor {
   }
 
   uint16_t voltageTripMv() const { return voltageTripMv_; }
+  uint16_t minBatchMv() const { return minimumBatchMv_; }
   uint8_t lowSamples() const { return lowSamples_; }
   uint32_t sampleAge(uint32_t now) const { return now - freshAt_; }
   InaFailure failure(uint32_t now) const {
@@ -106,13 +107,13 @@ class BatteryMonitor {
         (InaMeasuresBatteryFeed ? InaBatteryFeed : 0);
     ++peaks.sequence;
     if (currentValid) amps = batch.sum / batch.count;
+    minimumBatchMv_ = valid ? uint32_t(min(batch.busRaw,batch.minBusRaw)) * 5 / 4 : 0;
     if (valid) {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
       if (now - freshAt_ > 750) voltageRecoveryActive_ = false;
       freshAt_ = now;
       if constexpr (InaMeasuresBatteryFeed) {
-        const auto minMv = uint32_t(min(batch.busRaw, batch.minBusRaw)) * 5 / 4;
-        updateBatteryVoltage(now, minMv);
+        updateBatteryVoltage(now, minimumBatchMv_);
       }
     } else {
       lowSamples_ = 0;
@@ -272,7 +273,7 @@ class BatteryMonitor {
   uint8_t lowSamples_ = 0;
   bool voltageLocked_ = false, batteryLow_ = false, voltageRecoveryActive_ = false;
   uint32_t voltageRecoveryAt_ = 0;
-  uint16_t voltageTripMv_=0;
+  uint16_t voltageTripMv_=0, minimumBatchMv_=0;
   std::atomic<bool> currentTrip_{false};
   std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};

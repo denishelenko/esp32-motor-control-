@@ -33,12 +33,19 @@ struct Encoder {
  bool begin(const MotorSettings& cfg){index=cfg.pwmA==Motors[0].pwmA?0:1;return encoderOk[index];}
  bool read(int64_t& value) const {value=encoderCount[index];return encoderOk[index];}
 };
+enum class InaFailure : uint8_t {None,OverCurrent,LowVoltage,BusInvalid,CurrentInvalid,Stale,Locked};
 struct InaPeaks {float interval=0,startup=0;uint16_t sequence=0;uint8_t flags=0;};
 inline bool batteryAllowed=true;
 struct BatteryMonitor {
  bool valid=true,locked=false,currentValid=true,overCurrent=false;
  uint16_t millivolts=12000; float amps=0,tripAmps=0; InaPeaks peaks;
  void begin(){} void tick(uint32_t){} void motorPwm(uint32_t,bool){}
+ bool batteryLow() const{return false;}
+ bool batteryCritical() const{return false;}
+ uint16_t minBatchMv() const{return millivolts;}
+ uint16_t voltageTripMv() const{return 0;}
+ uint32_t sampleAge(uint32_t) const{return 0;}
+ InaFailure failure(uint32_t) const{return batteryAllowed?InaFailure::None:InaFailure::Locked;}
  bool allowed(uint32_t) const{return batteryAllowed;}
  bool ready(uint32_t) const{return batteryAllowed;}
  bool reset(uint32_t){return batteryAllowed;}

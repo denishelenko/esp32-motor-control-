@@ -18,6 +18,7 @@
 #include "NetworkDiagnostics.h"
 #include "NetworkHistory.h"
 #include "NetworkPage.h"
+#include "LastRunPage.h"
 #ifndef MC_HOME_SSID
 #define MC_HOME_SSID ""
 #endif
@@ -119,6 +120,17 @@ class Firmware {
         if constexpr (Role == 2) esp_wifi_set_channel(Channel, WIFI_SECOND_CHAN_NONE);
       }
     }
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+    server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
+    server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
+    server_.on("/logs2/data", HTTP_GET, [this] { serveRunData(); });
+    if constexpr (Role == 2) {
+      if constexpr (!HomeWifi && !MixedGan) server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
+        wakeApStandby(millis()); return next();
+      });
+      server_.begin();
+    }
+#endif
     if constexpr (Role != 2) {
       ui_.calibrationOpen = SharedCable;
       if constexpr (!HomeWifi && !MixedGan) {
@@ -127,8 +139,10 @@ class Firmware {
           return next();
         });
       }
-      server_.on("/", [this] { server_.sendHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false"); server_.send(200, "text/html; charset=utf-8", html); });
-      server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); server_.send(200, "text/html; charset=utf-8", LOG_HTML); });
+      server_.on("/", [this] { server_.sendHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false");
+        html.replace("<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a>",
+          "<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a><a class=\"logLink\" href=\"/logs2\" target=\"_blank\" rel=\"noopener\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
+      server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs/events", HTTP_GET, [this] { serveEventLog(); });
       server_.on("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
       server_.on("/network", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); server_.send(200, "text/html; charset=utf-8", NETWORK_HTML); });
@@ -187,6 +201,11 @@ class Firmware {
       if (!online) remoteArmed_ = false;
       local_.tick(now, online && remoteArmed_ && (!SharedCable || pairPermit_));
       if (now - sentAt_ >= 80) sendStatus(now);
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+      // No bulk HTTP while this carriage is moving.
+      const auto runState=local_.status(now);
+      if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1]) server_.handleClient();
+#endif
     } else {
       if constexpr (Role == 1) {
         if (!online && wasOnline_) {
@@ -250,6 +269,69 @@ class Firmware {
     }
   }
  private:
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+  void runError(int code,const char *message) {
+    server_.sendHeader("Cache-Control", "no-store");
+    server_.send(code,"text/plain; charset=utf-8",message);
+  }
+  bool runDownloadSafe(uint32_t now) const {
+    const auto own=local_.status(now);
+    if(own.mode!=Mode::Idle || own.pwm[0] || own.pwm[1])return false;
+    if constexpr(Role==1) {
+      if(remoteHandshake_ && remoteBoot_ && now-radioAt_<LinkTimeout &&
+          (remoteState_.mode!=Mode::Idle || remoteState_.pwm[0] || remoteState_.pwm[1]))return false;
+      if(pending_.op!=Op::Idle && pending_.op!=Op::Stop && pending_.op!=Op::Abort)return false;
+    }
+    return true;
+  }
+  void serveRunPage() {
+    if(!runDownloadSafe(millis())) {runError(409,"Зупиніть рух перед завантаженням журналу.");return;}
+    String html(LAST_RUN_HTML),nav;
+    if constexpr(Role!=2) {
+      nav="<a href=\"/\">Керування</a><a href=\"/logs\">Журнал</a>";
+      if constexpr(Role==1 && !MixedGan) {
+        nav+= HomeWifi ? "<a href=\"http://carriage-01.local/logs2\">Каретка 2</a>" : "<a href=\"http://192.168.5.1/logs2\">Каретка 2 (її Wi-Fi)</a>";
+      }
+    } else nav="<a href=\"/logs2\">Оновити сторінку</a>";
+    html.replace("__NAV__",nav);
+    html.replace("__DEVICE__",Role==2?"BK2 · Remote":"BK1 · Main / Single");
+    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/html; charset=utf-8",html);
+  }
+  const LastRunTrace* completedRun() {
+    if(!runDownloadSafe(millis())){runError(409,"Завантаження заблоковано під час руху.");return nullptr;}
+    const auto *r=local_.runTrace();
+    if(!r){runError(503,"Журнал недоступний: не виділено PSRAM.");return nullptr;}
+    if(!r->id){runError(404,"Ще немає прийнятого запуску двигунів.");return nullptr;}
+    if(!r->complete){runError(409,"Запис ще триває: дочекайтеся зупинки.");return nullptr;}
+    return r;
+  }
+  void serveRunMeta() {
+    const auto *r=completedRun();if(!r)return;
+    JsonDocument d; d["run"]=r->id;d["boot"]=boot_;d["rows"]=r->rowCount();d["duration"]=r->duration();
+    d["gapCm"]=r->peakGapM*100.f;d["peakA"]=r->peakCurrent;d["minV"]=r->minVoltage;
+    d["hasIna"]=UseIna226;d["reason"]=r->reason;
+    String header; header.reserve(2100);char line[512];
+    snprintf(line,sizeof(line),"BK370 last run | version=2 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
+    snprintf(line,sizeof(line),"command=%u; dir=%d; value=%u; speedPreset=%.1f; requestedMetres=%.4f; requestedDurationMs=%lu; trackM=%.4f; startPositionM=%.4f\n",unsigned(r->command.op),int(r->command.direction),unsigned(r->command.value),double(presetKmh(r->command.speed)),double(r->command.metres),(unsigned long)r->command.duration,double(r->trackLength),double(r->startPosition));header+=line;
+    snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu; positionDeadbandMm=%.1f\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup(),double(WheelBalance::PositionDeadbandM*1000));header+=line;
+    snprintf(line,sizeof(line),"Result: %s; fault=%u; faultMotor=%u; peakGapCm=%.3f; peakSpeedGapKmh=%.3f; startRelativeGapCm=%+.3f; minBatchV=%.3f; peakA=%.3f\n",r->reason,unsigned(r->finalFault),unsigned(r->finalFaultMotor),double(r->peakGapM*100),double(r->peakSpeedGapKmh),double(r->startRelativeGapM*100),double(r->minVoltage),double(r->peakCurrent));header+=line;
+    for(unsigned i=0;i<2;++i){snprintf(line,sizeof(line),"M%u: countsPerM=%.4f; ticksPerTurn=%.4f; referenceCps=%.3f; startRaw=%lld; firstTickMs=%ld; firstTickPwm=%.2f%%; peakRPM=%.1f; peakPWM=%.2f%%; sampledPwm99Ms=%lu\n",i+1,double(r->countsPerM[i]),double(r->ticksPerTurn[i]),double(r->referenceCps[i]),(long long)r->startRaw[i],r->firstTickMs[i]==UINT32_MAX?-1L:long(r->firstTickMs[i]),double(r->firstTickPwm[i])*100/1023,double(r->peakRpm[i]),double(r->peakPwm[i]),(unsigned long)r->saturatedMs[i]);header+=line;}
+    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait. SaturationRef: -1=none 0=M1 1=M2. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
+    header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position is encoder-derived, not absolute.\n";
+    header+=LastRunTrace::CsvHeader;d["header"]=header;
+    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
+  }
+  void serveRunData() {
+    const auto *r=completedRun();if(!r)return;
+    const auto boot=strtoul(server_.arg("boot").c_str(),nullptr,10),run=strtoul(server_.arg("run").c_str(),nullptr,10);
+    if(boot!=boot_ || run!=r->id){runError(409,"Звіт змінився; завантажте заново.");return;}
+    const size_t after=strtoul(server_.arg("after").c_str(),nullptr,10);
+    if(after>=r->rowCount()){runError(400,"Некоректний курсор.");return;}
+    String body;body.reserve(12*420);char line[512];
+    for(size_t i=after;i<std::min(r->rowCount(),after+12);++i){const int n=r->csvRow(line,sizeof(line),i);if(n<0 || size_t(n)>=sizeof(line)){runError(500,"Рядок CSV не помістився в буфер.");return;}body+=line;}
+    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
+  }
+#endif
   void wakeApStandby(uint32_t now) {
     lastApUseAt_ = now;
     if (!apStandby_) return;
@@ -289,10 +371,9 @@ class Firmware {
       log("WIFI", "mDNS failed for %s.local; use the IP address", host);
       return;
     }
-    if constexpr (Role != 2) {
-      MDNS.addService("http", "tcp", 80);
-
-    }
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+    MDNS.addService("http", "tcp", 80);
+#endif
     if (OtaPassword[0]) MDNS.enableArduino(3232, true);
   }
   void startOta() {

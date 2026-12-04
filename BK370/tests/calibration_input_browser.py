@@ -41,4 +41,11 @@ with sync_playwright() as pw:
     turns.fill('1000000');page.wait_for_timeout(600);assert turns.input_value()=='1000000';turns.press('Enter');page.wait_for_function('demoUi.turns===1000000 && pendingUi===0 && drafts.size===0')
     assert page.locator('[data-direction=right]').is_enabled();assert not errors,errors
     print('PASS slow typing 100, polling, acknowledgement, rejected save/retry, exact metres start, turns entry')
+    page.locator('#quickDirection').select_option('left')
+    page.locator('[data-quick-motor="2"]').click()
+    page.wait_for_function('demoActive && demoQuickMotor===2')
+    assert page.evaluate('demoUi.turns===1000000 && demoUi.motors===3 && demoUi.speed===15')
+    page.locator('#stop').click();page.wait_for_function('!active && !busy')
+    page.wait_for_function("document.querySelector('#report').value.includes('mode=quick-one-turn')")
+    assert not errors,errors
     browser.close()
