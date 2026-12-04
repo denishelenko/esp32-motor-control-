@@ -36,6 +36,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 .speed button[aria-pressed="true"]{background:var(--mid);border-color:var(--paper)}
 .rail.shared{position:relative;background:#b94a48}
 .rail.shared>span{position:absolute;inset-block:0;background:#499b59;border-radius:4px}
+.sharedRail input[type=range].target{touch-action:none}
 .nodeMarker{position:absolute;top:35px;z-index:2;transform:translateX(-50%);border-radius:6px;border:1px solid #171D19;background:#D99A50;color:#171D19;font-weight:800;padding:2px 6px;pointer-events:none}
 .nodeMarker.selected{outline:2px solid var(--paper)}
 #sharedSetup p{color:var(--muted);font-size:.82rem;line-height:1.5}
@@ -126,9 +127,9 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedControls">
 <p class="sectionTitle" id="speedLabel">Максимальна швидкість, км/год</p>
 <div id="speedPresets" class="speed" role="group" aria-labelledby="speedLabel"><button type="button" data-speed="5">5</button><button type="button" data-speed="7.5">7,5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
-</div><button id="stop" class="stop">СТАРТ</button><button id="hardStop" type="button" class="stop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" disabled>АВАРІЙНИЙ СТОП</button><label class="sharedModeToggle" id="sharedToggleLabel" hidden><input id="sharedModeToggle" type="checkbox">Спільна робота на одному тросі</label><button id="pairProgram" type="button" aria-pressed="false" hidden>Парна робота<small>Підготовка → синхронний прохід → розведення</small></button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
+</div><p id="sharedBlockHint" class="runMeta" role="status" hidden><span id="sharedBlockText"></span> · <a href="/logs/shared" target="_blank" rel="noopener">Спільні логи K1 / K2</a></p><button type="button" id="sharedRecover" hidden>Скинути парний захист</button><button id="stop" class="stop">СТАРТ</button><button id="hardStop" type="button" class="stop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" disabled>АВАРІЙНИЙ СТОП</button><label class="sharedModeToggle" id="sharedToggleLabel" hidden><input id="sharedModeToggle" type="checkbox">Спільна робота на одному тросі</label><button id="pairProgram" type="button" aria-pressed="false" hidden>Парна робота<small>Підготовка → синхронний прохід → розведення</small></button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 170" role="slider" tabindex="0" aria-label="Нуль серво від 0 до 90 градусів" aria-valuemin="0" aria-valuemax="90" aria-valuenow="0"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange" d="M 16 116 A 84 84 0 0 1 100 32"/><circle id="servoCloseMarker" r="8" cx="16" cy="116"/><circle id="servoOpenMarker" r="7" cx="100" cy="32"/><text x="7" y="132">0°</text><text x="7" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="165" y="132">180°</text><text class="servoValue" x="100" y="88" text-anchor="middle">Нуль / закрито: <tspan id="servoClosedValue">0°</tspan></text><text class="servoValue secondary" x="100" y="103" text-anchor="middle">Відкрито: <tspan id="servoOpen">90°</tspan></text></svg></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
-<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p id="manualJogHint" class="runMeta" role="status" hidden></p><button type="button" id="sharedRecover" hidden>Скинути парний захист</button><p id="sharedBlockHint" class="runMeta" hidden><a href="/logs/shared" target="_blank" rel="noopener">Спільні логи K1 / K2</a> · <span id="sharedBlockText"></span></p><section id="wheelTestPanel" class="calibrationPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button type="button" id="wheelTest1" disabled>Поворот колеса M1</button><button type="button" id="wheelTest2" disabled>Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section id="rampPanel" class="calibrationPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
+<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p id="manualJogHint" class="runMeta" role="status" hidden></p><section id="wheelTestPanel" class="calibrationPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button type="button" id="wheelTest1" disabled>Поворот колеса M1</button><button type="button" id="wheelTest2" disabled>Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section id="rampPanel" class="calibrationPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
 <label>Стартова швидкість, км/год<input id="startKmh" type="number" min="0.5" max="5" step="0.1" inputmode="decimal" required></label>
 <label>Кінцева швидкість, км/год<input id="finishKmh" type="number" min="0.5" max="5" step="0.1" inputmode="decimal" required></label>
 <label>Базова зона гальмування, м<input id="decelM" type="number" min="0.5" max="10" step="0.1" inputmode="decimal" required></label>
@@ -158,6 +159,9 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
 let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8,pairAligning=false;
 let sharedJogLeft=[false,false],sharedJogRight=[false,false],calJogKmh=1.08,calJogSettling=false;
+let sharedTargetBlock="—",sharedPairBlock="—",sharedUnderlyingBlock="—",sharedMotionPending=false,sharedJogNode=0;
+const blockNames={OK:"дозволено",LATCHED:"потрібне скидання захисту",PAIR_CORRIDOR:"закрийте парний коридор (скидання захисту)",K1_POWER:"K1: захист живлення",K2_POWER:"K2: захист живлення",K1_MOTOR_FAULT:"K1: помилка моторів",K2_MOTOR_FAULT:"K2: помилка моторів",K1_NOT_READY:"K1 не готова",K2_NOT_READY:"K2 не готова",K1_NO_CENTRE:"K1: немає центра",K2_NO_CENTRE:"K2: немає центра",K1_OUTSIDE_ZONE:"K1 поза зоною",K2_OUTSIDE_ZONE:"K2 поза зоною",JOG_SETTLING:"очікуємо зупинки",MANUAL_JOG:"ручний рух",WAIT_QUIET:"очікуємо нерухомості обох",COMMAND_ACK:"очікуємо підтвердження команди",RADIO_STALE:"застаріла телеметрія",RADIO_SESSION:"немає радіосесії",ZONE_LIMIT:"межа зеленої зони",ZONE_GAP:"недостатній проміжок",GAP_TOO_SMALL:"недостатній проміжок",PAIR_GAP:"недостатня дистанція",WHEEL_GEOMETRY:"розбіжність коліс",SERVO_ACTIVE:"серво активне",OTHER_MOVING:"інша каретка рухається",SELECTED_BUSY:"каретка зайнята",PAIR_ACTIVE:"парний сценарій триває",PAIR_TRACK_GEOMETRY:"недостатня довжина троса",MODE_MISMATCH:"режим не підтверджений",SETUP_ACK:"очікуємо підтвердження режиму",LENGTH_MISMATCH:"різна довжина троса"};
+const explainBlock=code=>(blockNames[code]||code)+(code&&code!=="OK"?" ["+code+"]":"");
 let sharedBlock="—",sharedLeftBlock=["—","—"],sharedRightBlock=["—","—"],sharedRecoveryAvailable=false,lastSharedFault="";
 document.title="Керування каретками";
 document.querySelector("h1").textContent=single?"Каретка":"Каретки";
@@ -414,7 +418,7 @@ function redraw(){
  $("sharedModeToggle").title=sharedMismatch?"Підтвердьте режим повторно після зупинки обох кареток":"";
  $("pairProgram").hidden=!shared||legacyShared;
  $("pairProgram").disabled=pairRunning||!sharedPairAvailable;
- $("pairProgram").title=sharedPairAvailable?`Тестовий парний сценарій · до ${pairTestMaxKmh.toFixed(1)} км/год`:"Потрібні зв’язок, мітки та спокій обох кареток";
+ $("pairProgram").title=sharedPairAvailable?`Тестовий парний сценарій · до ${pairTestMaxKmh.toFixed(1)} км/год`:explainBlock(sharedPairBlock);
  $("pairProgram").classList.toggle("active",pairSelected);
  $("pairProgram").setAttribute("aria-pressed",String(pairSelected));
  document.querySelector(".readout").hidden=shared;
@@ -433,7 +437,8 @@ function redraw(){
   const [lo,hi]=selected===1?[-outer,-inner]:[inner,outer];
   $("target").min=lo;
   $("target").max=hi;
-  const left=pct(lo),right=pct(hi);
+  const edge=outer+wheelbase/2,middle=inner-wheelbase/2;
+  const left=pct(legacyShared?lo:selected===1?-edge:middle),right=pct(legacyShared?hi:selected===1?-middle:edge);
   $("target").style.left=left;$("target").style.width="calc("+right+" - "+left+")";
   $("zero").textContent=legacyShared?"Позначити край":"Позначити поточне місце як центр";
   $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&sharedMismatch);
@@ -469,26 +474,33 @@ function redraw(){
  $("batteryReset").hidden=c.batteryCritical||(!c.fault&&!c.locked&&!c.overCurrent);
  $("batteryReset").textContent=c.overCurrent?"Скинути помилку струму":c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
  $("zero").title=!c.online?"Каретка офлайн":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
- $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
+ $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&(legacyShared?!sharedReady:sharedTargetBlock!=="OK"));
+ $("target").title=shared&&!legacyShared?explainBlock(sharedTargetBlock):"Вибрати точку";
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
   $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":(sharedJogLeft[selected-1]||sharedJogRight[selected-1])?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
  $("sharedBlockHint").hidden=!shared||legacyShared;
- $("sharedBlockText").textContent="Авто: "+sharedBlock+" · ← "+sharedLeftBlock[selected-1]+" · → "+sharedRightBlock[selected-1]+(lastSharedFault?" · історична помилка: "+lastSharedFault:"");
+ $("sharedBlockText").textContent="Ціль: "+explainBlock(sharedTargetBlock)+" · Парна: "+explainBlock(sharedPairBlock)+
+   " · ← "+explainBlock(sharedLeftBlock[selected-1])+" · → "+explainBlock(sharedRightBlock[selected-1])+
+   (sharedBlock==="LATCHED"?" · Поточна перевірка: "+explainBlock(sharedUnderlyingBlock):"")+
+   (lastSharedFault?" · Історія (не поточний стан): "+lastSharedFault:"");
+ $("left").title=shared&&!legacyShared?explainBlock(sharedLeftBlock[selected-1]):"Вліво";
+ $("right").title=shared&&!legacyShared?explainBlock(sharedRightBlock[selected-1]):"Вправо";
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
- $("targetIcon").style.left=pct(p);$("targetDot").style.left=targetPct(t);
- if(!drag)$("target").value=t;
+ $("targetIcon").style.left=pct(p);
+ if(!drag){$("targetDot").style.left=targetPct(t);$("target").value=t;}
  all("[data-speed]").forEach(b=>{
   b.disabled=pairRunning||pairCorridor||gan||!c.online||(shared&&Number(b.dataset.speed)>sharedMaxKmh);
   b.setAttribute("aria-pressed",!gan&&Math.min(shared?sharedMaxKmh:20,Number(c.speed))===Number(b.dataset.speed));
  });
  const activeNode=x=>x.online&&(x.moving||x.servoEnabled||x.lightTest);
- const operating=pairRunning||(legacyShared?state.some(activeNode):activeNode(c))||surveying||parking||parkWaitMs>0;
+ const operating=pairRunning||((legacyShared||linked)?state.some(activeNode):activeNode(c))||
+   (sharedMotionPending&&(linked||selected===2))||(sharedJogNode!==0&&(linked||sharedJogNode===selected))||surveying||parking||parkWaitMs>0;
  $("stop").textContent=operating?"СТОП":"СТАРТ";
- $("stop").title=operating?(pairRunning||legacyShared?"Зупинити парний сценарій":"Зупинити вибрану каретку K"+selected):"Запуск";
+ $("stop").title=operating?(pairRunning||legacyShared||linked?"Зупинити обидві каретки":"Зупинити вибрану каретку K"+selected):"Запуск";
  $("sharedRecover").hidden=!sharedRecoveryAvailable;
- $("sharedRecover").disabled=!bothStopped||pairRunning;
+ $("sharedRecover").disabled=!bothStopped||pairRunning||calJogSettling;
  const canStart=c.ready&&positionKnown&&(!gan||ganLimit>0.01)&&(!shared||sharedReady);
  $("stop").disabled=!operating&&!(pairSelected?sharedPairAvailable:(canStart||(pairCorridor&&sharedPairAvailable)));
  all("[data-program]").forEach(b=>b.disabled=pairRunning||!(canStart||(pairCorridor&&sharedPairAvailable)));
@@ -506,9 +518,13 @@ function redraw(){
 function setState(s){
  shared=legacyShared||!!s.sharedMode;sharedAvailable=!!s.sharedAvailable;sharedMismatch=!!s.sharedMismatch;
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
+ const wasPairRunning=pairRunning;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
  pairAligning=!!s.pairAligning;
- if(pairAligning||(!pairRunning&&!pairCorridor&&Number(s.pairPhase)===15))pairSelected=false;
+ if(pairAligning||(wasPairRunning&&!pairRunning)||(!pairRunning&&!pairCorridor&&Number(s.pairPhase)===15))pairSelected=false;
+ sharedTargetBlock=s.sharedTargetBlock||"—";sharedPairBlock=s.sharedPairBlock||"—";
+ sharedUnderlyingBlock=s.sharedUnderlyingBlock||"—";sharedMotionPending=!!s.sharedMotionPending;
+ sharedJogNode=Number(s.calJogNode)||0;
  else if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  sharedJogLeft=[!!s.sharedJogLeft1,!!s.sharedJogLeft2];
  sharedJogRight=[!!s.sharedJogRight1,!!s.sharedJogRight2];
@@ -655,10 +671,50 @@ $("currentLimitSettings").onsubmit=event=>{
  const amps=$("currentLimit").valueAsNumber;
  send({type:"current_limit",amps});
 };
-$("target").onpointerdown=()=>{cancelledTargetDrag=false;drag=true;dragCarriage=selected};
-$("target").onpointercancel=()=>{drag=false;dragCarriage=0;redraw()};
+let sharedTargetPointer=null;
+function sharedPointerMetres(e){
+ const r=$("rail").getBoundingClientRect();
+ return r.width>0?((e.clientX-r.left)/r.width*2-1)*rail:NaN;
+}
+function previewSharedTarget(e){
+ const x=sharedPointerMetres(e),lo=Number($("target").min),hi=Number($("target").max);
+ if(!Number.isFinite(x))return;
+ const value=Math.max(lo,Math.min(hi,x));
+ $("target").value=value;$("targetDot").style.left=targetPct(value);
+}
+$("target").onpointerdown=e=>{
+ if($("target").disabled||e.button!==0)return;
+ cancelledTargetDrag=false;drag=true;dragCarriage=selected;
+ if(shared&&!legacyShared){
+  e.preventDefault();sharedTargetPointer=e.pointerId;$("target").setPointerCapture(e.pointerId);
+  previewSharedTarget(e);
+ }
+};
+$("target").onpointermove=e=>{if(sharedTargetPointer===e.pointerId)previewSharedTarget(e)};
+$("target").onpointerup=e=>{
+ if(sharedTargetPointer!==e.pointerId)return;
+ e.preventDefault();previewSharedTarget(e);
+ const carriage=dragCarriage,x=sharedPointerMetres(e),edge=outer+wheelbase/2,middle=inner-wheelbase/2;
+ const inside=carriage===1?x>=-edge&&x<=-middle:x>=middle&&x<=edge;
+ const valid=drag&&!cancelledTargetDrag&&carriage===selected&&inside&&!$("target").disabled;
+ sharedTargetPointer=null;drag=false;dragCarriage=0;cancelledTargetDrag=false;
+ if(valid){pairSelected=false;send({type:"target",position:Number($("target").value),carriage});}
+ else redraw();
+};
+$("target").onpointercancel=$("target").onlostpointercapture=()=>{
+ if(!drag)return;
+ sharedTargetPointer=null;drag=false;dragCarriage=0;redraw();
+};
 $("target").oninput=()=>$("targetDot").style.left=targetPct(+$("target").value);
-$("target").onchange=()=>{const carriage=dragCarriage||selected;drag=false;dragCarriage=0;if(!cancelledTargetDrag&&carriage===selected)send({type:"target",position:+$("target").value,carriage});cancelledTargetDrag=false};
+$("target").onchange=()=>{
+ if(sharedTargetPointer!==null)return;
+ const carriage=dragCarriage||selected;drag=false;dragCarriage=0;
+ if(!cancelledTargetDrag&&carriage===selected&&!$("target").disabled){
+  if(shared&&!legacyShared)pairSelected=false;
+  send({type:"target",position:+$("target").value,carriage});
+ }
+ cancelledTargetDrag=false;
+};
 $("survey").onclick=()=>send({type:"survey"});
 $("clearReference").onclick=()=>send({type:"clear_reference"});
 $("stop").onclick=()=>{const starting=$("stop").textContent==="СТАРТ";const angles=starting?readServoAngles():{};if(angles!==null)send({type:starting?(pairSelected?"shared_pair":"start"):"stop",...angles})};
