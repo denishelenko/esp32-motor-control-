@@ -125,6 +125,10 @@ class Firmware {
     server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
     server_.on("/logs2/data", HTTP_GET, [this] { serveRunData(); });
     if constexpr (Role == 2) {
+      server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
+      server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
+    }
+    if constexpr (Role == 2) {
       if constexpr (!HomeWifi && !MixedGan) server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
         wakeApStandby(millis()); return next();
       });
@@ -145,8 +149,8 @@ class Firmware {
       server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs/events", HTTP_GET, [this] { serveEventLog(); });
       server_.on("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
-      server_.on("/network", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); server_.send(200, "text/html; charset=utf-8", NETWORK_HTML); });
-      server_.on("/network/status", HTTP_GET, [this] { JsonDocument d; networkDiag_.serialize(d, HomeWifi, boot_, socket_.connectedClients()); String body; serializeJson(d, body); server_.sendHeader("Cache-Control", "no-store"); server_.send(200, "application/json", body); });
+      server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
+      server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
       server_.begin();
       socket_.begin();
       socket_.onEvent([this](uint8_t client, WStype_t type, uint8_t *data, size_t length) {
@@ -204,7 +208,11 @@ class Firmware {
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
       // No bulk HTTP while this carriage is moving.
       const auto runState=local_.status(now);
-      if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1]) server_.handleClient();
+      if(runState.mode==Mode::Idle && !runState.pwm[0] && !runState.pwm[1]) {
+        const uint32_t at=millis();
+        server_.handleClient();
+        networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
+      }
 #endif
     } else {
       if constexpr (Role == 1) {
@@ -262,6 +270,11 @@ class Firmware {
       if (now - broadcastAt_ >= 200) broadcast(now);
     }
     if constexpr (Role != 2) sampleNetwork(now, online && remoteHandshake_);
+    if constexpr (Role != 0) {
+      const bool radioOnline = diagnosticRadioOnline(now);
+      if (diagnosticWasOnline_ && !radioOnline) ++radioDisconnects_;
+      diagnosticWasOnline_ = radioOnline;
+    }
     wasOnline_ = online;
     if constexpr (!HomeWifi && !MixedGan) {
       serviceApStandby(now);
@@ -288,11 +301,11 @@ class Firmware {
     if(!runDownloadSafe(millis())) {runError(409,"Зупиніть рух перед завантаженням журналу.");return;}
     String html(LAST_RUN_HTML),nav;
     if constexpr(Role!=2) {
-      nav="<a href=\"/\">Керування</a><a href=\"/logs\">Журнал</a>";
+      nav="<a href=\"/\">Керування</a><a href=\"/logs\">Журнал</a><a href=\"/network\">Мережа</a>";
       if constexpr(Role==1 && !MixedGan) {
-        nav+= HomeWifi ? "<a href=\"http://carriage-01.local/logs2\">Каретка 2</a>" : "<a href=\"http://192.168.5.1/logs2\">Каретка 2 (її Wi-Fi)</a>";
+        nav+= HomeWifi ? "<a href=\"http://carriage-01.local/logs2\">Каретка 2</a><a href=\"http://carriage-01.local/network\">Мережа каретки 2</a>" : "<a href=\"http://192.168.5.1/logs2\">Каретка 2 (її Wi-Fi)</a><a href=\"http://192.168.5.1/network\">Мережа каретки 2</a>";
       }
-    } else nav="<a href=\"/logs2\">Оновити сторінку</a>";
+    } else nav="<a href=\"/logs2\">Оновити сторінку</a><a href=\"/network\">Мережа</a>";
     html.replace("__NAV__",nav);
     html.replace("__DEVICE__",Role==2?"BK2 · Remote":"BK1 · Main / Single");
     server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/html; charset=utf-8",html);
@@ -365,6 +378,41 @@ class Firmware {
     return true;
   }
   bool networkReady() const { return !HomeWifi || WiFi.status() == WL_CONNECTED; }
+  bool diagnosticRadioOnline(uint32_t now) const {
+    if constexpr (Role == 0) return false;
+    return radioReady_ && networkReady() && remoteBoot_ && now-radioAt_<LinkTimeout &&
+        (Role == 2 ? remoteArmed_ : remoteHandshake_);
+  }
+  void recordRadioRx(uint32_t at, int8_t rssi) {
+    if (radioRxPackets_ && int32_t(at-radioAt_) >= 0)
+      radioMaxGapMs_=std::max(radioMaxGapMs_,uint32_t(at-radioAt_));
+    ++radioRxPackets_;
+    remoteRssi_=rssi;
+    radioAt_=at;
+  }
+  void serveNetworkPage() {
+    server_.sendHeader("Cache-Control", "no-store");
+    server_.send(200, "text/html; charset=utf-8", NETWORK_HTML);
+  }
+  void serveNetworkStatus() {
+    JsonDocument d;
+    unsigned clients=0;
+    if constexpr (Role != 2) clients=socket_.connectedClients();
+    networkDiag_.serialize(d, HomeWifi, boot_, clients);
+    d["role"]=Role; d["mixed"]=MixedGan;
+    if constexpr (Role != 0) {
+      const uint32_t now=millis();
+      const bool online=diagnosticRadioOnline(now);
+      d["radio_ready"]=radioReady_; d["radio_online"]=online;
+      d["radio_rx_packets"]=radioRxPackets_; d["radio_disconnects"]=radioDisconnects_;
+      d["radio_max_gap_ms"]=radioMaxGapMs_; d["radio_timeout_ms"]=LinkTimeout;
+      if(radioRxPackets_) d["radio_age_ms"]=now-radioAt_;
+      if(online && remoteRssi_>-127 && remoteRssi_<0) d["radio_rssi_dbm"]=remoteRssi_;
+    }
+    String body; serializeJson(d,body);
+    server_.sendHeader("Cache-Control", "no-store");
+    server_.send(200, "application/json", body);
+  }
   void startMdns() {
     const char *host = deviceName_.c_str();
     if (!MDNS.begin(host)) {
@@ -515,7 +563,7 @@ class Firmware {
           commandAccepted_ = true;
         }
         if (int32_t(p.sequence - appliedSeq_) < 0) continue;
-        radioAt_ = receivedAt;
+        recordRadioRx(receivedAt, f.rssi);
         pairPermit_ = p.pairPermit;
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
         if (p.sequence == appliedSeq_) continue;
@@ -553,8 +601,7 @@ class Firmware {
           trackLengthM_[1] = p.command.metres;
         recordPwm(1, remoteState_, receivedAt);
         recordPower(1, remoteState_, receivedAt);
-        remoteRssi_ = f.rssi;
-        radioAt_ = receivedAt;
+        recordRadioRx(receivedAt, f.rssi);
         if (p.receiver == boot_ && p.sequence == sequence_ && pending_.op != Op::Idle) {
           if (!p.accepted) {
             notifyClient(pending_.op == Op::Zero || pending_.op == Op::ClearReference ?
@@ -1365,6 +1412,8 @@ class Firmware {
   SharedUiState ui_;
   String notice_;
   int8_t remoteRssi_ = -127;
+  uint32_t radioRxPackets_=0, radioDisconnects_=0, radioMaxGapMs_=0;
+  bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
   bool surveying_ = false, pairPermit_ = false, parking_ = false, parkCounting_ = false;
   bool parkArmed_ = false;
