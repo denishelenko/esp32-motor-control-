@@ -715,6 +715,10 @@ class MotorGroup {
     speedSampleSeconds_ = 0;
     const bool slowShared=std::isfinite(speedCapMps) && speedCapMps<=.60f;
     if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.65f);
+    // Keep tracking headroom below a moving collision-speed envelope.
+    else if(runtimeShared_&&!pairCorridor_&&std::isfinite(speedCapMps)&&
+            speedCapMps<SharedMaxKmh/3.6f)
+      targetMps=std::min(targetMps,speedCapMps*.78f);
     // Ramp increases continuously, including held jog commands.
     const float acceleration=slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);

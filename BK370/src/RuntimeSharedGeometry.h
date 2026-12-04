@@ -58,6 +58,13 @@ inline float sharedStopDistance(float v) {
   v=std::max(0.f,v);
   return v*SharedReactionSeconds + v*v/(2.f*SharedBrakeEstimateMps2);
 }
+// Reserve equal braking room for both nodes, even if one is stationary.
+inline float sharedZoneSpeedCap(float gap) {
+  if(!std::isfinite(gap)||gap<=SharedMinimumGapM)return 0.f;
+  const float room=(gap-SharedMinimumGapM)*.5f;
+  const float a=SharedBrakeEstimateMps2,t=SharedReactionSeconds;
+  return std::clamp(std::sqrt(a*a*t*t+2.f*a*room)-a*t,0.f,SharedMaxKmh/3.6f);
+}
 inline bool sharedOdometryGapOk(float gap,float leftTowardRight,float rightTowardLeft) {
   return std::isfinite(gap) && std::isfinite(leftTowardRight) &&
          std::isfinite(rightTowardLeft) &&

@@ -266,7 +266,7 @@ class Firmware {
       const bool permit=online && remoteArmed_ && (!SharedCable || pairPermit_) &&
           (!runtimeShared_ || (pairPermit_ && now-radioAt_<=SharedFreshMs));
       if constexpr (MixedGan) local_.tick(now,permit);
-      else local_.tick(now,permit,local_.pairCorridor()?remotePairCap_:INFINITY,
+      else local_.tick(now,permit,runtimeShared_?remotePairCap_:INFINITY,
           runtimeShared_ && online && remoteArmed_);
       recordSharedDiagnostics(now);
       if constexpr(!MixedGan) {
@@ -336,7 +336,7 @@ class Firmware {
       const bool permit = (!SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered)) &&
           (!(runtimeShared_ || remoteRuntimeShared_) || (runtimeSafe && (!calJogNode_ || calJogNode_==1)));
       if constexpr (MixedGan) local_.tick(now,permit);
-      else local_.tick(now,permit,local_.pairCorridor()?pairSpeedCap(0,now):INFINITY,runtimeShared_);
+      else local_.tick(now,permit,runtimeShared_?sharedMotionCap(0,now):INFINITY,runtimeShared_);
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
       serviceSharedTrace(now);
       if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
@@ -767,7 +767,7 @@ class Firmware {
         (!(runtimeShared_ || remoteRuntimeShared_) ||
           (!calJogSettling_ && (calJogNode_ ? calJogNode_==2 && sharedJogPermit(now,2,calJogDir_,true) : runtimePairHealthy(now))));
     if constexpr (!MixedGan) {
-      p.status.maxMps=pairSpeedCap(1,now);
+      p.status.maxMps=sharedMotionCap(1,now);
       // Command packets use this spare flag to allow stationary remote HTTP.
       p.status.ready=sharedHttpSafe(now) && pending_.op==Op::Idle;
     }
@@ -826,7 +826,7 @@ class Firmware {
         recordRadioRx(receivedAt, f.rssi);
         pairPermit_ = p.pairPermit;
         remoteHttpSafe_=p.status.ready;
-        remotePairCap_=std::isfinite(p.status.maxMps)?std::clamp(p.status.maxMps,0.f,PairTestMaxMps):0.f;
+        remotePairCap_=std::isfinite(p.status.maxMps)?std::clamp(p.status.maxMps,0.f,SharedMaxKmh/3.6f):0.f;
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
         if (p.sequence == appliedSeq_) continue;
         appliedSeq_ = p.sequence;
@@ -1177,8 +1177,8 @@ class Firmware {
       row.remoteBoot=remoteBoot_;row.sequence=sequence_;row.phase=uint8_t(pairPhase_);row.pending=uint8_t(pending_.op);
       row.jog=uint8_t(calJogNode_);row.flags=(runtimeShared_?1:0)|(remoteRuntimeShared_?2:0)|
         (runtimeFault_?4:0)|(calJogSettling_?8:0)|(linked_?16:0)|(pairActive(pairPhase_)?32:0);
-      row.rssi=remoteRssi_;row.cap1=pairCorridorActive()?pairSpeedCap(0,now):SharedMaxKmh/3.6f;
-      row.cap2=pairCorridorActive()?pairSpeedCap(1,now):SharedMaxKmh/3.6f;
+      row.rssi=remoteRssi_;row.cap1=sharedMotionCap(0,now);
+      row.cap2=sharedMotionCap(1,now);
       row.block=diagReason(calJogNode_?sharedJogBlock(now,calJogNode_,calJogDir_,true):runtimePairBlock(now));
       row.event=event;
       row.node[0]=makeSharedNode(local_.status(now),local_.sharedPower(now),networkReady(),local_.pairQuiet(now),local_.pairCorridor());
@@ -1470,6 +1470,17 @@ class Firmware {
   bool pairCorridorActive() const {
     if constexpr (!MixedGan) return local_.pairCorridor() || remotePairCorridor_;
     return false;
+  }
+  float sharedMotionCap(unsigned i,uint32_t now) const {
+    if constexpr(MixedGan || Role!=1)return 0.f;
+    if(!runtimeShared_)return SharedMaxKmh/3.6f;
+    if(calJogSettling_)return 0.f;
+    if(calJogNode_)return calJogNode_==i+1 &&
+      sharedJogPermit(now,int(i+1),calJogDir_,true)?CalibrationJogMps:0.f;
+    if(!runtimePairHealthy(now))return 0.f;
+    if(pairCorridorActive())return pairSpeedCap(i,now);
+    const auto own=local_.status(now);
+    return sharedZoneSpeedCap(remoteState_.wheelPosition[0]-own.wheelPosition[1]);
   }
   float pairSpeedCap(unsigned i,uint32_t now) const {
     if constexpr (MixedGan || Role!=1) return 0.f;
