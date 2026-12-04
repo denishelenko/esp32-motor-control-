@@ -128,9 +128,9 @@ class Firmware {
     }
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
 #ifndef BK_MIXED_GAN
-    server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
-      if (criticalStandby_) { serveBatteryPage(); return; }
-      next();
+    server_.addMiddleware([this](WebServer &, Middleware::Callback next) -> bool {
+      if (criticalStandby_) { serveBatteryPage(); return true; }
+      return next();
     });
 #endif
     server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
