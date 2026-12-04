@@ -36,7 +36,7 @@ class WheelBalance {
   }
 
   // Compare linear wheel speeds, not RPM (different rolling diameters).
-  void updateLinear(float mps1, float mps2, float seconds, float limit, float progressDifference=0.f, float positionDeadband=PositionDeadbandM) {
+  void updateLinear(float mps1, float mps2, float seconds, float limit, float progressDifference=0.f, float positionDeadband=PositionDeadbandM,float positionGain=2.f) {
     if (seconds <= 0) return;
     seconds = std::min(seconds, .1f);
     limit = std::clamp(limit, .05f, .5f);
@@ -47,7 +47,7 @@ class WheelBalance {
     // Position feedback is signed and bounded; no encoder re-zeroing.
     positionDeadband=std::clamp(positionDeadband,0.f,.005f);
     const float positionError=progressDifference-std::clamp(progressDifference,-positionDeadband,positionDeadband);
-    const float positionCorrection=std::clamp(2.f*positionError,-.18f,.18f);
+    const float positionCorrection=std::clamp(positionGain*positionError,-.18f,.18f);
     const float requested=std::clamp(1.5f*error+positionCorrection,-limit,limit);
     const float step=1.5f*seconds;
     trim_=std::clamp(trim_+std::clamp(requested-trim_,-step,step),-limit,limit);

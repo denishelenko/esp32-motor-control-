@@ -2,13 +2,14 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include "RuntimeSharedGeometry.h"
 
 namespace bk370 {
 // Experimental limits; measure the real body overhang and braking before testing.
 constexpr float PairBodyOverhangM=.10f, PairPositionErrorM=.05f;
 constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=1.f, PairFollowM=2.f, PairGoalM=1.f;
-constexpr float SharedAlignM=1.30f;
+constexpr float SharedAlignMarginM=.08f;
 constexpr float PairTestMaxMps=.50f, PairSettleM=.03f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
@@ -16,14 +17,15 @@ constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
 struct PairGeometry {
   float length=0, wheelbase=0;
   float outer() const { return length*.5f-.5f-wheelbase*.5f; }
-  float inner() const { return .5f+wheelbase*.5f; }
+  float inner() const { return RuntimeCentreReserveM+wheelbase*.5f; }
+  float alignPosition() const { return inner()+SharedAlignMarginM; }
   float rightStart() const { return outer()-.15f; }
   float startGap() const { return wheelbase+2*PairBodyOverhangM+PairClearanceM+PairPositionErrorM+PairStageReserveM; }
   float leftStart() const { return rightStart()-startGap(); }
   float leadTarget() const { return leftStart()-PairLeadM; }
   float restoreLeft() const { return -inner()-.15f; }
   bool valid() const {
-    return std::isfinite(length)&&std::isfinite(wheelbase)&&wheelbase>0&&length<=100&&
+    return std::isfinite(length)&&std::isfinite(wheelbase)&&wheelbase>0&&length>4.f&&length<=100&&outer()>alignPosition()+.10f&&
       rightStart()>PairGoalM&&leadTarget()>-PairGoalM+PairSettleM&&
       PairFollowM>startGap()&&restoreLeft()>-outer()+PairSettleM;
   }
@@ -58,13 +60,13 @@ inline bool pairFollowerStart(float origin,float x,float gap) {
 inline bool pairAligning(PairPhase p) {
   return p>=PairPhase::AlignArm && p<=PairPhase::AlignDisarm;
 }
-inline PairStep pairStep(PairPhase p,const PairGeometry& g,float alignLeftOut=-SharedAlignM) {
+inline PairStep pairStep(PairPhase p,const PairGeometry& g,float alignLeftOut=0.f) {
   using P=PairPhase;using A=PairAction;
   switch(p) {
     case P::AlignArm:return {{A::Arm,A::Arm},{0,0},P::AlignLeftOut};
-    case P::AlignLeftOut:return {{A::Move,A::None},{alignLeftOut,0},P::AlignRight};
-    case P::AlignRight:return {{A::None,A::Move},{0,SharedAlignM},P::AlignLeft};
-    case P::AlignLeft:return {{A::Move,A::None},{-SharedAlignM,0},P::AlignDisarm};
+    case P::AlignLeftOut:return {{A::Move,A::None},{std::min(alignLeftOut,-g.alignPosition()),0},P::AlignRight};
+    case P::AlignRight:return {{A::None,A::Move},{0,g.alignPosition()},P::AlignLeft};
+    case P::AlignLeft:return {{A::Move,A::None},{-g.alignPosition(),0},P::AlignDisarm};
     case P::AlignDisarm:return {{A::Disarm,A::Disarm},{0,0},P::Idle};
     case P::Arm:return {{A::Arm,A::Arm},{0,0},P::StageRight};
     case P::StageRight:return {{A::None,A::Move},{0,g.rightStart()},P::StageLeft};

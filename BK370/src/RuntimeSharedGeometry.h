@@ -6,6 +6,7 @@ namespace bk370 {
 constexpr float SharedMaxKmh = 15.f;
 constexpr unsigned SharedMaxPreset = 15;
 constexpr float SharedMinimumGapM = .30f;
+constexpr float RuntimeCentreReserveM = .30f;
 // Initial engineering estimate; verify braking and body clearance on the real cable.
 constexpr float SharedBrakeEstimateMps2 = .8f;
 constexpr float SharedReactionSeconds = .25f;
@@ -24,7 +25,7 @@ struct RuntimeSharedGeometry {
     return std::isfinite(length) && std::isfinite(wheelbase) && wheelbase > 0 &&
            length <= 100.f && outer() > inner() + .10f;
   }
-  float inner() const { return .50f + wheelbase*.5f; }
+  float inner() const { return RuntimeCentreReserveM + wheelbase*.5f; }
   float outer() const { return length*.5f - .50f - wheelbase*.5f; }
   float low(int side) const { return side < 0 ? -outer() : inner(); }
   float high(int side) const { return side < 0 ? -inner() : outer(); }

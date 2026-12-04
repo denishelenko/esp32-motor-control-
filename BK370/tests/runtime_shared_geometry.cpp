@@ -5,7 +5,7 @@ int main() {
   using namespace bk370;
   const RuntimeSharedGeometry g{16.f,.283161f};
   assert(g.valid());
-  assert(std::fabs(g.inner()-.6415805f)<.00001f);
+  assert(std::fabs(g.inner()-.4415805f)<.00001f);
   assert(std::fabs(g.outer()-7.3584195f)<.00001f);
   assert(g.contains(-1,-1) && !g.contains(-1,1));
   assert(g.contains(1,1) && !g.contains(1,0));

@@ -1373,7 +1373,7 @@ class Firmware {
             fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>.05f)return "WHEEL_GEOMETRY";
         if(alignment) {
           const PairGeometry g{local_.trackLength(),base};
-          if(!g.valid()||g.outer()<SharedAlignM+.10f||
+          if(!g.valid()||g.outer()<g.alignPosition()+.10f||
              own.wheelPosition[0]+base*.5f < -g.outer()||
              remoteState_.wheelPosition[1]-base*.5f > g.outer())return "ALIGN_OUTSIDE_SAFE_TRACK";
         }
@@ -1484,10 +1484,11 @@ class Firmware {
     if(!pairStartAllowed(now,alignment))return false;
     runtimeFault_=false;
     linked_=false; // The sequence owns both carriages independently of the link button.
-    alignLeftOut_=std::min(local_.status(now).position,-SharedAlignM);
+    const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+    alignLeftOut_=std::min(local_.status(now).position,-g.alignPosition());
     setPairPhase(alignment?PairPhase::AlignArm:restore?PairPhase::RestoreArm:PairPhase::Arm,now);
     if(startSharedTrace(now))captureSharedTrace(now,alignment?"ALIGN_START":"PAIR_START",true);
-    notifyClient(alignment?"Вирівнювання K1 −1,30 м / K2 +1,30 м.":restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
+    notifyClient(alignment?"Вирівнювання K1 / K2 біля центральної резервної зони.":restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
     return true;
   }
   Command pairCommand(PairAction action,float target) const {
@@ -1574,7 +1575,7 @@ class Firmware {
       if(now-pairAckAt_>=wait && pairStepComplete(step,o)) {
         const bool aligned=pairPhase_==PairPhase::AlignDisarm;
         setPairPhase(step.next,now);
-        if(aligned)notifyClient("Вирівнювання завершено. K1 −1,30 м / K2 +1,30 м.");
+        if(aligned)notifyClient("Вирівнювання завершено. Каретки у власних зонах.");
       }
     }
   }
@@ -2354,7 +2355,7 @@ class Firmware {
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
   PairPhase pairPhase_=PairPhase::Idle;
   bool alignAfterSetup_=false;
-  float alignLeftOut_=-SharedAlignM;
+  float alignLeftOut_=0.f;
   bool pairIssued_=false,pairAcked_=false,remotePairCorridor_=false,remotePairQuiet_=false,remotePairServoMoving_=false;
   uint32_t pairAt_=0,pairAckAt_=0;
   float pairLeadOrigin_=0;

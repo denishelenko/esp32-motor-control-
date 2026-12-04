@@ -8,6 +8,10 @@ int main(){
   assert(std::fabs(g.leftStart()-g.leadTarget()-1)<1e-5);
   assert(g.startGap()-g.wheelbase>pairMinAxleGap());
   PairObservation o[2]={{-g.inner(),true,false,false,true},{g.inner(),true,false,false,true}};
+  assert(std::fabs(g.alignPosition()-.5215805f)<1e-5);
+  assert(pairGapSafe(2*(g.alignPosition()-PairSettleM)-g.wheelbase,0,0));
+  assert(pairStep(PairPhase::AlignRight,g).target[1]==g.alignPosition());
+  assert(pairStep(PairPhase::AlignLeft,g).target[0]==-g.alignPosition());
   auto p=PairPhase::Arm;unsigned phases=0;
   while(pairActive(p)){
     auto s=pairStep(p,g);

@@ -126,7 +126,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 <div id="speedControls">
 <p class="sectionTitle" id="speedLabel">Максимальна швидкість, км/год</p>
 <div id="speedPresets" class="speed" role="group" aria-labelledby="speedLabel"><button type="button" data-speed="5">5</button><button type="button" data-speed="7.5">7,5</button><button type="button" data-speed="10">10</button><button type="button" data-speed="15">15</button><button type="button" data-speed="20">20</button></div>
-</div><button id="stop" class="stop">СТАРТ</button><button id="hardStop" type="button" class="stop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" disabled>АВАРІЙНИЙ СТОП</button><label class="sharedModeToggle" id="sharedToggleLabel" hidden><input id="sharedModeToggle" type="checkbox">Спільна робота на одному тросі</label><button id="pairProgram" type="button" aria-pressed="false" hidden>Парна робота<small>Підготовка → одиночний цикл → синхронний прохід</small></button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
+</div><button id="stop" class="stop">СТАРТ</button><button id="hardStop" type="button" class="stop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" disabled>АВАРІЙНИЙ СТОП</button><label class="sharedModeToggle" id="sharedToggleLabel" hidden><input id="sharedModeToggle" type="checkbox">Спільна робота на одному тросі</label><button id="pairProgram" type="button" aria-pressed="false" hidden>Парна робота<small>Підготовка → синхронний прохід → розведення</small></button><div class="controlHeadings"><p class="sectionTitle">Режими роботи</p><p class="sectionTitle">Керування сервоприводом</p></div>
 <div class="automation"><div class="programs"><button data-program="1" class="active">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div><section class="servoPanel"><div class="servoButtons"><button id="servoOff" class="active" aria-pressed="true">Закрити</button><button id="servoOn" aria-pressed="false">Відкрити</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 200 170" role="slider" tabindex="0" aria-label="Нуль серво від 0 до 90 градусів" aria-valuemin="0" aria-valuemax="90" aria-valuenow="0"><path class="servoArcTrack" d="M 16 116 A 84 84 0 0 1 184 116"/><path class="servoArcRange" id="servoArcRange" d="M 16 116 A 84 84 0 0 1 100 32"/><circle id="servoCloseMarker" r="8" cx="16" cy="116"/><circle id="servoOpenMarker" r="7" cx="100" cy="32"/><text x="7" y="132">0°</text><text x="7" y="52">45°</text><text x="89" y="24">90°</text><text x="168" y="52">135°</text><text x="165" y="132">180°</text><text class="servoValue" x="100" y="88" text-anchor="middle">Нуль / закрито: <tspan id="servoClosedValue">0°</tspan></text><text class="servoValue secondary" x="100" y="103" text-anchor="middle">Відкрито: <tspan id="servoOpen">90°</tspan></text></svg></div><div class="servoVisual" aria-hidden="true"><div class="servoDial"><i id="servoArm" class="servoArm"></i></div></div><div id="servoState" class="servoState">закрито · 0°</div></section></div>
 <details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button id="zero" class="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p id="manualJogHint" class="runMeta" role="status" hidden></p><button type="button" id="sharedRecover" hidden>Скинути парний захист</button><p id="sharedBlockHint" class="runMeta" hidden><a href="/logs/shared" target="_blank" rel="noopener">Спільні логи K1 / K2</a> · <span id="sharedBlockText"></span></p><section id="wheelTestPanel" class="calibrationPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button type="button" id="wheelTest1" disabled>Поворот колеса M1</button><button type="button" id="wheelTest2" disabled>Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section id="sharedSetup" hidden><p id="sharedInstructions"></p><button type="button" id="survey">Відкалібрувати обидві до центра</button> <button type="button" id="clearReference">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section id="rampPanel" class="calibrationPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
 <label>Стартова швидкість, км/год<input id="startKmh" type="number" min="0.5" max="5" step="0.1" inputmode="decimal" required></label>
@@ -217,13 +217,15 @@ const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
 const targetOnRail=v=>Math.abs(v)<=1-wheelbase/2?v/(1-wheelbase/2):v+Math.sign(v)*wheelbase/2;
 function drawRail(){
- const full=shared&&!legacyShared&&(pairSelected||pairCorridor||pairAligning);
+ // Alignment alone does not select the paired passage.
+ const full=shared&&!legacyShared&&!pairAligning&&pairSelected;
  const key=[shared,full,outer,inner,rail,limit,wheelbase].join("/");
  if(key===geometry)return;
  geometry=key;
  $("rail").classList.toggle("shared",shared);
  $("rail").replaceChildren();
- for(const [lo,hi] of shared?(full?[[-outer,outer]]:[[-outer,-inner],[inner,outer]]):[]){
+ const edge=outer+wheelbase/2, middle=Math.max(0,inner-wheelbase/2);
+ for(const [lo,hi] of shared?(full?[[-edge,edge]]:[[-edge,-middle],[middle,edge]]):[]){
   const zone=document.createElement("span");
   zone.style.left=pct(lo);zone.style.right=pct(-hi);
   $("rail").append(zone);
@@ -506,7 +508,7 @@ function setState(s){
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
  pairAligning=!!s.pairAligning;
- if(pairAligning)pairSelected=false;
+ if(pairAligning||(!pairRunning&&!pairCorridor&&Number(s.pairPhase)===15))pairSelected=false;
  else if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  sharedJogLeft=[!!s.sharedJogLeft1,!!s.sharedJogLeft2];
  sharedJogRight=[!!s.sharedJogRight1,!!s.sharedJogRight2];
