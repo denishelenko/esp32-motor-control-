@@ -109,7 +109,9 @@ class BatteryMonitor {
     const bool startClipped = startClipped_;
     portEXIT_CRITICAL(&sampleLock_);
 
-    valid = batch.busValid && now-batch.lastBusAt<=150;
+    // The sampling task may publish just after the caller captured now.
+    const uint32_t sampleAt = int32_t(batch.lastBusAt-now)>0 ? now : batch.lastBusAt;
+    valid = batch.busValid && now-sampleAt<=150;
     currentValid = batch.count > 0;
     const bool hasPeak = currentValid || batch.clipped;
     peaks.interval = batch.peak;
@@ -122,7 +124,7 @@ class BatteryMonitor {
     if (valid) {
       millivolts = uint32_t(batch.busRaw) * 5 / 4;
       if (now - freshAt_ > 250) clearVoltageTimers();
-      freshAt_ = batch.lastBusAt;
+      freshAt_ = sampleAt;
       if constexpr (InaMeasuresBatteryFeed) {
         maximumBatchMv_ = uint32_t(batch.maxBusRaw) * 5 / 4;
         updateBatteryVoltage(now, minimumBatchMv_, maximumBatchMv_);
