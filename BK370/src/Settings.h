@@ -28,15 +28,21 @@ constexpr MotorSettings Motors[2] = {
 };
 // Initial values for carriage 2. Verify its wiring and encoder signs separately.
 constexpr MotorSettings Carriage2Motors[2] = {
-    {1, 2, 5, 4, false, true, 0, 1.0f, 0, WheelCircumferenceMm, 0},
-    {42, 41, 7, 6, true, false, 0, 1.0f, 0, WheelCircumferenceMm, 0},
+    {1, 2, 5, 4, false, false, 0, 1.0f, 0, WheelCircumferenceMm, 0},  // M1A, M1B, encoder A, B
+    {42, 41, 7, 6, false, false, 0, 1.0f, 0, WheelCircumferenceMm, 0}  // M2A, M2B, encoder A, B
 };
 constexpr const MotorSettings (&motorSettingsFor(bool carriage2))[2] {
   return carriage2 ? Carriage2Motors : Motors;
 }
 constexpr double NominalCountsPerWheel = 11.0 * 9.3 * 4.0;
 constexpr float NominalWheelRpm = 1452.0f;
-constexpr uint8_t ServoPin = 21, StrobePin = 16, GreenPin = 17, RedPin = 18;
+constexpr uint8_t ServoPin = 21, StrobePin = 16;
+
+#if BK_ROLE == 2
+constexpr uint8_t GreenPin = 18, RedPin = 17;
+#else
+constexpr uint8_t GreenPin = 17, RedPin = 18;
+#endif
 constexpr uint16_t ServoTravel90Ms = 350;
 constexpr uint16_t ServoOpenDwellMs = 1200;
 constexpr uint16_t ServoClosedDwellMs = 2000;
@@ -62,8 +68,8 @@ constexpr char RemoteSSID[] = MC_AP_SSID "-Remote";
 constexpr char Password[] = MC_WIFI_PASSWORD;
 static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
-constexpr uint8_t MainMac[6] = {};
-constexpr uint8_t RemoteMac[6] = {};
+constexpr uint8_t MainMac[6] = {0x7C, 0x4F, 0xAD, 0x21, 0xDD, 0x44};
+constexpr uint8_t RemoteMac[6] = {0xCC, 0x68, 0xC7, 0x83, 0xBB, 0xA0};
 constexpr float TrackHalfLengthM = 9.5f;
 constexpr float MinTrackLengthM = 1.0f, MaxTrackLengthM = 100.0f;
 constexpr float OuterWheelLimitM = 9.5f;
