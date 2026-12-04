@@ -46,7 +46,7 @@ class MotorGroup {
     p.mode=uint8_t(mode);p.program=program;p.direction=int8_t(direction_);
     p.phase=reversalWaiting_?3:waiting_?4:uint8_t(finalPhase_);
     p.fault=uint8_t(fault);p.faultMotor=faultMotor;
-    p.requestedKmh=presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
+    p.requestedKmh=mode==Mode::WheelTest?1.f:presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
     p.saturationRef=wheelBalance_.saturationReference();
     for(unsigned i=0;i<2;++i){p.raw[i]=count[i];p.relative[i]=countFromReference(i);p.speedKmh[i]=wheelMps(i)*3.6f;
       const float ticks=traceTicksPerTurn(i);p.rpm[i]=ticks>0?countsPerSecond[i]*60.f/ticks:0;
@@ -292,12 +292,44 @@ class MotorGroup {
   uint32_t remainingMs(uint32_t now) const {
     return mode == Mode::Timed && now - started_ < duration_ ? duration_ - (now - started_) : 0;
   }
+  bool wheelTestReady(uint32_t now) const {
+    return mode == Mode::Idle && permitted_ && ready() && calibrated() &&
+        !applied[0] && !applied[1] && wheelsQuiet(now, ReferenceQuietMs);
+  }
+  bool startWheelTest(unsigned motor, uint32_t now) {
+    if (motor >= 2 || !refreshEncoders(now) || !wheelTestReady(now)) return false;
+    const auto turn = int64_t(llround(traceTicksPerTurn(motor)));
+    if (turn <= 0) return false;
+    if (centered) {
+      const bool right = motor == (Motor1OnRight ? 0u : 1u);
+      if (wheelPosition(right) + 1.2f * wheelTurnMetres_[motor] > high_) return false;
+    }
+    testMotor_ = motor;
+    testOrigin_ = count[motor];
+    testLegStart_ = testOrigin_;
+    testGoal_ = testOrigin_ + turn;
+    testReturning_ = testBraked_ = false;
+    testCorrections_ = 0;
+    testStarted_ = lastUpdate_ = now;
+    testSign_ = 1;
+    direction_ = Direction::Right;
+    integral_[motor] = 0;
+    wheelBalance_.reset();
+    mode = Mode::WheelTest;
+    log("WHEEL", "M%u START encoder=%lld outbound=%lld", motor + 1,
+        (long long)testOrigin_, (long long)testGoal_);
+    return true;
+  }
   void stop(uint32_t now, const char *reason) {
     if (mode != Mode::Idle || applied[0] || applied[1]) {
       stopPoint=tracePoint(now); ++stopSequence;
       lastStopReason = reason; lastStopAt = now;
       log("STOP", "%s", reason);
-      if (!waiting_) logMoveEnd(now, reason);
+      if (mode == Mode::WheelTest)
+        log("WHEEL", "M%u END encoder=%lld offset=%lld elapsed=%lu ms (%s)", unsigned(testMotor_) + 1,
+            (long long)count[testMotor_], (long long)(count[testMotor_] - testOrigin_),
+            (unsigned long)(now - testStarted_), reason);
+      else if (!waiting_) logMoveEnd(now, reason);
     }
     if (positionCommand() && !waiting_) {
       stoppedTarget_ = target;
@@ -351,6 +383,15 @@ class MotorGroup {
     }
     if (!permit || faulted()) { stop(now, "interlock"); return; }
     if (mode == Mode::Idle) return;
+    if (mode == Mode::WheelTest) {
+      if (positionKnown && fabsf(wheel[0] - wheel[1]) > 0.5f) {
+        latch(MotorFault::WheelMismatch);
+        stop(now, "encoders disagree");
+      } else {
+        serviceWheelTest(now, freshSpeed);
+      }
+      return;
+    }
     if (reversalWaiting_) {
       if ((mode == Mode::Jog && now - jogAt_ >= 500U) || now - reversalAt_ >= 2000U) {
         stop(now, "reversal quiet timeout");
@@ -433,6 +474,52 @@ class MotorGroup {
     reportDrive(now,targetMps,progressDifference);
   }
  private:
+  void serviceWheelTest(uint32_t now, bool freshSpeed) {
+    const unsigned i = testMotor_;
+    if (now - testStarted_ >= 15000U) { stop(now, "wheel test timeout"); return; }
+    const int64_t error = testGoal_ - count[i];
+    if (testBraked_) {
+      if (now - testBrakeAt_ < BrakeQuietMs || !wheelsQuiet(now, BrakeQuietMs)) return;
+      if (testReturning_ && !error) { stop(now, "wheel returned to starting count"); return; }
+      if (testReturning_ && testCorrections_++ >= 3) { stop(now, "wheel did not reach starting count"); return; }
+      testReturning_ = true;
+      testGoal_ = testOrigin_;
+      testLegStart_ = count[i];
+      testSign_ = testGoal_ > count[i] ? 1 : -1;
+      direction_ = testSign_ > 0 ? Direction::Right : Direction::Left;
+      testBraked_ = false;
+      integral_[i] = 0;
+      log("WHEEL", "M%u return target=%lld", i + 1, (long long)testGoal_);
+      return;
+    }
+    if (testSign_ * error <= 0) {
+      write(i, 0, now);
+      targetCentiKmh = 0;
+      effectiveTargetKmh_[i] = 0;
+      testBraked_ = true;
+      testBrakeAt_ = now;
+      return;
+    }
+    int64_t feedbackProgress;
+    const int64_t signedTravel = testSign_ * (count[i] - testLegStart_);
+    if (signedTravel < -6 || (feedback_[i].sample(count[i], now, feedbackProgress) && feedbackProgress <= 0)) {
+      latch(signedTravel < 0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
+      stop(now, "wheel test encoder feedback");
+      return;
+    }
+    if (!freshSpeed) return;
+    const float dt = speedSampleSeconds_;
+    speedSampleSeconds_ = 0;
+    const float remainingM = fabsf(float(error)) * metersPerCount_[i];
+    const float targetMps = std::clamp(sqrtf(.8f * remainingM), .06f, 1.f / 3.6f);
+    const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
+    const float duty = wheelDuty(targetMps, testSign_ * wheelMps(i), wheelTurnMetres_[i], feedForward,
+        pwmCeiling(i), 0.f, dt, fabsf(applied[i]) / 1023.f, dt, integral_[i]);
+    targetCentiKmh = int16_t(lroundf(testSign_ * targetMps * 360.f));
+    effectiveTargetKmh_[i] = targetMps * 3.6f;
+    write(i, testSign_ * int(lroundf(1023.f * duty)), now);
+    if (faulted()) stop(now, "wheel test PWM error");
+  }
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,float speedCapMps) const {
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
@@ -730,6 +817,11 @@ class MotorGroup {
     feedback_[i].update(val, count[i], now);
     applied[i] = val;
   }
+  uint8_t testMotor_ = 0, testCorrections_ = 0;
+  int8_t testSign_ = 1;
+  bool testReturning_ = false, testBraked_ = false;
+  int64_t testOrigin_ = 0, testGoal_ = 0, testLegStart_ = 0;
+  uint32_t testStarted_ = 0, testBrakeAt_ = 0;
   uint8_t parkCorrections_ = 0;
   uint32_t faultAt_ = 0, reversalAt_ = 0;
   bool reversalWaiting_ = false;

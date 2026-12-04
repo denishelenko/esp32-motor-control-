@@ -60,8 +60,6 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}hea
 <label id="metresField" hidden>Відстань, м <input id="metres" type="number" min="1" max="100" step="0.01" value="1" required></label>
 <button id="applyAmount" type="button">Застосувати значення</button><p id="editStatus" class="hint" role="status"></p><p id="modeHint" class="hint"></p></div>
 <label class="standReady"><input id="standReady" type="checkbox" autocomplete="off"> <span>Стенд готовий: каретка закріплена, колеса вільні, аварійний вимикач і контроль струму каналів доступні.</span></label>
-<div class="settings"><label>Напрямок швидкого тесту <select id="quickDirection"><option value="right">Вправо</option><option value="left">Вліво</option></select></label></div>
-<div class="choices three" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button data-quick-motor="1" disabled>1 оберт M1</button><button data-quick-motor="2" disabled>1 оберт M2</button></div><p class="hint">Один мотор, 1 оберт, до 1 км/год. Тільки на закріпленому стенді. Основні налаштування не змінюються.</p>
 <div class="buttons"><button data-direction="left" disabled>← Вліво</button><button data-direction="right" disabled>Вправо →</button></div><button id="stop">СТОП</button>
 <p id="status" role="status">Підключення до ESP32…</p><p id="accepted"></p><p id="warning" style="color:#ffd08a"></p><div id="driveFault" class="driveFault" role="alert" hidden></div></section>
 <section><h2>2. Телеметрія</h2><p id="balanceStatus" class="hint"></p><div class="motorGrid"><article class="motor"><h3>M1 · праве</h3><div class="metrics"><div><small>Швидкість, км/год</small><strong id="kmh0">—</strong></div><div><small>RPM</small><strong id="rpm0">—</strong></div><div><small>PWM, %</small><strong id="pwm0">—</strong></div><div><small>Поточна ціль, км/год</small><strong id="target0">—</strong></div><div><small>Запит корекції, км/год</small><strong id="trim0">—</strong></div><div><small>Поточні відліки</small><strong id="count0">—</strong></div><div><small>Відліки за тест</small><strong id="offset0">—</strong></div><div><small>Ціль, відліків</small><strong id="goal0">—</strong></div><div><small>Оберти за тест</small><strong id="actualTurns0">—</strong></div><div><small>Метри за тест</small><strong id="actualMetres0">—</strong></div><div><small>Пік, км/год</small><strong id="peakKmh0">—</strong></div><div><small>Пік RPM</small><strong id="peakRpm0">—</strong></div><div><small>Пік PWM, %</small><strong id="peakPwm0">—</strong></div><div><small>Похибка, відл.</small><strong id="error0">—</strong></div><div><small>Початок зупинки, відл.</small><strong id="brakeCount0">—</strong></div><div><small>RPM перед зупинкою</small><strong id="brakeRpm0">—</strong></div><div><small>Після вимкнення, відл.</small><strong id="brakeTravel0">—</strong></div></div></article><article class="motor"><h3>M2 · ліве</h3><div class="metrics"><div><small>Швидкість, км/год</small><strong id="kmh1">—</strong></div><div><small>RPM</small><strong id="rpm1">—</strong></div><div><small>PWM, %</small><strong id="pwm1">—</strong></div><div><small>Поточна ціль, км/год</small><strong id="target1">—</strong></div><div><small>Запит корекції, км/год</small><strong id="trim1">—</strong></div><div><small>Поточні відліки</small><strong id="count1">—</strong></div><div><small>Відліки за тест</small><strong id="offset1">—</strong></div><div><small>Ціль, відліків</small><strong id="goal1">—</strong></div><div><small>Оберти за тест</small><strong id="actualTurns1">—</strong></div><div><small>Метри за тест</small><strong id="actualMetres1">—</strong></div><div><small>Пік, км/год</small><strong id="peakKmh1">—</strong></div><div><small>Пік RPM</small><strong id="peakRpm1">—</strong></div><div><small>Пік PWM, %</small><strong id="peakPwm1">—</strong></div><div><small>Похибка, відл.</small><strong id="error1">—</strong></div><div><small>Початок зупинки, відл.</small><strong id="brakeCount1">—</strong></div><div><small>RPM перед зупинкою</small><strong id="brakeRpm1">—</strong></div><div><small>Після вимкнення, відл.</small><strong id="brakeTravel1">—</strong></div></div></article></div><p class="hint" id="encoderConfig"></p></section>
@@ -74,7 +72,6 @@ let token=0,busy=false,active=false,readyMotors=0,lastStateAt=0,connected=false;
 let revision=0,uiSession=0,uiQueue=Promise.resolve(),pendingUi=0,benchReady=false,powerLocked=false,batteryLow=false,batteryCritical=false;
 const uiFields=["motors","units","turns","metres","speed","bench","benchBalance","benchMismatch","benchOpenLoop"];
 const numericFields=["turns","metres"], drafts=new Set();
-const quickButtons=[...document.querySelectorAll("[data-quick-motor]")];
 const amountField=()=>el("units").value==="timed"?null:el(el("units").value);
 const fieldValue=id=>el(id).type==="checkbox"?Number(el(id).checked):id==="units"?["turns","metres","timed"].indexOf(el(id).value):Number(el(id).value);
 let reportRun=0,reportSession=0,reportLoaded=0,reportBusy=false;
@@ -133,8 +130,6 @@ function updateButtons(){
  // Do not change units while a numeric draft is unconfirmed.
  el("units").disabled=locked||drafts.size>0;
  el("modeHint").textContent=timed?"Короткий тест до 5 с. Потрібен стенд.":"Хід за енкодером, до 120 с. При втраті зв’язку — STOP. "+(bench?"Швидкість до 25 км/год. ":"Без стенда — до 5 км/год. ")+"Потрібна INA226. Без PI — тільки 5 с.";
- el("quickDirection").disabled=locked;
- quickButtons.forEach(button=>button.disabled=locked||!bench||!el("standReady").checked||pendingUi>0||drafts.size>0||!revision||!benchReady||powerLocked||(readyMotors&Number(button.dataset.quickMotor))!==Number(button.dataset.quickMotor));
  buttons.forEach(button=>button.disabled=locked||!el("standReady").checked||pendingUi>0||drafts.size>0||invalidAmount||!revision||!benchReady||powerLocked||(batteryLow&&el("benchOpenLoop").checked)||(readyMotors&selected)!==selected||(!bench&&(+el("speed").value>5||timed))||(bench&&el("benchOpenLoop").checked&&!timed));
 }
 function updateUnits(){updateButtons()}
@@ -226,18 +221,6 @@ buttons.forEach(button=>button.onclick=async()=>{
   else el("status").textContent=result.message;
  }catch{readyMotors=0;el("status").textContent="Не вдалося надіслати команду";}
  finally{busy=false;updateButtons()}
-});
-quickButtons.forEach(button=>button.onclick=async()=>{
- if(button.disabled||busy||active||!el("standReady").checked)return;
- const params=new URLSearchParams({quickMotor:button.dataset.quickMotor,direction:el("quickDirection").value,session:String(uiSession),revision:String(revision),stand:"1"});
- busy=true;updateButtons();
- try{
-  const response=await fetch("/start?"+params,{method:"POST"});
-  const result=await response.json();
-  if(response.ok){token=result.run;active=true;reportRun=result.run;reportLoaded=0;el("report").value="Тест одного оберту. Звіт буде після зупинки.";}
-  else el("status").textContent=result.message;
- }catch{readyMotors=0;el("status").textContent="Не вдалося надіслати команду";}
- finally{busy=false;updateButtons();}
 });
 for(const id of uiFields){
  const field=el(id);
@@ -797,18 +780,15 @@ class MotorCalibration {
     const uint32_t now = millis();
     JsonDocument d;
     const auto &v = calUi_.values;
-    const String quickMotor=server_.arg("quickMotor");
-    const bool quick=quickMotor=="1" || quickMotor=="2";
-    if(server_.hasArg("quickMotor") && !quick){d["message"]="Недопустимий мотор";sendJson(400,d);return;}
-    const double turns = quick ? 1.0 : v[CalibrationUiState::Turns];
-    const bool timed = !quick && v[CalibrationUiState::Units]==2;
-    const double metres = !quick && v[CalibrationUiState::Units]==1 ? v[CalibrationUiState::Metres] : 0;
-    const float speed = quick ? 1.f : float(v[CalibrationUiState::Speed]);
+    const double turns = v[CalibrationUiState::Turns];
+    const bool timed = v[CalibrationUiState::Units]==2;
+    const double metres = v[CalibrationUiState::Units]==1 ? v[CalibrationUiState::Metres] : 0;
+    const float speed = float(v[CalibrationUiState::Speed]);
     const bool bench = v[CalibrationUiState::Bench] != 0;
-    const uint8_t motors = quick ? (quickMotor=="1" ? 1 : 2) : uint8_t(v[CalibrationUiState::Motors]);
+    const uint8_t motors = uint8_t(v[CalibrationUiState::Motors]);
     const double ticksPerTurn[2] = {defaultCountsPerTurn(0), defaultCountsPerTurn(1)};
     bool matches=true;
-    if (!quick) for (const auto key : {CalibrationUiState::Motors, CalibrationUiState::Units,
+    for (const auto key : {CalibrationUiState::Motors, CalibrationUiState::Units,
         CalibrationUiState::Speed, CalibrationUiState::Bench, CalibrationUiState::BenchBalance,
         CalibrationUiState::BenchMismatch, CalibrationUiState::BenchOpenLoop,
         timed ? CalibrationUiState::Units : (v[CalibrationUiState::Units]==1 ? CalibrationUiState::Metres : CalibrationUiState::Turns)}) {
@@ -818,7 +798,7 @@ class MotorCalibration {
     }
     if (!matches || server_.arg("session") != String(calibrationBoot_) ||
         server_.arg("revision") != String(calUi_.revision) || !CalibrationUiState::valid(CalibrationUiState::Speed, speed) ||
-        (quick && !bench) || (!bench && (speed>5.f || timed)) || (!quick && bench && v[CalibrationUiState::BenchOpenLoop] && !timed) || (direction != "right" && direction != "left")) {
+        (!bench && (speed>5.f || timed)) || (bench && v[CalibrationUiState::BenchOpenLoop] && !timed) || (direction != "right" && direction != "left")) {
       d["message"] = "Налаштування не збігаються з ESP32 або недопустимі. Застосуйте значення або оновіть сторінку.";
       sendJson(409, d);
       return;
@@ -833,7 +813,7 @@ class MotorCalibration {
       d["message"]="Стенд: підтвердьте підняті нерухомі колеса, справну INA226 та скиньте аварію.";
       sendJson(409,d); return;
     }
-    if (!quick && battery_.batteryLow() && v[CalibrationUiState::BenchOpenLoop]) {
+    if (battery_.batteryLow() && v[CalibrationUiState::BenchOpenLoop]) {
       d["message"] = "Низький заряд: для тесту потрібен регулятор швидкості (до 5 км/год).";
       sendJson(409, d);
       return;
@@ -855,9 +835,9 @@ class MotorCalibration {
       if (!selected(i)) continue;
       runCountsPerTurn_[i] = ticksPerTurn[i];
     }
-    benchRun_=bench; timedRun_=timed; quickRun_=quick;
-    openLoop_=!quick && bench && timed && v[CalibrationUiState::BenchOpenLoop]!=0;
-    mismatchStop_=!quick && (!bench || v[CalibrationUiState::BenchMismatch]!=0);
+    benchRun_=bench; timedRun_=timed;
+    openLoop_=bench && timed && v[CalibrationUiState::BenchOpenLoop]!=0;
+    mismatchStop_=!bench || v[CalibrationUiState::BenchMismatch]!=0;
     balance_ = motors == 3 && (!bench || (v[CalibrationUiState::BenchBalance]!=0 && !openLoop_));
     direction_ = directionSign;
     token_ = esp_random() | 1U;
@@ -991,7 +971,7 @@ class MotorCalibration {
   void sendReport() {
     String out; out.reserve(32000);
     char line[512];
-    snprintf(line,sizeof(line),"BK370 calibration | run=%lu | boot=%lu | reset=%d\nmode=%s; selected=%u; dir=%d; requested=%.2f km/h; turns=%.3f; metres=%.3f; duration=%.3f s\nbalance=%d; mismatchStop=%d; openLoop=%d; INA limit=8A; peak=%.3f A\n",(unsigned long)token_,(unsigned long)calibrationBoot_,int(esp_reset_reason()),quickRun_?"quick-one-turn":timedRun_?"timed":benchRun_?"bench-distance":"distance",unsigned(selected_),direction_,double(requestedKmh_),requestedTurns_,requestedMetres_,reportElapsedMs_/1000.,int(balance_),int(mismatchStop_),int(openLoop_),double(peakAmps_)); out+=line;
+    snprintf(line,sizeof(line),"BK370 calibration | run=%lu | boot=%lu | reset=%d\nmode=%s; selected=%u; dir=%d; requested=%.2f km/h; turns=%.3f; metres=%.3f; duration=%.3f s\nbalance=%d; mismatchStop=%d; openLoop=%d; INA limit=8A; peak=%.3f A\n",(unsigned long)token_,(unsigned long)calibrationBoot_,int(esp_reset_reason()),timedRun_?"timed":benchRun_?"bench-distance":"distance",unsigned(selected_),direction_,double(requestedKmh_),requestedTurns_,requestedMetres_,reportElapsedMs_/1000.,int(balance_),int(mismatchStop_),int(openLoop_),double(peakAmps_)); out+=line;
     snprintf(line,sizeof(line),"unit=%s; powerReason=%s; stopVoltage=%.3f V; voltageTrip=%.3f V; cutoff=%.3f V; recovery=%.3f V; lowSamples=%u; busValid=%d; currentValid=%d; sampleAge=%lu ms\n",timedRun_?"timed":requestedMetres_>0?"metres":"turns",inaFailureName(reportPowerFailure_),reportPowerMv_/1000.,reportVoltageTripMv_/1000.,battery_.cutoffMv()/1000.,battery_.recoveryMv()/1000.,unsigned(reportLowSamples_),int(reportBusValid_),int(reportCurrentValid_),(unsigned long)reportPowerAge_);out+=line;
     out+="Result: ";out+=message_;out+='\n';
     snprintf(line,sizeof(line),"feedbackFaultMotor=%u; signedDelta=%lld; tripA=%.3f; INA valid=%d\n",unsigned(faultFeedbackMotor_),(long long)faultFeedbackProgress_,double(reportTripA_),int(report_.size() && report_.at(report_.size()-1).valid));out+=line;
@@ -1034,7 +1014,7 @@ class MotorCalibration {
   const char *message_ = "Оберіть кількість обертів";
   bool encoderReady_[2]{}, pwmReady_[2]{}, braking_[2]{};
   bool directionWarning_[2]{}, stopRecorded_[2]{};
-  bool balance_ = false, benchRun_=false, timedRun_=false, openLoop_=false, mismatchStop_=true, quickRun_=false;
+  bool balance_ = false, benchRun_=false, timedRun_=false, openLoop_=false, mismatchStop_=true;
   CalibrationReport report_;
   SyncMetrics sync_;
   uint32_t reportAt_=0; uint64_t reportElapsedMs_=0; float lastTarget_[2]{}, reportTripA_=0;

@@ -1,6 +1,7 @@
 #include "Motion_host.h"
 #include <cassert>
 #include <iostream>
+#include <string>
 using namespace bk370;
 void tick(MotorGroup& m,uint32_t now){clockMs=now;m.tick(now,true);}
 void prepare(){clockMs=0;encoderCount[0]=encoderCount[1]=0;encoderOk[0]=encoderOk[1]=true;pwmOk=true;batteryAllowed=true;}
@@ -49,4 +50,19 @@ int main(){
  assert(c.execute(z,700)); Command move;move.op=Op::Jog;move.direction=1;
  assert(!c.execute(move,700)); // Reference reset never overrides battery safety.
  std::cout<<"PASS battery interlock survives reference reset\n";
+ prepare();MotorGroup wheel;wheel.begin(0,false);
+ encoderCount[0]=120;encoderCount[1]=212;tick(wheel,20);tick(wheel,400);
+ assert(wheel.zero(400));tick(wheel,420);
+ const auto turn=llround(wheel.traceTicksPerTurn(0));
+ assert(wheel.startWheelTest(0,420));
+ tick(wheel,440);assert(wheel.applied[0]>0 && wheel.applied[1]==0);
+ encoderCount[0]=120+turn;tick(wheel,460);
+ assert(wheel.mode==Mode::WheelTest && !wheel.applied[0] && !wheel.applied[1]);
+ tick(wheel,900);tick(wheel,920);assert(wheel.applied[0]<0 && wheel.applied[1]==0);
+ encoderCount[0]=120;tick(wheel,940);tick(wheel,1400);
+ assert(wheel.mode==Mode::Idle && !wheel.applied[0] && !wheel.applied[1]);
+ assert(wheel.count[0]==120 && wheel.count[1]==212 && wheel.centered);
+ assert(wheel.countFromReference(0)==0 && wheel.countFromReference(1)==0);
+ assert(std::string(wheel.lastStopReason)=="wheel returned to starting count");
+ std::cout<<"PASS single wheel outward and return without re-zeroing the encoders\n";
 }

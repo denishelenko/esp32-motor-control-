@@ -39,7 +39,7 @@ class Carriage {
   bool execute(const Command &cmd, uint32_t now) {
     traceServoBeforeStop_ = servo.enabled;
     const bool newMotion=cmd.op==Op::Target || cmd.op==Op::Timed || cmd.op==Op::Program ||
-      cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park ||
+      cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park || cmd.op==Op::WheelTest ||
       (cmd.op==Op::Jog && (motors.mode!=Mode::Jog || motors.traceDirection()!=cmd.direction));
     const bool ok=executeImpl(cmd,now);
     if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
@@ -53,21 +53,27 @@ class Carriage {
     return ok;
   }
   const LastRunTrace *runTrace() const {return trace_;}
+  bool wheelTestReady(uint32_t now) const {
+    return powerReady(now) && !servo.enabled && !servo.moving(now) && motors.wheelTestReady(now);
+  }
  private:
   bool executeImpl(const Command &cmd, uint32_t now) {
     if constexpr (UseIna226) {
       if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
           cmd.op != Op::MotorStop) return false;
     }
+    if (motors.mode == Mode::WheelTest && cmd.op != Op::Abort && cmd.op != Op::Stop &&
+        cmd.op != Op::MotorStop) return false;
     auto direction = static_cast<Direction>(cmd.direction);
     if (cmd.op == Op::Zero) return motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
     if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
     if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
+      const bool wheelTest = motors.mode == Mode::WheelTest;
       motors.stop(now, "command · brake LOW/LOW");
       test_ = LightTest::Off;
-      if (cmd.op == Op::Stop) {
+      if (cmd.op == Op::Stop && !wheelTest) {
         if (powerAllowed(now)) servo.close(now);
         else servo.off();
       }
@@ -111,6 +117,9 @@ class Carriage {
       case Op::Servo:
         return cmd.duration ? servo.hold(cmd.servoOpen, cmd.duration, now) :
             servo.openPreset(cmd.servoOpen, motors.mode == Mode::Program, now);
+      case Op::WheelTest:
+        return cmd.value >= 1 && cmd.value <= 2 && wheelTestReady(now) &&
+            motors.startWheelTest(cmd.value - 1, now);
       case Op::Target: motors.setSpeed(cmd.speed); return motors.moveTo(cmd.metres, now);
       case Op::Jog: motors.setSpeed(cmd.speed); return motors.jog(direction, now);
       case Op::Timed: motors.setSpeed(cmd.speed); return motors.moveFor(direction, cmd.duration, now);
