@@ -193,18 +193,22 @@ class MotorGroup {
     return mode==Mode::Idle && !applied[0] && !applied[1] &&
         wheelsQuiet(now,PairQuietMs) && fabsf(wheelMps(0))<=.02f && fabsf(wheelMps(1))<=.02f;
   }
-  bool configurePairCorridor(bool enabled,uint32_t now) {
-    if (!runtimeShared_ || !centered || !surveyed_ || !ready() ||
+  bool configurePairCorridor(bool enabled,uint32_t now,bool alignment=false) {
+    if (!runtimeShared_ || !centered || (!surveyed_ && !alignment) || !ready() ||
         !refreshEncoders(now) || !pairQuiet(now)) return false;
     const PairGeometry g{runtimeLength_,WheelbaseMm/1000.f};
     if (!g.valid()) return false;
     const RuntimeSharedGeometry normal{runtimeLength_,WheelbaseMm/1000.f};
+    if(enabled && alignment &&
+       (wheelPosition(false)+HalfWheelbaseM < -g.outer() ||
+        wheelPosition(true)-HalfWheelbaseM > g.outer())) return false;
     if (!enabled && (!normal.contains(side_,position) ||
         wheelPosition(false)+HalfWheelbaseM<normal.low(side_) ||
         wheelPosition(true)-HalfWheelbaseM>normal.high(side_))) return false;
     low_=enabled?-g.outer():normal.low(side_);
     high_=enabled?g.outer():normal.high(side_);
     pairCorridor_=enabled;
+    surveyed_=true;
     target=position;stopPending_=false;
     log("PAIR","corridor=%d %.3f..%.3f",enabled,low_,high_);
     return true;
@@ -708,6 +712,13 @@ class MotorGroup {
                            uint32_t now,float& progressDifference,float speedCapMps,bool stopping=false) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
+    const bool slowShared=runtimeShared_ && std::isfinite(speedCapMps) && speedCapMps<=.60f;
+    if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.80f);
+    if(controlSeconds>0)for(unsigned i=0;i<2;++i)
+      sharedFilteredMps_[i]+=controlSeconds/(.08f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
+    const float measured[2]={slowShared?sharedFilteredMps_[0]:wheelMps(0),
+                             slowShared?sharedFilteredMps_[1]:wheelMps(1)};
+    const float trimFraction=slowShared?.50f:.25f;
     progressDifference = 0;
     if (!centered && calibrated()) progressDifference = segmentLead(sign);
     if (centered && calibrated()) {
@@ -716,7 +727,7 @@ class MotorGroup {
       progressDifference = sign * (first - second);
     }
     if (controlSeconds > 0) {
-      wheelBalance_.updateLinear(sign*wheelMps(0),sign*wheelMps(1),controlSeconds,
+      wheelBalance_.updateLinear(sign*measured[0],sign*measured[1],controlSeconds,
                                   tuning.balancePct/100.f,progressDifference);
       if (creeping) wheelBalance_.resetSaturation();
       else wheelBalance_.updateSaturation(sign*wheelMps(0),sign*wheelMps(1),
@@ -729,7 +740,10 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       // Adjust the leading wheel target; both PI loops retain independent correction.
       if (fabsf(wheelMps(i)) >= speedCapMps) {
-        integral_[i] = 0; effectiveTargetKmh_[i]=0;
+        // Keep the hard cap without repeatedly resetting PI.
+        if(!slowShared || speedCapMps<=0)integral_[i]=0;
+        else if(integral_[i]>0)integral_[i]*=.90f;
+        effectiveTargetKmh_[i]=0;
         write(i, 0, now);
         if (faulted()) { stop(now, "motor PWM error"); return false; }
         continue;
@@ -738,10 +752,10 @@ class MotorGroup {
       // Do not reduce available torque just because the speed setpoint is low.
       const float ceiling = pwmCeiling(i);
       const float reachable=wheelBalance_.reachableTarget(i,targetMps);
-      effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction)*3.6f;
+      effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
-      float duty=wheelDuty(reachable,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
-          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i]);
+      float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
+          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
@@ -939,7 +953,7 @@ class MotorGroup {
     wheelBalance_.reset();
     diagnostics_.reset();
     for (unsigned i = 0; i < 2; ++i) {
-      integral_[i] = 0; effectiveTargetKmh_[i]=0;
+      integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
     }
     return true;
   }
@@ -1050,7 +1064,7 @@ class MotorGroup {
   DriveDiagnostics diagnostics_;
   int64_t origin_[2]{};
   int64_t sampledCounts_[2]{};
-  float integral_[2]{};
+  float integral_[2]{}, sharedFilteredMps_[2]{};
   bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;

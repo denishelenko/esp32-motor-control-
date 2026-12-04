@@ -8,6 +8,7 @@ namespace bk370 {
 constexpr float PairBodyOverhangM=.10f, PairPositionErrorM=.05f;
 constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=2.f, PairFollowM=2.f, PairGoalM=1.f;
+constexpr float SharedAlignM=1.30f;
 constexpr float PairTestMaxMps=.50f, PairSettleM=.03f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
@@ -47,13 +48,21 @@ inline float pairFollowCap(unsigned i,float centreGap) {
 
 enum class PairPhase:uint8_t { Idle, Arm, StageRight, StageLeft, Ready, SoloCenter,
   SoloOpen, SoloClose, SoloReturn, Lead, Pass, PairOpen, PairClose, ReturnRight,
-  ReturnLeft, Done, RestoreArm, RestoreRight, RestoreLeft, Disarm, Fault };
+  ReturnLeft, Done, RestoreArm, RestoreRight, RestoreLeft, Disarm, Fault, AlignArm, AlignLeftOut, AlignRight, AlignLeft, AlignDisarm };
 enum class PairAction:uint8_t { None, Arm, Move, Open, Close, Disarm };
 struct PairStep { PairAction action[2]{}; float target[2]{}; PairPhase next=PairPhase::Fault; };
 inline bool pairActive(PairPhase p) {return p!=PairPhase::Idle&&p!=PairPhase::Done&&p!=PairPhase::Fault;}
-inline PairStep pairStep(PairPhase p,const PairGeometry& g) {
+inline bool pairAligning(PairPhase p) {
+  return p>=PairPhase::AlignArm && p<=PairPhase::AlignDisarm;
+}
+inline PairStep pairStep(PairPhase p,const PairGeometry& g,float alignLeftOut=-SharedAlignM) {
   using P=PairPhase;using A=PairAction;
   switch(p) {
+    case P::AlignArm:return {{A::Arm,A::Arm},{0,0},P::AlignLeftOut};
+    case P::AlignLeftOut:return {{A::Move,A::None},{alignLeftOut,0},P::AlignRight};
+    case P::AlignRight:return {{A::None,A::Move},{0,SharedAlignM},P::AlignLeft};
+    case P::AlignLeft:return {{A::Move,A::None},{-SharedAlignM,0},P::AlignDisarm};
+    case P::AlignDisarm:return {{A::Disarm,A::Disarm},{0,0},P::Idle};
     case P::Arm:return {{A::Arm,A::Arm},{0,0},P::StageRight};
     case P::StageRight:return {{A::None,A::Move},{0,g.rightStart()},P::StageLeft};
     case P::StageLeft:return {{A::Move,A::None},{g.leftStart(),0},P::Ready};

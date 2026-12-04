@@ -79,7 +79,7 @@ class Carriage {
     if (cmd.op==Op::PairArm || cmd.op==Op::PairDisarm) {
       if constexpr (!UseIna226) return false;
       if (!powerReady(now) || servo.enabled || servo.moving(now) ||
-          !motors.configurePairCorridor(cmd.op==Op::PairArm,now)) return false;
+          !motors.configurePairCorridor(cmd.op==Op::PairArm,now,cmd.value==1)) return false;
       return cmd.op==Op::PairDisarm || servo.close(now);
     }
     if (cmd.op==Op::PairMove || cmd.op==Op::PairServo) {

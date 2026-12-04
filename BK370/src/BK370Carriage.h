@@ -823,7 +823,10 @@ class Firmware {
         if (p.receiver == boot_ && p.sequence == sequence_ && pending_.op != Op::Idle) {
           if(sharedInterlockActive() && pending_.op!=Op::Jog)
             log("RADIO","BK2 ack op=%u seq=%lu ok=%u",unsigned(pending_.op),(unsigned long)sequence_,unsigned(p.accepted));
-          if (pending_.op==Op::SharedSetup) runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
+          const bool alignNow=pending_.op==Op::SharedSetup && alignAfterSetup_ && p.accepted && runtimeShared_ && remoteRuntimeShared_;
+          if (pending_.op==Op::SharedSetup) {
+            alignAfterSetup_=false;runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
+          }
           if(pending_.op==Op::PairRecover) {
             runtimeFault_=!p.accepted||pairCorridorActive();
             if(!runtimeFault_) {
@@ -851,6 +854,8 @@ class Firmware {
             notifyClient("Каретка 2: мітку скинуто. Встановіть каретку на зовнішню мітку.");
           pending_ = Command{};
           sequence_++;
+          if(alignNow && !beginPair(now,false,true))
+            notifyClient("Вирівнювання не почалося: перевірте спільний центр, робочу ділянку, відстань і готовність обох кареток.");
         }
       }
     }
@@ -1247,7 +1252,8 @@ class Firmware {
   bool sharedJogPermit(uint32_t now,int node,int direction,bool active=false) const {
     return sharedJogBlock(now,node,direction,active)==nullptr;
   }
-  const char* runtimePairBlock(uint32_t now,bool explicitRetry=false) const {
+  const char* runtimePairBlock(uint32_t now,bool explicitRetry=false,bool alignment=false) const {
+    alignment=alignment||pairAligning(pairPhase_);
     if(const char* b=sharedBaseBlock(now,explicitRetry))return b;
     if(calJogNode_)return "MANUAL_JOG";
     if(calJogSettling_)return "JOG_SETTLING";
@@ -1260,19 +1266,25 @@ class Firmware {
     if(!remoteState_.ready)return "K2_NOT_READY";
     if(!own.centered)return "K1_NO_CENTRE";
     if(!remoteState_.centered)return "K2_NO_CENTRE";
-    if(!own.surveyed)return "K1_OUTSIDE_ZONE";
-    if(!remoteState_.surveyed)return "K2_OUTSIDE_ZONE";
+    if(!alignment && !own.surveyed)return "K1_OUTSIDE_ZONE";
+    if(!alignment && !remoteState_.surveyed)return "K2_OUTSIDE_ZONE";
     const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
     const float v1=std::max(own.wheelMps[0],own.wheelMps[1]);
     const float v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
     if constexpr(!MixedGan) {
-      if(local_.pairCorridor()||remotePairCorridor_||pairActive(pairPhase_)) {
-        const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm;
+      if(local_.pairCorridor()||remotePairCorridor_||pairActive(pairPhase_)||alignment) {
+        const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm||pairPhase_==PairPhase::AlignArm||pairPhase_==PairPhase::AlignDisarm;
         if(!transition&&local_.pairCorridor()!=remotePairCorridor_)return "CORRIDOR_MISMATCH";
         const float base=WheelbaseMm/1000.f;
         if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position)||
             fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>.05f||
             fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>.05f)return "WHEEL_GEOMETRY";
+        if(alignment) {
+          const PairGeometry g{local_.trackLength(),base};
+          if(!g.valid()||g.outer()<SharedAlignM+.10f||
+             own.wheelPosition[0]+base*.5f < -g.outer()||
+             remoteState_.wheelPosition[1]-base*.5f > g.outer())return "ALIGN_OUTSIDE_SAFE_TRACK";
+        }
         return pairGapSafe(gap,v1,v2)?nullptr:"PAIR_GAP";
       }
     }
@@ -1355,12 +1367,12 @@ class Firmware {
       result=std::min(result,pairFollowCap(i,remoteState_.position-own.position));
     return result;
   }
-  bool pairStartAllowed(uint32_t now) const {
+  bool pairStartAllowed(uint32_t now,bool alignment=false) const {
     if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) {
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
       const auto own=local_.status(now);
       return g.valid() && !pairActive(pairPhase_) && pending_.op==Op::Idle &&
-        runtimePairHealthy(now,true) && local_.pairQuiet(now) && remotePairQuiet_ &&
+        runtimePairBlock(now,!alignment,alignment)==nullptr && local_.pairQuiet(now) && remotePairQuiet_ &&
         !own.servo && !remoteState_.servo && !local_.pairServoMoving(now) && !remotePairServoMoving_ &&
         pairGapSafe(remoteState_.wheelPosition[0]-own.wheelPosition[1],0,0);
     }
@@ -1375,19 +1387,20 @@ class Firmware {
     else if(p==PairPhase::Done)notifyClient("Парна робота завершена. Обидві каретки праворуч.");
     else if(p==PairPhase::Idle)notifyClient("Каретки у своїх зонах. Повторно оберіть звичайний режим.");
   }
-  bool beginPair(uint32_t now,bool restore=false) {
-    if(!pairStartAllowed(now))return false;
+  bool beginPair(uint32_t now,bool restore=false,bool alignment=false) {
+    if(!pairStartAllowed(now,alignment))return false;
     runtimeFault_=false;
     linked_=false; // The sequence owns both carriages independently of the link button.
-    setPairPhase(restore?PairPhase::RestoreArm:PairPhase::Arm,now);
-    if(sharedTrace_) {sharedTrace_->begin(now);captureSharedTrace(now,"PAIR_START",true);}
-    notifyClient(restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
+    alignLeftOut_=std::min(local_.status(now).position,-SharedAlignM);
+    setPairPhase(alignment?PairPhase::AlignArm:restore?PairPhase::RestoreArm:PairPhase::Arm,now);
+    if(sharedTrace_) {sharedTrace_->begin(now);captureSharedTrace(now,alignment?"ALIGN_START":"PAIR_START",true);}
+    notifyClient(alignment?"Вирівнювання K1 −1,30 м / K2 +1,30 м.":restore?"Повернення кареток у власні зони.":"Парна робота: підготовка стартових позицій.");
     return true;
   }
   Command pairCommand(PairAction action,float target) const {
     Command c;
     switch(action) {
-      case PairAction::Arm:c.op=Op::PairArm;break;
+      case PairAction::Arm:c.op=Op::PairArm;c.value=pairAligning(pairPhase_)?1:0;break;
       case PairAction::Disarm:c.op=Op::PairDisarm;break;
       case PairAction::Move:c.op=Op::PairMove;c.metres=target;break;
       case PairAction::Open:c.op=Op::PairServo;c.value=1;break;
@@ -1413,7 +1426,7 @@ class Firmware {
       }
       const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
       if (!g.valid()) {pairFail(now,"pair geometry invalid");return;}
-      const auto step=pairStep(pairPhase_,g);
+      const auto step=pairStep(pairPhase_,g,alignLeftOut_);
       if(!pairIssued_) {
         if(pending_.op!=Op::Idle)return;
         if(!local_.pairQuiet(now)||!remotePairQuiet_)return;
@@ -1450,10 +1463,14 @@ class Firmware {
           pairFail(now,"pair stationary carriage moved");return;
         }
       }
-      if(now-pairAckAt_>=wait && pairStepComplete(step,o))setPairPhase(step.next,now);
+      if(now-pairAckAt_>=wait && pairStepComplete(step,o)) {
+        const bool aligned=pairPhase_==PairPhase::AlignDisarm;
+        setPairPhase(step.next,now);
+        if(aligned)notifyClient("Вирівнювання завершено. K1 −1,30 м / K2 +1,30 м.");
+      }
     }
   }
-  bool configureRuntimePair(bool enabled,float length,uint32_t now,bool online) {
+  bool configureRuntimePair(bool enabled,float length,uint32_t now,bool online,bool align=false) {
     if constexpr (Role!=1 || MixedGan || SharedCable || !UseIna226) return false;
     if (!online || pending_.op!=Op::Idle || motionActive(now) || pairCorridorActive()) return false;
     const RuntimeSharedGeometry g{length,WheelbaseMm/1000.f};
@@ -1461,6 +1478,7 @@ class Firmware {
     Command config;config.op=Op::SharedSetup;config.value=enabled?1:0;
     config.metres=length;config.direction=-1;
     if (!local_.execute(config,now)) return false;
+    alignAfterSetup_=enabled&&align&&!runtimeShared_;
     runtimeShared_=enabled;
     runtimeFault_=true; // Cleared only by matching remote acknowledgement.
     linked_=false;
@@ -1517,6 +1535,7 @@ class Firmware {
   }
   void stopBoth(uint32_t now, const char *reason, Op op = Op::Abort) {
     log("STOP", "%s", reason);
+    alignAfterSetup_=false;
     lastSystemStop_ = reason; lastSystemStopAt_ = now;
     if(sharedTrace_&&sharedTrace_->collecting) {
       sharedTrace_->stopReason(reason);captureSharedTrace(now,reason,true);
@@ -1646,7 +1665,7 @@ class Firmware {
     if (!strcmp(type,"shared_mode") || (runtimeShared_ && !strcmp(type,"track_length"))) {
       const bool enabled=!strcmp(type,"track_length") || (d["enabled"] | false);
       const float length=d["metres"] | local_.trackLength();
-      if (!configureRuntimePair(enabled,length,now,online))
+      if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")))
         notifyClient("Спільний трос: зупиніть обидві каретки, перевірте довжину та зв’язок.");
       else notifyClient(enabled ? "Спільний трос: координати збережено. Обидві мітки мають відповідати одному фізичному центру." :
           "Окремий режим: координати збережено.");
@@ -2122,6 +2141,7 @@ class Firmware {
     d["calJogKmh"]=CalibrationJogMps*3.6f;
     d["sharedPairAvailable"] = pairStartAllowed(now);
     d["pairRunning"]=pairActive(pairPhase_);
+    d["pairAligning"]=pairAligning(pairPhase_);
     d["pairCorridor"]=pairCorridorActive();
     d["pairPhase"]=unsigned(pairPhase_);
     d["pairTestMaxKmh"]=PairTestMaxMps*3.6f;
@@ -2216,6 +2236,8 @@ class Firmware {
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
   PairPhase pairPhase_=PairPhase::Idle;
+  bool alignAfterSetup_=false;
+  float alignLeftOut_=-SharedAlignM;
   bool pairIssued_=false,pairAcked_=false,remotePairCorridor_=false,remotePairQuiet_=false,remotePairServoMoving_=false;
   uint32_t pairAt_=0,pairAckAt_=0;
   float remotePairCap_=0.f;

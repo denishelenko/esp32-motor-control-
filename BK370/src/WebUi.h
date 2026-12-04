@@ -156,7 +156,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 </main><div id="replaceBattery" role="alert" hidden><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button id="staleStop" type="button" disabled style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800">Аварійний СТОП</button><a href="/network" target="_blank" rel="noopener">Діагностика мережі</a></div><script>
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
-let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8;
+let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8,pairAligning=false;
 let sharedJogLeft=[false,false],sharedJogRight=[false,false],calJogKmh=1.08,calJogSettling=false;
 let sharedBlock="—",sharedLeftBlock=["—","—"],sharedRightBlock=["—","—"],sharedRecoveryAvailable=false,lastSharedFault="";
 document.title="Керування каретками";
@@ -217,12 +217,13 @@ const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
 const targetOnRail=v=>Math.abs(v)<=1-wheelbase/2?v/(1-wheelbase/2):v+Math.sign(v)*wheelbase/2;
 function drawRail(){
- const key=[shared,outer,inner,rail,limit,wheelbase].join("/");
+ const full=shared&&!legacyShared&&(pairSelected||pairCorridor||pairAligning);
+ const key=[shared,full,outer,inner,rail,limit,wheelbase].join("/");
  if(key===geometry)return;
  geometry=key;
  $("rail").classList.toggle("shared",shared);
  $("rail").replaceChildren();
- for(const [lo,hi] of shared?[[-outer,-inner],[inner,outer]]:[]){
+ for(const [lo,hi] of shared?(full?[[-outer,outer]]:[[-outer,-inner],[inner,outer]]):[]){
   const zone=document.createElement("span");
   zone.style.left=pct(lo);zone.style.right=pct(-hi);
   $("rail").append(zone);
@@ -468,7 +469,7 @@ function redraw(){
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
   $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":(sharedJogLeft[selected-1]||sharedJogRight[selected-1])?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
  $("sharedBlockHint").hidden=!shared||legacyShared;
- $("sharedBlockText").textContent="Авто: "+sharedBlock+" · ← "+sharedLeftBlock[selected-1]+" · → "+sharedRightBlock[selected-1]+(lastSharedFault?" · остання причина: "+lastSharedFault:"");
+ $("sharedBlockText").textContent="Авто: "+sharedBlock+" · ← "+sharedLeftBlock[selected-1]+" · → "+sharedRightBlock[selected-1]+(lastSharedFault?" · історична помилка: "+lastSharedFault:"");
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
@@ -502,7 +503,9 @@ function setState(s){
  shared=legacyShared||!!s.sharedMode;sharedAvailable=!!s.sharedAvailable;sharedMismatch=!!s.sharedMismatch;
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
- if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
+ pairAligning=!!s.pairAligning;
+ if(pairAligning)pairSelected=false;
+ else if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  sharedJogLeft=[!!s.sharedJogLeft1,!!s.sharedJogLeft2];
  sharedJogRight=[!!s.sharedJogRight1,!!s.sharedJogRight2];
  calJogSettling=!!s.calJogSettling;calJogKmh=Number(s.calJogKmh)||1.08;
