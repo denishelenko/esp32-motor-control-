@@ -157,6 +157,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
 let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8;
+let sharedJog=[false,false],calJogKmh=1.08,calibrationConfirmedFor=0;
 document.title="Керування каретками";
 document.querySelector("h1").textContent=single?"Каретка":"Каретки";
 if(single){document.getElementById("link").hidden=true;document.querySelector('[data-carriage="2"]').hidden=true;}
@@ -260,7 +261,7 @@ function setConnected(value){
  $("dot").classList.toggle("ok",value);
  $("status").textContent=value?"Сайт онлайн":"Офлайн";
  if(!value)$("mainUptime").textContent="— с";
- if(!value)stopJog();
+ if(!value){stopJog();calibrationConfirmedFor=0;}
 }
 function metricValue(id,v,d=1,suffix=""){ $(id).textContent=Number.isFinite(v)?v.toFixed(d)+suffix:"—"; }
 function drawTelemetry(c,gan){
@@ -377,12 +378,12 @@ function redraw(){
  }
  if(!shared&&!gan){
   $("zero").disabled=!c.online||!c.canZero||c.moving;
-  $("left").disabled=$("right").disabled=!c.online||!c.ready||!c.centered;
+  $("left").disabled=$("right").disabled=!c.online||!c.ready;
  }
  const positionKnown=c.online&&c.centered&&c.calibrated;
  $("odometry").hidden=!positionKnown||!Number.isFinite(c.fromReference);
  if(!$("odometry").hidden){
-  const reference=shared?"Від зовнішньої мітки":"Від точки відліку";
+  const reference=legacyShared?"Від зовнішньої мітки":"Від точки відліку";
   const edge=selected===1?c.leftWheelM+rail:rail-c.rightWheelM;
   if(gan) $("odometry").textContent="Оцінка за часом від центра "+c.fromReference.toFixed(2)+" м · межа ±"+ganLimit.toFixed(2)+" м";
   else $("odometry").textContent=reference+" "+c.fromReference.toFixed(3)+" м · ліве колесо "+c.leftWheelM.toFixed(3)+" м · праве "+c.rightWheelM.toFixed(3)+" м"+
@@ -427,8 +428,8 @@ function redraw(){
   $("target").style.left=left;$("target").style.width="calc("+right+" - "+left+")";
   $("zero").textContent=legacyShared?"Позначити край":"Позначити поточне місце як центр";
   $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&sharedMismatch);
-  $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedReady;
-  $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedReady;
+  $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedJog[selected-1];
+  $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedJog[selected-1];
   $("clearReference").disabled=!bothStopped||surveying||parking||!c.centered||(!c.ready&&!c.referenceFault);
   $("survey").disabled=!bothReady||surveying||!state.every(x=>x.atOuterMark);
   $("surveyState").textContent=surveying?"Каретки їдуть до меж своїх зон…":sharedReady?"Трос відкалібровано":state.map((x,i)=>"Каретка "+(i+1)+(x.centered?" · край позначено":" · позначте край")).join(" | ");
@@ -458,6 +459,8 @@ function redraw(){
  $("batteryReset").textContent=c.overCurrent?"Скинути помилку струму":c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
  $("zero").title=!c.online?"Каретка офлайн":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&!sharedReady);
+ if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
+  $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":sharedJog[selected-1]?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
  $("targetIcon").hidden=shared||!positionKnown;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
@@ -489,7 +492,9 @@ function setState(s){
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
  if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
+ sharedJog=[!!s.sharedJog1,!!s.sharedJog2];calJogKmh=Number(s.calJogKmh)||1.08;
  if(!shared)pairSelected=false;
+ if(state.length&&state.every(x=>x.centered))calibrationConfirmedFor=0;
  wheelTestReady=!!s.wheelTestReady;
  state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
  if(Array.isArray(s.trackLengths))for(let i=0;i<2;i++)if(Number.isFinite(Number(s.trackLengths[i])))trackLengths[i]=Number(s.trackLengths[i]);
@@ -589,7 +594,11 @@ function renderDraft(id,key,value,scale=1){
 }
 $("staleStop").onclick=$("hardStop").onclick=()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"emergency_stop"}))};
 $("link").onclick=()=>send({type:"link",enabled:!linked});
-$("sharedModeToggle").onchange=event=>send({type:"shared_mode",enabled:event.target.checked,metres:trackLengths[selected-1]});
+$("sharedModeToggle").onchange=event=>{
+ calibrationConfirmedFor=0;
+ if(event.target.checked && !confirm("Координати буде збережено. Переконайтеся, що обидві каретки відраховують метри від одного фізичного центра троса. Якщо мітки ще немає, автоматичні режими залишаться заблокованими.")){event.target.checked=false;return;}
+ send({type:"shared_mode",enabled:event.target.checked,metres:trackLengths[selected-1]});
+};
 $("pairProgram").onclick=()=>{if(!sharedPairAvailable)return;pairSelected=true;redraw()};
 all("[data-speed]").forEach(b=>b.onclick=()=>send({type:"speed",speed:Number(b.dataset.speed)}));
 function readRampFields(){return Object.fromEntries(rampFields.map(key=>[key,$(key).valueAsNumber]))}
@@ -701,11 +710,17 @@ function stopJog(event){
 for(const [id,dir] of [["left","left"],["right","right"]]){
  const b=$(id);
  b.onpointerdown=e=>{
-  if(e.button!==0||jogPointer!==null||!ws||ws.readyState!==WebSocket.OPEN)return;
+  if(e.button!==0||b.disabled||jogPointer!==null||!ws||ws.readyState!==WebSocket.OPEN)return;
   e.preventDefault();
+  const unknown=!active().centered||(shared&&!legacyShared&&state.some(x=>!x.centered));
+  if(unknown&&!mixedGan&&!legacyShared&&calibrationConfirmedFor!==selected){
+    if(confirm("Позиція ще не визначена. Переконайтеся, що трос вільний, друга каретка нерухома, доступний аварійний СТОП. Після підтвердження ще раз затисніть кнопку для повільного руху."))
+      calibrationConfirmedFor=selected;
+    return;
+  }
   b.setPointerCapture(e.pointerId);
   jogPointer=e.pointerId;jogCarriage=selected;
-  const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage});
+  const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage,calibrationConfirmed:calibrationConfirmedFor===jogCarriage});
   refresh();
   jogTimer=setInterval(refresh,160);
  };

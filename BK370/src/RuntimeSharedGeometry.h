@@ -10,6 +10,8 @@ constexpr float SharedMinimumGapM = .30f;
 constexpr float SharedBrakeEstimateMps2 = .8f;
 constexpr float SharedReactionSeconds = .25f;
 constexpr unsigned SharedFreshMs = 200;
+constexpr float CalibrationJogMps = .30f;
+constexpr unsigned CalibrationJogTimeoutMs = 400;
 
 struct RuntimeSharedGeometry {
   float length = 0, wheelbase = 0;
