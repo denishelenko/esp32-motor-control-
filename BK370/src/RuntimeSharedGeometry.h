@@ -35,6 +35,22 @@ struct RuntimeSharedGeometry {
   }
 };
 
+// Axles are measured in the shared coordinate system.
+inline bool sharedJogRoom(const RuntimeSharedGeometry& g,int side,int direction,
+                          float leftAxle,float rightAxle,float margin) {
+  if(!g.valid()||(side!=-1&&side!=1)||(direction!=-1&&direction!=1)||
+     !std::isfinite(leftAxle)||!std::isfinite(rightAxle)||!std::isfinite(margin))return false;
+  const float room=direction>0?g.high(side)-(rightAxle-g.wheelbase*.5f):
+      leftAxle+g.wheelbase*.5f-g.low(side);
+  return room>std::max(0.f,margin);
+}
+inline bool normalizeSharedTarget(const RuntimeSharedGeometry& g,int side,float& x) {
+  constexpr float tolerance=.001f;
+  if(!g.valid()||(side!=-1&&side!=1)||!std::isfinite(x)||
+     x<g.low(side)-tolerance||x>g.high(side)+tolerance)return false;
+  x=std::clamp(x,g.low(side),g.high(side));
+  return true;
+}
 inline bool allowedSharedPreset(unsigned code) {
   return code == 5 || code == 75 || code == 10 || code == 15;
 }

@@ -916,7 +916,7 @@ class Firmware {
           pending_ = Command{};
           sequence_++;
           if(alignNow && !beginPair(now,false,true))
-            notifyClient("Вирівнювання не почалося: перевірте спільний центр, робочу ділянку, відстань і готовність обох кареток.");
+            rejectShared("Вирівнювання",1,diagReason(pairStartBlock(now)));
         }
       }
     }
@@ -1345,6 +1345,12 @@ class Firmware {
     if(moving.mode!=Mode::Idle&&moving.mode!=Mode::Jog)return "SELECTED_BUSY";
     if(!active&&pending_.op!=Op::Idle&&!(calJogNode_==node&&pending_.op==Op::Jog))return "COMMAND_ACK";
     if(!moving.calibrated||!(moving.maxMps>0))return "MOTOR_CALIBRATION";
+    if(!active&&moving.centered&&moving.surveyed&&moving.mode==Mode::Idle) {
+      const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+      const float margin=std::max(.015f,moving.tuning.stopMm/1000.f);
+      if(!sharedJogRoom(g,node==1?-1:1,direction,moving.wheelPosition[0],
+                        moving.wheelPosition[1],margin))return "ZONE_LIMIT";
+    }
     if(!own.centered||!remoteState_.centered)return nullptr;
     if(!own.calibrated||!remoteState_.calibrated)return "MOTOR_CALIBRATION";
     const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
@@ -2047,11 +2053,9 @@ class Firmware {
       }
       if (c.op==Op::Target) {
         const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
-        const int side=selected==1?-1:1;
-        if(!g.valid()||!std::isfinite(c.metres)||c.metres<g.low(side)-.001f||c.metres>g.high(side)+.001f) {
+        if(!normalizeSharedTarget(g,selected==1?-1:1,c.metres)) {
           rejectShared("Ціль",selected,"ZONE_LIMIT");return;
         }
-        c.metres=std::clamp(c.metres,g.low(side),g.high(side));
         log("SHARED","TARGET K%d %.3f m linked=%d",selected,double(c.metres),linked_);
       }
       // Linked START uses the selected program for both carriages.

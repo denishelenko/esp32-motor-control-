@@ -701,8 +701,11 @@ $("target").onpointerup=e=>{
  if(valid){pairSelected=false;send({type:"target",position:Number($("target").value),carriage});}
  else redraw();
 };
-$("target").onpointercancel=$("target").onlostpointercapture=()=>{
- if(!drag)return;
+$("target").onpointercancel=()=>{
+ sharedTargetPointer=null;drag=false;dragCarriage=0;redraw();
+};
+$("target").onlostpointercapture=e=>{
+ if(sharedTargetPointer!==e.pointerId)return;
  sharedTargetPointer=null;drag=false;dragCarriage=0;redraw();
 };
 $("target").oninput=()=>$("targetDot").style.left=targetPct(+$("target").value);
