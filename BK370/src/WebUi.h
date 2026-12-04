@@ -176,7 +176,7 @@ let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,compiledLimit=8.858
 $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
-const send=x=>{if(ws&&ws.readyState===1&&((connected&&!criticalBattery())||x.type==="stop"||x.type==="brake"||(x.type==="jog"&&x.direction==="stop")))ws.send(JSON.stringify({carriage:selected,...x}))};
+const send=x=>{if(ws&&ws.readyState===1&&(connected||x.type==="stop"||x.type==="brake"||(x.type==="jog"&&x.direction==="stop")))ws.send(JSON.stringify({carriage:selected,...x}))};
 const active=()=>state[selected-1]||{position:0,target:0,speed:5,program:1,mode:"стоп",servoAngle:90,servoClosed:0,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
 function arcPoint(degrees){const radians=Math.PI*(1-degrees/180);return {x:100+84*Math.cos(radians),y:116-84*Math.sin(radians)}}
 function showServoAngles(){
@@ -250,9 +250,9 @@ function drawRail(){
 const criticalBattery=()=>Boolean(state[0]?.batteryCritical);
 function updateBatteryOverlay(){
  const blocked=criticalBattery();
- $("replaceBattery").hidden=!blocked;
- document.querySelector("main").inert=!connected||blocked;
- if(blocked)stopJog();
+ $("replaceBattery").hidden=true;
+ document.querySelector("main").inert=!connected;
+ if(blocked||state.some(x=>x.batteryCritical||x.powerReason==="low_voltage"))stopJog();
 }
 function setConnected(value){
  connected=value;
@@ -455,7 +455,7 @@ function redraw(){
     (item.referenceFault?(shared?". Зупиніть обидві каретки, скиньте стару мітку та повторно позначте фізичний край.":
       item.canZero?". Перевірте причину, поставте каретку у фізичний центр і натисніть «Позначити поточне місце як центр».":". Дочекайтеся зупинки обох коліс (350 мс без відліків).") : ""));
   if(item.overCurrent)alerts.push(prefix+"Двигуни та сервопривід зупинено: INA226 зафіксував "+Number(item.tripAmps).toFixed(2)+" А (поріг "+Number(item.currentLimitA||8).toFixed(1)+" А). Програма завершена. Перевірте навантаження та скиньте помилку вручну.");
-  if(item.batteryCritical)alerts.push(prefix+"Критична напруга. Приводи заблоковано."+(item.voltageTripMv?" Напруга спрацювання: "+(item.voltageTripMv/1000).toFixed(3)+" В.":""));
+  if(item.batteryCritical)alerts.push(prefix+"Критична напруга. Очікування автоматичного відновлення після 10,2 В."+(item.voltageTripMv?" Напруга спрацювання: "+(item.voltageTripMv/1000).toFixed(3)+" В.":""));
   else if(item.powerReason==="low_voltage")alerts.push(prefix+"Просідання напруги. Очікування стабільного відновлення живлення.");
   else if(item.powerReason&&item.powerReason!=="none"&&!item.overCurrent)alerts.push(prefix+"INA226: "+item.powerReason+".");
   return alerts;

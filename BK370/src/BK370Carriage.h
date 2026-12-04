@@ -437,7 +437,8 @@ class Firmware {
   bool enterCriticalStandby(uint32_t now) {
 #ifndef BK_MIXED_GAN
     if constexpr (UseIna226 && InaMeasuresBatteryFeed) {
-      if (!(local_.status(now).inaPeaks.flags & InaBatteryCritical)) return false;
+      // Recoverable undervoltage keeps HTTP, ESP-NOW and OTA running.
+      if (!local_.batteryShutdown()) return false;
       criticalStandby_ = true;
       criticalAt_ = now;
       if constexpr (Role == 2) {
@@ -474,7 +475,7 @@ class Firmware {
     d["resetReason"]=int(esp_reset_reason());
     d["cutoffMv"]=CutoffMv;d["shutdownMv"]=ShutdownMv;d["recoveryMv"]=RecoveryMv;
     d["cutoffConfirmMs"]=BatteryCutoffConfirmMs;d["shutdownConfirmMs"]=BatteryShutdownConfirmMs;
-    d["voltageMv"]=s.mv;d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
+    d["voltageMv"]=s.mv;d["voltageBasis"]="mean of valid samples per 100ms";d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
     d["locked"]=s.locked;d["overCurrent"]=s.overCurrent;d["tripA"]=s.tripAmps;
     d["criticalStandby"]=criticalStandby_;d["shutdownRequested"]=local_.batteryShutdown();
     d["sag"]=local_.batterySag();
