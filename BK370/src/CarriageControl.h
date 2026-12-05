@@ -92,7 +92,7 @@ class Carriage {
     }
     if (motors.pairCorridor() && cmd.op!=Op::Abort && cmd.op!=Op::Stop &&
         cmd.op!=Op::MotorStop && cmd.op!=Op::Reset && cmd.op!=Op::Idle) return false;
-    if (cmd.op == Op::Zero) return motors.zero(now);
+    if (cmd.op == Op::Zero) return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.zero(now);
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
     if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
@@ -111,6 +111,9 @@ class Carriage {
       return true;
     }
     if (cmd.op == Op::Reset) {
+      if(cmd.value==2) {
+        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.prepareCalibration(now);
+      }
       if(cmd.value==1) {
         return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.resetFeedbackFault(now);
       }

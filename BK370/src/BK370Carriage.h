@@ -38,7 +38,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3718; // Both nodes must use matching firmware.
+constexpr uint32_t RadioMagic = 0x424b3719; // Both nodes must use matching firmware.
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
@@ -906,6 +906,10 @@ class Firmware {
           if (pending_.op==Op::SharedSetup) {
             alignAfterSetup_=false;runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
           }
+          if(pending_.op==Op::Reset && pending_.value==2 && p.accepted) {
+            if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
+            notifyClient("K2: ручне калібрування доступне. Рух лише при утриманні кнопки.");
+          }
           if(pending_.op==Op::Reset && pending_.value==1) {
             if(p.accepted) {
               if(runtimeShared_)pairStopRecoveryPending_=true;
@@ -935,8 +939,10 @@ class Firmware {
             trackLengthM_[1] = pending_.metres;
           if (p.accepted && pending_.op == Op::Speed && speedPreset(pending_.speed))
             ui_.metricPreset[1] = pending_.speed;
-          if (p.accepted && pending_.op == Op::Zero)
+          if (p.accepted && pending_.op == Op::Zero) {
+            if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
             notifyClient(SharedCable ? "Каретка 2: край позначено." : "Каретка 2: центр встановлено, обидва відліки обнулено.");
+          }
           if (p.accepted && pending_.op == Op::ClearReference)
             notifyClient("Каретка 2: мітку скинуто. Встановіть каретку на зовнішню мітку.");
           pending_ = Command{};
@@ -1352,7 +1358,8 @@ class Firmware {
   }
   const char* sharedJogBlock(uint32_t now,int node,int direction,bool active=false) const {
     if(node<1||node>2||(direction!=-1&&direction!=1))return "ARGUMENT";
-    if(const char* b=sharedBaseBlock(now))return b;
+    // A prior shared latch blocks automatic commands, not supervised calibration.
+    if(const char* b=sharedBaseBlock(now,true))return b;
     if(calJogSettling_)return "JOG_SETTLING";
     if(pairCorridorActive()||pairActive(pairPhase_))return "PAIR_CORRIDOR";
     if(calJogNode_&&calJogNode_!=node)return "OTHER_JOG";
@@ -1372,11 +1379,12 @@ class Firmware {
     if(moving.mode!=Mode::Idle&&moving.mode!=Mode::Jog)return "SELECTED_BUSY";
     if(!active&&pending_.op!=Op::Idle&&!(calJogNode_==node&&pending_.op==Op::Jog))return "COMMAND_ACK";
     if(!moving.calibrated||!(moving.maxMps>0))return "MOTOR_CALIBRATION";
-    if(!active&&moving.centered&&moving.surveyed&&moving.mode==Mode::Idle) {
-      const RuntimeSharedGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+    if(moving.centered) {
+      const float base=WheelbaseMm/1000.f;
+      const float limit=local_.trackLength()*.5f-base*.5f-CalibrationEndReserveM;
       const float margin=std::max(.015f,moving.tuning.stopMm/1000.f);
-      if(!sharedJogRoom(g,node==1?-1:1,direction,moving.wheelPosition[0],
-                        moving.wheelPosition[1],margin))return "ZONE_LIMIT";
+      if(calibrationRoom(moving.wheelPosition[0]+base*.5f,
+           moving.wheelPosition[1]-base*.5f,limit,direction)<=margin)return "PHYSICAL_END";
     }
     if(!own.centered||!remoteState_.centered)return nullptr;
     if(!own.calibrated||!remoteState_.calibrated)return "MOTOR_CALIBRATION";
@@ -1871,6 +1879,38 @@ class Firmware {
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
       return;
     }
+    if(!strcmp(type,"calibration_prepare")) {
+      if constexpr(!MixedGan&&!SharedCable) {
+        if(!(d["verified"]|false)||pending_.op!=Op::Idle||calJogNode_||calJogSettling_) {
+          notifyClient("Калібрування: дочекайтеся зупинки та підтвердьте візуальний контроль.");return;
+        }
+        const auto own=local_.status(now);
+        const auto& current=selected==1?own:remoteState_;
+        const bool shared=runtimeShared_||remoteRuntimeShared_;
+        if(!current.canZero||current.locked||current.overCurrent||
+           (selected==2&&(!online||now-radioAt_>SharedFreshMs))||
+           (shared&&(!runtimeShared_||!remoteRuntimeShared_||!online||
+             now-radioAt_>SharedFreshMs||!local_.pairQuiet(now)||!remotePairQuiet_||
+             own.servo||remoteState_.servo))) {
+          notifyClient("Калібрування недоступне: перевірте живлення, зв’язок і нерухомість.");return;
+        }
+        if(pairCorridorActive()) {
+          if(recoverSharedPair(now))notifyClient("Закриваємо парний коридор. Після ACK повторіть підготовку калібрування.");
+          else notifyClient("Дочекайтеся закриття парного коридору.");
+          return;
+        }
+        Command c;c.op=Op::Reset;c.value=2;
+        linked_=false;
+        if(selected==1) {
+          if(!local_.execute(c,now)){notifyClient("K1: підготовку калібрування відхилено.");return;}
+          if(shared&&runtimeFault_)pairStopRecoveryPending_=true;
+          notifyClient("K1: ручне калібрування доступне. Рух лише при утриманні кнопки.");
+        } else {
+          pending_=c;pendingAt_=now;++sequence_;sendCommand(now);
+        }
+        return;
+      }
+    }
     if(!strcmp(type,"feedback_reset")) {
       // Acknowledge only a confirmed stationary feedback fault.
       if constexpr(!MixedGan) {
@@ -1882,7 +1922,7 @@ class Firmware {
         const bool resetLocal=shared||selected==1;
         const bool resetRemote=shared||selected==2;
         const auto allowed=[](const Status& s) {
-          return (s.fault==MotorFault::None||s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached)&&
+          return (s.fault==MotorFault::None||(s.fault==MotorFault::TargetNotReached&&!s.faultMotor))&&
             s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&!s.locked&&!s.overCurrent;
         };
         if((shared&&(!runtimeShared_||!remoteRuntimeShared_))||
@@ -1891,9 +1931,9 @@ class Firmware {
               !remotePairQuiet_||remotePairServoMoving_))) {
           notifyClient("Відновлення недоступне: потрібні справне живлення, зупинка, зв’язок і відсутність інших помилок.");return;
         }
-        const auto recoverable=[](MotorFault x){return x==MotorFault::NoFeedback||x==MotorFault::TargetNotReached;};
-        if((!resetLocal||!recoverable(own.fault))&&
-           (!resetRemote||!recoverable(remoteState_.fault))) {
+        const auto recoverable=[](const Status& s){return s.fault==MotorFault::TargetNotReached&&!s.faultMotor;};
+        if((!resetLocal||!recoverable(own))&&
+           (!resetRemote||!recoverable(remoteState_))) {
           notifyClient("Активної помилки енкодера або недосягнення цілі немає.");return;
         }
         Command c;c.op=Op::Reset;c.value=1;
@@ -2266,8 +2306,10 @@ class Firmware {
       linked_ = false;
       if (SharedCable) armParking(false);
       if (local) {
-        if (c.op == Op::Zero)
+        if (c.op == Op::Zero) {
+          if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
           notifyClient(SharedCable ? "Каретка 1: край позначено." : "Каретка 1: центр встановлено, обидва відліки обнулено.");
+        }
         else notifyClient("Каретка 1: мітку скинуто. Встановіть каретку на зовнішню мітку.");
       }
     }
@@ -2348,8 +2390,12 @@ class Firmware {
     obj["ready"] = s.ready;
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
+    obj["recenterRequired"] = s.fault==MotorFault::WheelMismatch||s.fault==MotorFault::NoFeedback||
+      (s.fault==MotorFault::TargetNotReached&&s.faultMotor);
+    obj["calibrationFault"] = s.fault==MotorFault::WheelMismatch||s.fault==MotorFault::TrackOverrun||
+      s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached;
     obj["targetNotReached"] = s.fault==MotorFault::TargetNotReached;
-    obj["feedbackFault"] = s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached;
+    obj["feedbackFault"] = s.fault==MotorFault::TargetNotReached&&!s.faultMotor;
     obj["powered"] = s.powered;
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;

@@ -231,12 +231,36 @@ class MotorGroup {
     return encodersReady && now - lastEncoderChange_ >= duration;
   }
   static constexpr uint32_t ReferenceQuietMs = 350;
+  bool requiresRecenter() const {
+    return fault==MotorFault::WheelMismatch || fault==MotorFault::NoFeedback ||
+        (fault==MotorFault::TargetNotReached && faultMotor!=0);
+  }
   bool referenceFault() const {
-    return fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun;
+    return requiresRecenter() || fault==MotorFault::TrackOverrun;
+  }
+  bool calibrationResettable() const {
+    return referenceFault()||fault==MotorFault::TargetNotReached;
+  }
+  // Release a position/feedback fault for supervised jog, not automatic motion.
+  bool prepareCalibration(uint32_t now) {
+    if((side_&&!runtimeShared_)||pairCorridor_||!canResetReference(now)||
+       !refreshEncoders(now)||!canResetReference(now))return false;
+    if(faulted()&&!calibrationResettable())return false;
+    if(requiresRecenter()) {centered=false;stopPending_=false;}
+    surveyed_=false;
+    if(runtimeShared_) {
+      const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
+      low_=-g.outer();high_=g.outer();
+    }
+    fault=MotorFault::None;faultMotor=0;target=position;
+    for(auto& check:feedback_)check.reset();
+    wheelBalance_.reset();feedbackSuspectMask_=0;
+    log("ENCODER","calibration prepared; reference valid=%d; no automatic motion",centered);
+    return true;
   }
   bool canResetReference(uint32_t now) const {
     return hardwareReady_ && pwmReady_[0] && pwmReady_[1] && calibrated() &&
-        (!faulted() || referenceFault()) && mode == Mode::Idle && !applied[0] && !applied[1] &&
+        (!faulted() || calibrationResettable()) && mode == Mode::Idle && !applied[0] && !applied[1] &&
         now - lastPowered_ >= ReferenceQuietMs && wheelsQuiet(now, ReferenceQuietMs);
   }
   bool canZero(uint32_t now) const {
@@ -288,7 +312,7 @@ class MotorGroup {
     referenceM_ = runtimeShared_ ? 0.f : side_ * SharedOuterM;
     position = target = referenceM_;
     stopPending_ = false;
-    if (fault == MotorFault::WheelMismatch || fault == MotorFault::TrackOverrun) {
+    if (calibrationResettable()) {
       log("FAULT", "reference reset cleared %s", motorFaultMessage(fault));
       fault = MotorFault::None;
       faultMotor = 0;
@@ -298,7 +322,7 @@ class MotorGroup {
   }
   // Only release the feedback latch; never rewrite encoder origins.
   bool resetFeedbackFault(uint32_t now) {
-    if(fault!=MotorFault::None&&fault!=MotorFault::NoFeedback&&fault!=MotorFault::TargetNotReached)return false;
+    if(requiresRecenter()||(fault!=MotorFault::None&&fault!=MotorFault::TargetNotReached))return false;
     if(!pairQuiet(now)||!hardwareReady_||!pwmReady_[0]||!pwmReady_[1]||
        !refreshEncoders(now)||!pairQuiet(now))return false;
     if(centered&&calibrated()) {
@@ -316,7 +340,7 @@ class MotorGroup {
     if (!faulted()) return true;
     if (mode != Mode::Idle || applied[0] || applied[1] || now - faultAt_ < 500 || !hardwareReady_ ||
         !refreshEncoders(now) || !wheelsQuiet(now, ReferenceQuietMs) || now - lastPowered_ < ReferenceQuietMs) return false;
-    if (referenceFault() && !centered) return false;
+    if (requiresRecenter() || (referenceFault() && !centered)) return false;
     if (fault == MotorFault::WheelMismatch && centered &&
         fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
               float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) return false;
@@ -487,6 +511,10 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
     }
+    if(requiresRecenter()&&centered&&(!side_||runtimeShared_)) {
+      centered=surveyed_=false;stopPending_=false;
+      log("ENCODER","position untrusted; establish physical centre before automatic motion");
+    }
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY,float trackingCapMps=INFINITY) {
     permitted_ = permit;
@@ -515,11 +543,19 @@ class MotorGroup {
       }
     }
     const bool positionKnown = centered && calibrated();
+    const bool manualCalibration=mode==Mode::Jog&&calibrationJog_&&(!side_||runtimeShared_);
     const float leftAxleCentre = runtimeShared_?std::min(wheel[0],wheel[1]):wheel[Motor1OnRight ? 1 : 0];
     const float rightAxleCentre = runtimeShared_?std::max(wheel[0],wheel[1]):wheel[Motor1OnRight ? 0 : 1];
+    if(runtimeShared_&&mode==Mode::Idle&&positionKnown&&!pairCorridor_) {
+      const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
+      if(surveyed_&&(std::min(wheel[0],wheel[1])<g.low(side_)||std::max(wheel[0],wheel[1])>g.high(side_))) {
+        surveyed_=false;low_=-g.outer();high_=g.outer();
+      }
+    }
     if (runtimeShared_ && !surveyed_) updateRuntimeZone(now);
     const float overrunM = side_ && !runtimeShared_ ? SharedOverrunM : 0.0f;
-    if (positionKnown && !faulted() &&
+    if (positionKnown && !faulted() && !manualCalibration &&
+        (mode!=Mode::Idle || (side_&&!runtimeShared_)) &&
         (leftAxleCentre < low_ - overrunM || rightAxleCentre > high_ + overrunM)) {
       surveyed_ = false;
       latch(MotorFault::TrackOverrun);
@@ -612,7 +648,10 @@ class MotorGroup {
       return;
     }
     const int sign = int8_t(direction_);
-    const float boundaryLeft = sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_;
+    const float physicalLimit=runtimeShared_?runtimeLength_*.5f-HalfWheelbaseM-CalibrationEndReserveM:high_;
+    const float boundaryLeft = manualCalibration&&positionKnown?
+        calibrationRoom(wheel[0],wheel[1],physicalLimit,sign):
+        (sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_);
     const bool nearEdge=positionKnown && boundaryLeft<=decelDm/10.f;
     if (centered && calibrated() && fabsf(wheel[0] - wheel[1]) >= wheelMismatchLimit()) {
       log("FAULT", "M1=%+.3f m M2=%+.3f m difference=%+.3f m PWM=%d/%d",
@@ -1113,6 +1152,8 @@ class MotorGroup {
     if (softStopping_) return false;
     if (!refreshEncoders(now)) { stop(now, "encoder read error before start"); return false; }
     const bool manual=modeWanted==Mode::Jog && calibration && (!side_ || runtimeShared_);
+    if(!manual&&centered&&(!side_||runtimeShared_)&&
+       (leftCentreEstimate()<low_||rightCentreEstimate()>high_))return false;
     // The coordinator grants a calibration permit before the next motor tick.
     if (!ready() || (!permitted_ && !manual) || !speedCalibrated() ||
         (!manual && ((!side_ && !centered) || (runtimeShared_ && (!centered || !surveyed_))))) return false;

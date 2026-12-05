@@ -22,6 +22,13 @@ int main() {
   assert(!sharedJogRoom(g,-1,1,-g.inner()-h,-g.inner()+h,.015f));
   assert(sharedJogRoom(g,-1,-1,-g.inner()-h,-g.inner()+h,.015f));
   assert(SharedWheelFaultM==.20f);
+  assert(calibrationRoom(-.4f,-.4f,7.7f,1)>8.f);
+  assert(calibrationRoom(.4f,.4f,7.7f,-1)>8.f);
+  assert(calibrationRoom(7.8f,7.9f,7.7f,1)<0);
+  assert(calibrationRoom(7.8f,7.9f,7.7f,-1)>0);
+  assert(calibrationRoom(-7.9f,-7.8f,7.7f,-1)<0);
+  assert(calibrationRoom(-7.9f,-7.8f,7.7f,1)>0);
+  assert(calibrationRoom(NAN,0,7.7f,1)<0);
   assert(!sharedJogRoom(g,1,-1,g.inner()-h+.06f,g.inner()+h-.01f,.015f));
   assert(!allowedSharedPreset(20) && allowedSharedPreset(75) && allowedSharedPreset(15));
   assert(sharedOdometryGapOk(1,0,0));

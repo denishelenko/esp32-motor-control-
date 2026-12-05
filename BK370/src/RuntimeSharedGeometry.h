@@ -8,6 +8,7 @@ constexpr unsigned SharedMaxPreset = 15;
 constexpr float SharedMinimumGapM = .30f;
 constexpr float SharedWheelFaultM = .20f;
 constexpr float RuntimeCentreReserveM = .30f;
+constexpr float CalibrationEndReserveM = .10f;
 // Initial engineering estimate; verify braking and body clearance on the real cable.
 constexpr float SharedBrakeEstimateMps2 = .8f;
 constexpr float SharedReactionSeconds = .25f;
@@ -36,6 +37,13 @@ struct RuntimeSharedGeometry {
   }
 };
 
+// Calibration may cross virtual zones, but not the estimated physical ends.
+inline float calibrationRoom(float leftCentre,float rightCentre,float physicalLimit,int direction) {
+  if(!std::isfinite(leftCentre)||!std::isfinite(rightCentre)||
+     !std::isfinite(physicalLimit)||physicalLimit<=0||(direction!=1&&direction!=-1))return -INFINITY;
+  return direction>0?physicalLimit-std::max(leftCentre,rightCentre):
+      std::min(leftCentre,rightCentre)+physicalLimit;
+}
 // Use both estimates of each inner axle, never their optimistic average.
 inline float conservativeAxleGap(float l1,float r1,float l2,float r2,float base) {
   if(!std::isfinite(l1)||!std::isfinite(r1)||!std::isfinite(l2)||!std::isfinite(r2)||
