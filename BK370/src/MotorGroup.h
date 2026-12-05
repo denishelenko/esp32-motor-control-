@@ -35,6 +35,11 @@ class MotorGroup {
         (right ? HalfWheelbaseM : -HalfWheelbaseM);
   }
   bool faulted() const { return fault != MotorFault::None; }
+  bool voltageGraceEligible() const {
+    return independentPrecision()&&(mode==Mode::Program||mode==Mode::Target)&&
+        !waiting_&&!reversalWaiting_&&!softStopping_&&finalPhase_==FinalPhase::Drive&&
+        (applied[0]||applied[1]);
+  }
   MotorFault fault = MotorFault::None;
   uint8_t faultMotor = 0;
   uint32_t stopSequence=0;
@@ -683,7 +688,8 @@ class MotorGroup {
         const float request=std::min(presetKmh(speed)/3.6f,std::min(speedCapMps,trackingCapMps));
         const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM());
-        if(std::min(remaining,boundaryLeft)<=std::max(zones.brake,stopLeadM())) {
+        const float zone=independentPrecision()?std::max(zones.brake,PrecisionApproach::ZoneM):zones.brake;
+        if(std::min(remaining,boundaryLeft)<=std::max(zone,stopLeadM())) {
           endpoint_.begin(now,count,sign);endpointBalance_.reset();
           log("ENDPOINT","start x=%+.3f goal=%+.3f",position,target);
         }
@@ -836,8 +842,14 @@ class MotorGroup {
       targetMps=std::max(targetMps,std::min({speedCapMps,presetKmh(speed)/3.6f,FinalCreepMps,feasible}));
     }
     // Avoid creeping below a sustainable speed outside the final stop band.
-    if(precisionActive(sign))
-      targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,PositionSettleToleranceM));
+    if(independentPrecision()&&ordinaryPositionCommand()&&endpoint_.active()) {
+      if(precisionActive(sign)) {
+        targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,PositionSettleToleranceM));
+      }
+      targetMps=std::min(targetMps,PrecisionApproach::approachSpeed(distanceLeft));
+      // Plan against the same physical boundary envelope as the emergency guard.
+      targetMps=std::min(targetMps,PrecisionApproach::boundarySpeed(boundaryLeft,stopLeadM()));
+    }
     return targetMps;
   }
   bool driveBalancedWheels(int sign,float targetMps,bool creeping,float updateSeconds,

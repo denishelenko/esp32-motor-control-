@@ -22,6 +22,7 @@ function browser(name){
  return {e,sockets,messages,intervals,context,buttons,advance:ms=>{clock+=ms;},send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
 }
 assert.doesNotMatch(script('WebUi'),/\b(?:alert|confirm|prompt)\s*\(/);
+assert.doesNotMatch(script('WebUi'),/wheelStandVerified|feedbackVerified|calibrationVerified|calibrationPrepare/);
 assert.doesNotMatch(fs.readFileSync(root+'/previews/BK370_main_olive.html','utf8'),/\b(?:alert|confirm|prompt)\s*\(/);
 const a=browser('WebUi'),b=browser('WebUi');
 const sample={online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:35,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:false,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:1,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startPwm:35,risePct:50,startTime:.5,accelRate:6.3,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:33,hasIna226:true,currentLimitA:8,maxSpeed:1.9};
@@ -54,6 +55,17 @@ const trip=browser('WebUi');
 const tripData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,powered:false,locked:true,overCurrent:true,tripAmps:8}, {...sample}]};
 trip.send(tripData);assert.equal(trip.e('driveFault').hidden,false);assert.match(trip.e('driveFault').textContent,/Двигуни та сервопривід зупинено/);assert.match(trip.e('driveFault').textContent,/8.00/);assert.equal(trip.e('batteryReset').hidden,false);assert.equal(trip.e('batteryReset').textContent,'Скинути помилку струму');trip.e('batteryReset').onclick();assert.equal(trip.messages.at(-1).type,'battery_reset');
 console.log('PASS overcurrent alert and manual reset in main UI');
+const direct=browser('WebUi');
+direct.send({...data,linked:false,ui:{...data.ui,selected:1},wheelTestReady:true,carriages:[{...sample},{...sample}]});
+direct.e('wheelTest1').onclick();assert.equal(direct.messages.at(-1).type,'wheel_test');
+assert.equal(direct.messages.at(-1).motor,1);
+direct.e('wheelTest2').onclick();assert.equal(direct.messages.at(-1).motor,2);
+direct.send({...data,linked:false,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,fault:'Endpoint',feedbackFault:true},{...sample}]});
+direct.e('feedbackReset').onclick();assert.equal(direct.messages.at(-1).type,'feedback_reset');
+direct.send({...data,linked:false,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,fault:'WheelMismatch',calibrationFault:true},{...sample}]});
+direct.e('batteryReset').onclick();assert.equal(direct.messages.at(-1).type,'calibration_prepare');
+assert.equal(direct.messages.at(-1).invalidate,true);
+console.log('PASS direct wheel test and stationary fault reset commands');
 const recovery=browser('WebUi');
 const recoveryData={...data,linked:false,ui:{...data.ui,selected:1},sharedMode:true,sharedAvailable:true,
  sharedMismatch:true,sharedModeMismatch:false,sharedBlock:'LATCHED',sharedReady:false,

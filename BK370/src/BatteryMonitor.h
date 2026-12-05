@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <atomic>
 #include "Hardware.h"
+#include "InaFreshness.h"
 
 namespace bk370 {
 enum class InaFailure : uint8_t { None, OverCurrent, LowVoltage, BusInvalid, CurrentInvalid, Stale, Locked };
@@ -82,14 +83,19 @@ class BatteryMonitor {
     if (overCurrent || currentTrip_.load(std::memory_order_acquire)) return InaFailure::OverCurrent;
     if (voltageLocked_ || voltageSag_) return InaFailure::LowVoltage;
     if (!valid) return InaFailure::BusInvalid;
-    if (!currentValid) return InaFailure::CurrentInvalid;
-    if (sampleAge(now)>750) return InaFailure::Stale;
+    if (!currentValid || !freshness_.currentFresh(now)) return InaFailure::CurrentInvalid;
+    if (sampleAge(now)>750 || !freshness_.busFresh(now,false)) return InaFailure::Stale;
     if (locked) return InaFailure::Locked;
     return InaFailure::None;
   }
-  bool allowed(uint32_t now) const {
-    return valid && currentValid && !locked && !voltageSag_ && !currentTrip_.load(std::memory_order_acquire) && now - freshAt_ <= 750;
+  bool runningAllowed(uint32_t now,bool voltageGrace) const {
+    const bool clear=!locked&&!voltageSag_&&!overCurrent&&!shutdownRequested_&&
+        !currentTrip_.load(std::memory_order_acquire);
+    return freshness_.permits(now,valid&&currentValid,voltageGrace,clear);
   }
+  bool allowed(uint32_t now) const {return runningAllowed(now,false);}
+  uint32_t currentAge(uint32_t now) const {return freshness_.currentAge(now);}
+  uint32_t busAge(uint32_t now) const {return freshness_.busAge(now);}
   void tick(uint32_t now) {
     if (currentTrip_.load(std::memory_order_acquire) && !overCurrent) {
       overCurrent = locked = true;
@@ -113,6 +119,17 @@ class BatteryMonitor {
     const uint32_t sampleAt = int32_t(batch.lastBusAt-now)>0 ? now : batch.lastBusAt;
     valid = batch.busValid && batch.busCount>=3 && now-sampleAt<=150;
     currentValid = batch.count > 0;
+    const bool invalid=!valid||!currentValid;
+    if(invalid&&(!invalidBatch_||now-lastInvalidLog_>=1000)) {
+      lastInvalidLog_=now;
+      log("INA226","invalid batch bus=%lu current=%lu attempts=%lu busIO=%lu busRange=%lu shuntIO=%lu age=%lu ms",
+          (unsigned long)batch.busCount,(unsigned long)batch.count,(unsigned long)batch.attempts,
+          (unsigned long)batch.busIoErrors,(unsigned long)batch.busRangeErrors,
+          (unsigned long)batch.shuntIoErrors,(unsigned long)(now-freshAt_));
+      if(batch.busRangeErrors)log("INA226","last rejected bus raw=%u",unsigned(batch.badBusRaw));
+    }
+    if(!invalid&&invalidBatch_)log("INA226","valid batch recovered");
+    invalidBatch_=invalid;
     const bool hasPeak = currentValid || batch.clipped;
     peaks.interval = batch.peak;
     peaks.flags = (hasPeak ? InaInterval : 0) | (batch.clipped ? InaClipped : 0) |
@@ -139,7 +156,7 @@ class BatteryMonitor {
     if (voltageLocked_) peaks.flags |= InaBatteryCritical;
   }
   bool reset(uint32_t now) {
-    if (!valid || now - freshAt_ > 750 || !currentValid ||
+    if (!valid || now - freshAt_ > 750 || !currentValid || !freshness_.currentFresh(now) || !freshness_.busFresh(now,false) ||
         (overCurrent && now - trippedAt_ < OverCurrentHoldMs) ||
         voltageLocked_) return false;
     portENTER_CRITICAL(&sampleLock_);
@@ -217,6 +234,8 @@ class BatteryMonitor {
     uint32_t count = 0;
     uint16_t busRaw = 0, minBusRaw = UINT16_MAX, maxBusRaw = 0;
     uint32_t lastBusAt = 0, busSum=0, busCount=0;
+    uint32_t attempts=0,busIoErrors=0,busRangeErrors=0,shuntIoErrors=0;
+    uint16_t badBusRaw=0;
     bool busValid = false, clipped = false;
   };
 
@@ -233,13 +252,19 @@ class BatteryMonitor {
       const TickType_t period = reducedSampling_.load(std::memory_order_acquire) ? pdMS_TO_TICKS(50) : (pdMS_TO_TICKS(2) ? pdMS_TO_TICKS(2) : 1);
       if (xTaskDelayUntil(&wake, period) == pdFALSE) wake = xTaskGetTickCount();
       uint16_t shunt = 0, bus = 0;
-      const bool busValid = readRegister(2, bus) && bus >= 4000 && bus <= 12000;
-      const bool shuntValid = busValid && ShuntOhms > 0 && readRegister(1, shunt);
+      const bool busRead=readRegister(2,bus);
+      const bool busValid = busRead && bus >= 4000 && bus <= 12000;
+      const bool shuntValid = ShuntOhms > 0 && readRegister(1, shunt);
       const bool clipped = shuntValid && (shunt == 0x7fff || shunt == 0x8000);
       const float current = shuntValid ? int16_t(shunt) * 0.0000025f / ShuntOhms : 0;
       const uint32_t now = millis();
       portENTER_CRITICAL(&sampleLock_);
+      freshness_.observeBus(now,busRead,busValid);
       updateCurrentProtection(now, shuntValid, clipped, current);
+      ++batch_.attempts;
+      if(!busRead)++batch_.busIoErrors;
+      else if(!busValid){++batch_.busRangeErrors;batch_.badBusRaw=bus;}
+      if(ShuntOhms>0&&!shuntValid)++batch_.shuntIoErrors;
       if (busValid) {
         batch_.busRaw = bus;
         batch_.busSum+=bus;
@@ -269,6 +294,7 @@ class BatteryMonitor {
 
   // Called under sampleLock_; the first trip stays latched until reset.
   void updateCurrentProtection(uint32_t now, bool sampleValid, bool clipped, float current) {
+    freshness_.observeCurrent(now,sampleValid&&!clipped);
     const uint32_t limitUa = uint32_t(limitMilliamp_.load(std::memory_order_acquire)) * 1000U;
     const uint32_t measuredUa = sampleValid ? uint32_t(lroundf(fabsf(current) * 1000000.f)) : 0U;
     const bool above = sampleValid && (clipped || measuredUa >= limitUa);
@@ -306,10 +332,13 @@ class BatteryMonitor {
   }
   portMUX_TYPE sampleLock_ = portMUX_INITIALIZER_UNLOCKED;
   Batch batch_;
+  InaFreshness freshness_;
   float startPeak_ = 0;
   uint32_t startAt_ = 0, lastPwmAt_ = 0;
   bool seenPwm_ = false, capturingStart_ = false, startValid_ = false, startClipped_ = false;
   uint32_t readAt_ = 0, freshAt_ = 0, trippedAt_ = 0;
+  bool invalidBatch_=false;
+  uint32_t lastInvalidLog_=0;
   uint32_t belowSince_ = 0;
   bool recoveryStarted_ = false;
   uint8_t lowSamples_ = 0;

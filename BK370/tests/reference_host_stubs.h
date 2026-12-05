@@ -47,6 +47,9 @@ struct BatteryMonitor {
  uint32_t sampleAge(uint32_t) const{return 0;}
  InaFailure failure(uint32_t) const{return batteryAllowed?InaFailure::None:InaFailure::Locked;}
  bool allowed(uint32_t) const{return batteryAllowed;}
+ bool runningAllowed(uint32_t,bool) const{return batteryAllowed;}
+ uint32_t currentAge(uint32_t) const{return 0;}
+ uint32_t busAge(uint32_t) const{return 0;}
  bool ready(uint32_t) const{return batteryAllowed;}
  bool reset(uint32_t){return batteryAllowed;}
  bool setOverCurrentLimit(float){return true;}

@@ -196,7 +196,17 @@ class Carriage {
     traceServoBeforeStop_ = servo.enabled;
     traceLinkOk_=linkOk;
     if constexpr (UseIna226) battery.tick(now);
-    const bool permit = linkOk && powerAllowed(now);
+    const bool strictPower=powerAllowed(now);
+    bool power=strictPower;
+    if constexpr(UseIna226) {
+      // Only a running independent position command may bridge a bus-only gap.
+      power=linkOk&&battery.runningAllowed(now,motors.voltageGraceEligible());
+      const bool grace=power&&!strictPower;
+      if(grace!=inaGrace_)log("INA226","voltage gap %s busAge=%lu currentAge=%lu",
+          grace?"grace":"ended",(unsigned long)battery.busAge(now),(unsigned long)battery.currentAge(now));
+      inaGrace_=grace;
+    }
+    const bool permit = linkOk && power;
     if (!permit) {
       const bool active = motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1];
       servo.off();
@@ -219,7 +229,7 @@ class Carriage {
     servo.tick(now);
     traceService(now);
     // Lights describe local hardware, not the coordinator's permission to drive.
-    const bool operational = (linkOk || sharedLightLink) && powerAllowed(now) && !motors.faulted();
+    const bool operational = (linkOk || sharedLightLink) && power && !motors.faulted();
     if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
     const bool strobing = servo.enabled && servo.angle >= 90 && servo.angle <= 180 &&
         servo.angle != servo.closedAngle;
@@ -360,7 +370,7 @@ class Carriage {
   }
   LastRunTrace *trace_=nullptr;
   uint32_t traceStopSequence_=0;
-  bool traceLinkOk_=false, traceServoBeforeStop_=false;
+  bool traceLinkOk_=false, traceServoBeforeStop_=false, inaGrace_=false;
   MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
   BatteryMonitor battery;
   ServoOutput servo;

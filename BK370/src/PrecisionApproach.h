@@ -5,8 +5,8 @@
 
 namespace bk370 {
 struct PrecisionApproach {
-  static constexpr float ZoneM=.30f, EdgeReserveM=.15f;
-  static constexpr float MinMovingMps=.25f, BrakeEstimateMps2=.8f, ReactionSeconds=.06f;
+  static constexpr float ZoneM=.80f, FinalZoneM=.30f, EdgeReserveM=.15f;
+  static constexpr float MinMovingMps=.25f, BrakeEstimateMps2=.8f, ReactionSeconds=.16f;
   static constexpr uint32_t FreezeIntegralMs=100;
   static float reserve(float low,float high) {
     return std::min(EdgeReserveM,std::max(0.f,high-low)*.25f);
@@ -18,6 +18,14 @@ struct PrecisionApproach {
   static float movingTarget(float nominal,float limit,float remaining,float tolerance) {
     if(remaining<=tolerance)return std::min(nominal,limit);
     return std::min(limit,std::max(nominal,MinMovingMps));
+  }
+  static float boundarySpeed(float room,float margin) {
+    const float at=BrakeEstimateMps2*ReactionSeconds;
+    const float available=std::max(0.f,room-margin-.04f);
+    return .80f*std::max(0.f,std::sqrt(at*at+2.f*BrakeEstimateMps2*available)-at);
+  }
+  static float approachSpeed(float remaining) {
+    return std::sqrt(MinMovingMps*MinMovingMps+.90f*std::max(0.f,remaining-FinalZoneM));
   }
   static bool boundaryBrake(float room,float speed,float margin) {
     return room<=margin+stoppingDistance(speed);
