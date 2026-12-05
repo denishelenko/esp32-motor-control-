@@ -641,7 +641,7 @@ class MotorGroup {
         const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM());
         if(std::min(remaining,boundaryLeft)<=std::max(zones.brake,stopLeadM())) {
-          endpoint_.begin(now,count,sign);
+          endpoint_.begin(now,count,sign);endpointBalance_.reset();
           log("ENDPOINT","start x=%+.3f goal=%+.3f",position,target);
         }
       }
@@ -845,7 +845,19 @@ class MotorGroup {
       sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
                    wheelBalance_.trim(0),wheelBalance_.trim(1));
     // A missing response is first handled by reducing the leading drive.
-    const uint8_t suspectMask=(feedback_[0].suspect()?1:0)|(feedback_[1].suspect()?2:0);
+    const bool finalDrive=endpoint_.active()&&ordinaryPositionCommand()&&!stopping;
+    const uint8_t oldFaster=endpointBalance_.faster();
+    const uint8_t faster=endpointBalance_.update(now,sign,measured[0],measured[1],
+        finalDrive&&targetMps>0&&!speedCapGuard_.held());
+    if(faster&&faster!=oldFaster) {
+      const unsigned front=EndpointSpeedBalance::front(sign,Motor1OnRight);
+      log("ENDPOINT","speed gap %s front=M%u faster=M%u",directionName(),front+1,faster);
+      log("SLIP","possible slip M%u v=%.2f/%.2f km/h",faster,sign*measured[0]*3.6f,sign*measured[1]*3.6f);
+    }
+    const uint8_t suspectMask=finalDrive?
+        ((endpoint_.age(0,now)>=EndpointProgress::WarnMs&&applied[0]?1:0)|
+         (endpoint_.age(1,now)>=EndpointProgress::WarnMs&&applied[1]?2:0)):
+        ((feedback_[0].suspect()?1:0)|(feedback_[1].suspect()?2:0));
     if(suspectMask!=feedbackSuspectMask_) {
       log("FEEDBACK","suspect mask=%u PWM=%d/%d ticks=%lld/%lld",
           unsigned(suspectMask),applied[0],applied[1],(long long)count[0],(long long)count[1]);
@@ -878,7 +890,9 @@ class MotorGroup {
           DriverDutyRisePerSecond*updateSeconds,ceiling);
       if(oneSuspect&&i!=suspected)ceiling=std::min(ceiling,
           std::max(0.f,previousDuty[i]-1.0f*updateSeconds));
-      const float reachable=wheelBalance_.reachableTarget(i,targetMps);
+      float reachable=wheelBalance_.reachableTarget(i,targetMps);
+      if(finalDrive&&faster==i+1)
+        reachable=EndpointSpeedBalance::limitedTarget(reachable,sign*measured[1-i]);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       const float oldIntegral=integral_[i];
@@ -954,11 +968,15 @@ class MotorGroup {
       r.ticks[i]=endpoint_.travel(i,count[i]);r.travel[i]=float(r.ticks[i])*metersPerCount_[i];
       r.pwm[i]=applied[i];r.speed[i]=wheelMps(i)*3.6f;
       r.noProgress[i]=endpoint_.age(i,now);r.powered[i]=endpoint_.powered(i);
+      r.strong[i]=endpoint_.strong(i);
       log("ENDPOINT","M%u ticks=%lld d=%+.3fm",i+1,(long long)r.ticks[i],r.travel[i]);
       log("ENDPOINT","M%u pwm=%d v=%.2f km/h",i+1,r.pwm[i],r.speed[i]);
       log("ENDPOINT","M%u noTicks=%lu on=%lu ms",i+1,(unsigned long)r.noProgress[i],(unsigned long)r.powered[i]);
     }
+    r.fasterMask=endpointBalance_.seen();r.peakSpeedGapKmh=endpointBalance_.peak()*3.6f;
+    r.frontMotor=EndpointSpeedBalance::front(int8_t(direction_),Motor1OnRight)+1;
     log("ENDPOINT","delta=%+.1fcm remain=%+.3fm",(r.travel[0]-r.travel[1])*100.f,r.remaining);
+    log("ENDPOINT","front=M%u fasterMask=%u gap=%.2fkm/h",r.frontMotor,r.fasterMask,r.peakSpeedGapKmh);
     (void)why; // STOP/MOVE stores the full result.
   }
   void failEndpoint(uint32_t now,uint8_t motor,const char* reason) {
@@ -1231,6 +1249,7 @@ class MotorGroup {
   uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];
   EndpointProgress endpoint_;
+  EndpointSpeedBalance endpointBalance_;
   EndpointReport endpointReport_;
   uint8_t feedbackSuspectMask_=0;
   WheelBalance wheelBalance_;

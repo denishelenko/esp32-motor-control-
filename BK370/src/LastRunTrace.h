@@ -40,8 +40,9 @@ struct EndpointReport {
   float position=0,target=0,remaining=0,travel[2]{},speed[2]{};
   int64_t ticks[2]{};
   int16_t pwm[2]{};
-  uint32_t noProgress[2]{},powered[2]{};
-  uint8_t fault=0,motor=0;
+  uint32_t noProgress[2]{},powered[2]{},strong[2]{};
+  float peakSpeedGapKmh=0;
+  uint8_t fault=0,motor=0,frontMotor=0,fasterMask=0;
 };
 // One accepted motion command; programs retain their individual segments.
 class LastRunTrace {

@@ -445,11 +445,12 @@ class Firmware {
           (unsigned long)(e.at-r->startedAt),double(e.target),double(e.position),double(e.remaining),
           unsigned(e.fault),unsigned(e.motor),double((e.travel[0]-e.travel[1])*100.f));header+=line;
       for(unsigned i=0;i<2;++i){
-        snprintf(line,sizeof(line),"ENDPOINT M%u: ticks=%lld; distanceM=%+.4f; PWM=%.2f%%; speedKmh=%.3f; noProgressMs=%lu; poweredNoProgressMs=%lu\n",
+        snprintf(line,sizeof(line),"ENDPOINT M%u: ticks=%lld; distanceM=%+.4f; PWM=%.2f%%; speedKmh=%.3f; noProgressMs=%lu; poweredNoProgressMs=%lu; pwm100NoProgressMs=%lu\n",
             i+1,(long long)e.ticks[i],double(e.travel[i]),double(e.pwm[i])*100/1023,double(e.speed[i]),
-            (unsigned long)e.noProgress[i],(unsigned long)e.powered[i]);header+=line;
+            (unsigned long)e.noProgress[i],(unsigned long)e.powered[i],(unsigned long)e.strong[i]);header+=line;
       }
-      header+="ENDPOINT: encoder-derived distances; difference alone does not distinguish slip, stall or lost pulses.\n";
+      snprintf(line,sizeof(line),"ENDPOINT balance: frontMotor=M%u; fasterMask=%u (1=M1 2=M2 3=both at different times); peakSpeedGapKmh=%.3f\n",unsigned(e.frontMotor),unsigned(e.fasterMask),double(e.peakSpeedGapKmh));header+=line;
+      header+="ENDPOINT: raw PWM >=100 for 500 ms without one forward tick; encoder speed gap suggests possible slip, not proof.\n";
     }
     header+="MotorFault: 0=none 1=encoder_read 2=pwm_output 3=no_feedback 4=reversed 5=wheel_mismatch 6=track_overrun 7=target_not_reached.\n";
     header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait 5=SoftStop. SaturationRef: -1=none 0=M1 1=M2. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";

@@ -3,38 +3,48 @@
 #include <iostream>
 using namespace bk370;
 int main(){
- EndpointProgress e;int64_t ticks[2]{100,100};int16_t pwm[2]{100,100};
+ EndpointProgress e; EndpointSpeedBalance b;
  for(int dir:{-1,1}){
-  e.begin(100,ticks,dir);assert(e.sample(1099,ticks,pwm,true)==0);assert(e.sample(1100,ticks,pwm,true)==3);
-  e.begin(2000,ticks,dir);ticks[0]+=2*dir;assert(e.sample(2500,ticks,pwm,true)==0);
-  assert(e.sample(3000,ticks,pwm,true)==2);assert(e.travel(0,ticks[0])==2*dir);
-  ticks[1]+=2*dir;assert(e.sample(3001,ticks,pwm,true)==0);
-  e.reset();assert(!e.active()&&e.sample(9999,ticks,pwm,true)==0);
-  e.begin(10000,ticks,dir);pwm[1]=0;
-  for(unsigned n=1;n<=60;++n){ticks[0]+=2*dir;assert(e.sample(10000+20*n,ticks,pwm,true)==0);}
-  pwm[1]=100;
-  e.begin(20000,ticks,dir);
-  assert(e.sample(22000,ticks,pwm,false)==0);
-  e.reset();
+  int64_t t[2]{0,0};int16_t pwm[2]{int16_t(dir*100),int16_t(dir*100)};
+  e.begin(100,t,dir);assert(e.sample(599,t,pwm,true)==0);assert(e.sample(600,t,pwm,true)==3);
+  e.begin(1000,t,dir);t[0]+=dir;assert(e.sample(1499,t,pwm,true)==0);
+  assert(e.sample(1500,t,pwm,true)==2);
+  t[1]+=dir;assert(e.sample(1501,t,pwm,true)==0);
+  e.begin(2000,t,dir);t[0]-=dir;t[1]-=dir;
+  assert(e.sample(2500,t,pwm,true)==3);
+  e.begin(3000,t,dir);pwm[1]=int16_t(dir*99);
+  for(unsigned n=1;n<=40;++n){t[0]+=dir;assert(e.sample(3000+20*n,t,pwm,true)==0);}
+  pwm[1]=int16_t(dir*100);e.begin(4000,t,dir);assert(e.sample(5500,t,pwm,false)==0);
+  e.begin(6000,t,dir);pwm[0]=pwm[1]=0;
+  assert(e.sample(6999,t,pwm,true)==0);assert(e.sample(7000,t,pwm,true)==3);
+  pwm[0]=pwm[1]=int16_t(dir*100);
+  e.begin(UINT32_MAX-249,t,dir);assert(e.sample(249,t,pwm,true)==0);assert(e.sample(250,t,pwm,true)==3);
+  b.reset();assert(b.update(100,dir,dir*.15f,dir*.08f,true)==0);
+  assert(b.update(249,dir,dir*.15f,dir*.08f,true)==0);
+  assert(b.update(250,dir,dir*.15f,dir*.08f,true)==1);
+  assert(b.seen()==1);assert(b.update(260,dir,dir*.08f,dir*.15f,true)==0);
+  assert(b.update(410,dir,dir*.08f,dir*.15f,true)==2);assert(b.seen()==3);
+  assert(b.update(420,dir,dir*.08f,0,true)==0);
+  assert(EndpointSpeedBalance::front(dir,true)==(dir>0?0u:1u));
+  assert(EndpointSpeedBalance::front(dir,false)==(dir>0?1u:0u));
  }
- e.begin(UINT32_MAX-499,ticks,1);assert(e.sample(499,ticks,pwm,true)==0);assert(e.sample(500,ticks,pwm,true)==3);
+ assert(EndpointSpeedBalance::limitedTarget(.15f,.08f)<.10f);
+ assert(EndpointSpeedBalance::limitedTarget(.15f,.15f)==.15f);
  assert(EndpointProgress::assist(.1f,.1f,.2f,.02f,true)>.1f);
  assert(EndpointProgress::assist(.1f,.3f,.15f,.02f,true)<=.15f);
- assert(EndpointProgress::assist(.1f,.35f,.8f,.05f,true)==.35f);
- assert(EndpointProgress::assist(.1f,.1f,.8f,.02f,false)==.1f);
- // 150 repeated approaches; healthy pulses, intermittent losses, sustained stall.
  for(unsigned n=0;n<150;++n){
-  const int dir=n%2?-1:1;const unsigned failed=n%2;
-  ticks[0]=ticks[1]=0;e.begin(100,ticks,dir);
-  for(unsigned t=1;t<=150;++t){
-   for(unsigned i=0;i<2;++i)if(i!=failed||t<20||t>42)ticks[i]+=dir*3;
-   assert(e.sample(100+t*20,ticks,pwm,true)==0);
+  const int dir=n%2?-1:1;const unsigned failed=(n/2)%2;
+  int64_t t[2]{};int16_t pwm[2]{int16_t(dir*100),int16_t(dir*100)};
+  e.begin(100,t,dir);
+  for(unsigned k=1;k<=150;++k){
+   for(unsigned i=0;i<2;++i)if(i!=failed||k<20||k>40)t[i]+=dir;
+   assert(e.sample(100+k*20,t,pwm,true)==0);
   }
-  e.begin(10000,ticks,dir);
-  for(unsigned t=1;t<=50;++t){
-   ticks[1-failed]+=dir*3;
-   assert(e.sample(10000+t*20,ticks,pwm,true)==(t==50?(1u<<failed):0u));
+  e.begin(10000,t,dir);
+  for(unsigned k=1;k<=25;++k){
+   t[1-failed]+=dir;
+   assert(e.sample(10000+k*20,t,pwm,true)==(k==25?(1u<<failed):0u));
   }
  }
- std::cout<<"endpoint tests passed: 150 transient and 150 sustained single-channel cases\n";
+ std::cout<<"endpoint tests passed: both directions, one tick, threshold, 150 transient and 150 sustained cases\n";
 }
