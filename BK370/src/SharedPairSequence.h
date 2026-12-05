@@ -11,7 +11,7 @@ constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=1.f, PairFollowM=2.f, PairGoalM=1.f;
 constexpr float SharedAlignMarginM=.08f;
 constexpr float PairTestMaxMps=1.00f, PairSettleM=.03f;
-constexpr float PairWheelFaultM=.05f, PairWheelWarnM=.015f, PairWheelSlowM=.035f;
+constexpr float PairWheelFaultM=SharedWheelFaultM, PairWheelWarnM=.02f, PairWheelSlowM=.12f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
 

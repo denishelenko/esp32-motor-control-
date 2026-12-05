@@ -60,11 +60,15 @@ int main(){
  assert(pairTrackingCap(PairPhase::Pass,0,5,8,-1,-1,0)==0);
  assert(pairWheelTargetCap(.005f)==1.f);
  assert(pairWheelTargetCap(.025f)<1.f);
- assert(pairWheelTargetCap(-.04f)<=.25001f);
- assert(pairWheelTargetCap(.05f)==0.f);
- assert(leadingDutyCeiling(-.04f,1,.20f,.01f,.8f)<.08f);
+ assert(pairWheelTargetCap(-.04f)<1.f);
+ assert(pairWheelTargetCap(.12f)<=.25001f);
+ assert(pairWheelTargetCap(.199f)>0.f);
+ assert(pairWheelTargetCap(.20f)==0.f);
+ assert(leadingDutyCeiling(-.12f,1,.20f,.01f,.8f)<.11f);
  assert(leadingDutyCeiling(-.04f,0,.20f,.01f,.8f)==.8f);
  assert(leadingDutyCeiling(.02f,0,.20f,.01f,.8f)<.21f);
+ assert(std::fabs(conservativeAxleGap(0,.1f,1.2f,1.3f,.3f)-.7f)<.00001f);
+ assert(std::isnan(conservativeAxleGap(NAN,0,1,2,.3f)));
  assert(!(PairGeometry{4,.283161f}).valid());
  const PairGeometry g{16,.283161f};PairObservation arm[2]={{-1,true,true,false,false},{1,true,true,false,true}};
  assert(!pairStepComplete(pairStep(PairPhase::Arm,g),arm));

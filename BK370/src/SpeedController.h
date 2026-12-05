@@ -9,6 +9,29 @@ inline float balancedTargetMps(float target,float trim,float fraction=.25f) {
   const float offset=std::min(std::max(0.f,target)*fraction,std::clamp(trim,0.f,.5f));
   return std::max(0.f,target-offset);
 }
+// Hard limit stays immediate; hysteresis and slower recovery prevent repeated bursts.
+class SpeedCapGuard {
+ public:
+  void reset(){held_=false;targetScale_=1.f;}
+  float update(float raw,float filtered,float cap,float dt) {
+    if(!std::isfinite(raw)||!std::isfinite(filtered)||std::isnan(cap)||cap<=0) {
+      held_=true;targetScale_=.60f;return 0.f;
+    }
+    if(!std::isfinite(cap)){reset();return 1.f;}
+    if(raw>=cap||filtered>=cap){held_=true;targetScale_=std::min(targetScale_,.60f);}
+    if(held_) {
+      if(raw>cap*.80f||filtered>cap*.88f)return 0.f;
+      held_=false;
+    }
+    targetScale_=std::min(1.f,targetScale_+.10f*std::clamp(dt,0.f,.10f));
+    return std::clamp((cap-filtered)/(cap*.25f),0.f,1.f);
+  }
+  float targetScale() const {return targetScale_;}
+  bool held() const {return held_;}
+ private:
+  bool held_=false;
+  float targetScale_=1.f;
+};
 // Each wheel retains its own PI correction while the common target rises.
 inline float wheelDuty(float target,float measured,float metresPerTurn,float feedForward,float ceiling,
                        float trim,float sampleSeconds,float applied,float updateSeconds,

@@ -150,8 +150,8 @@ class MotorGroup {
     // Keep encoder origins and the physical centre across mode changes.
     if (centered) position=(wheelPosition(false)+wheelPosition(true))*.5f;
     if (enabled) {
-      if (centered && !faulted() && (wheelPosition(false)+HalfWheelbaseM < -g.outer() ||
-          wheelPosition(true)-HalfWheelbaseM > g.outer())) return false;
+      if (centered && !faulted() && (leftCentreEstimate() < -g.outer() ||
+          rightCentreEstimate() > g.outer())) return false;
       runtimeLength_=separateLength_=length; side_=side;
       low_=-g.outer();high_=g.outer();
       if (!allowedSharedPreset(speed)) speed=SharedMaxPreset;
@@ -167,12 +167,19 @@ class MotorGroup {
     log("SHARED","enabled=%d length=%.3f reference=%d position=%+.3f",enabled,length,centered,position);
     return true;
   }
+  float leftCentreEstimate() const {
+    return std::min(wheelPosition(false)+HalfWheelbaseM,wheelPosition(true)-HalfWheelbaseM);
+  }
+  float rightCentreEstimate() const {
+    return std::max(wheelPosition(false)+HalfWheelbaseM,wheelPosition(true)-HalfWheelbaseM);
+  }
+  float wheelMismatchLimit() const {return runtimeShared_?SharedWheelFaultM:.50f;}
   void updateRuntimeZone(uint32_t now) {
     if(!runtimeShared_ || surveyed_ || pairCorridor_ || !centered || faulted() ||
         mode!=Mode::Idle || !wheelsQuiet(now,ReferenceQuietMs)) return;
     const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
     const float l=wheelPosition(false)+HalfWheelbaseM,r=wheelPosition(true)-HalfWheelbaseM;
-    if(g.contains(side_,position)&&l>=g.low(side_)&&r<=g.high(side_)&&fabsf(l-r)<=.05f) {
+    if(g.contains(side_,position)&&std::min(l,r)>=g.low(side_)&&std::max(l,r)<=g.high(side_)&&fabsf(l-r)<SharedWheelFaultM) {
       low_=g.low(side_);high_=g.high(side_);surveyed_=true;
       log("SHARED","zone ready %.3f..%.3f",low_,high_);
     }
@@ -200,11 +207,11 @@ class MotorGroup {
     if (!g.valid()) return false;
     const RuntimeSharedGeometry normal{runtimeLength_,WheelbaseMm/1000.f};
     if(enabled && alignment &&
-       (wheelPosition(false)+HalfWheelbaseM < -g.outer() ||
-        wheelPosition(true)-HalfWheelbaseM > g.outer())) return false;
+       (leftCentreEstimate() < -g.outer() ||
+        rightCentreEstimate() > g.outer())) return false;
     if (!enabled && (!normal.contains(side_,position) ||
-        wheelPosition(false)+HalfWheelbaseM<normal.low(side_) ||
-        wheelPosition(true)-HalfWheelbaseM>normal.high(side_))) return false;
+        leftCentreEstimate()<normal.low(side_) ||
+        rightCentreEstimate()>normal.high(side_))) return false;
     low_=enabled?-g.outer():normal.low(side_);
     high_=enabled?g.outer():normal.high(side_);
     pairCorridor_=enabled;
@@ -294,10 +301,9 @@ class MotorGroup {
     if (referenceFault() && !centered) return false;
     if (fault == MotorFault::WheelMismatch && centered &&
         fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
-              float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) return false;
+              float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) return false;
     if (fault == MotorFault::TrackOverrun && centered &&
-        (wheelPosition(false) + HalfWheelbaseM < low_ ||
-         wheelPosition(true) - HalfWheelbaseM > high_)) return false;
+        (leftCentreEstimate() < low_ || rightCentreEstimate() > high_)) return false;
     for (unsigned i = 0; i < 2; ++i) {
       if (pwmReady_[i]) continue;
       const auto &cfg = settings_[i];
@@ -451,7 +457,7 @@ class MotorGroup {
     }
     if (applied[0] || applied[1]) lastPowered_ = now;
     softStopping_ = false;
-    rampedTargetMps_=0;
+    rampedTargetMps_=0;speedCapGuard_.reset();
     mode = Mode::Idle;
     targetCentiKmh = 0;
     waiting_ = false;
@@ -487,8 +493,8 @@ class MotorGroup {
       }
     }
     const bool positionKnown = centered && calibrated();
-    const float leftAxleCentre = wheel[Motor1OnRight ? 1 : 0];
-    const float rightAxleCentre = wheel[Motor1OnRight ? 0 : 1];
+    const float leftAxleCentre = runtimeShared_?std::min(wheel[0],wheel[1]):wheel[Motor1OnRight ? 1 : 0];
+    const float rightAxleCentre = runtimeShared_?std::max(wheel[0],wheel[1]):wheel[Motor1OnRight ? 0 : 1];
     if (runtimeShared_ && !surveyed_) updateRuntimeZone(now);
     const float overrunM = side_ && !runtimeShared_ ? SharedOverrunM : 0.0f;
     if (positionKnown && !faulted() &&
@@ -497,6 +503,11 @@ class MotorGroup {
       latch(MotorFault::TrackOverrun);
       stop(now, "track boundary overrun");
       return;
+    }
+    if(runtimeShared_&&positionKnown&&mode!=Mode::WheelTest&&
+        (!std::isfinite(wheel[0]-wheel[1])||fabsf(wheel[0]-wheel[1])>=SharedWheelFaultM)) {
+      latch(MotorFault::WheelMismatch);
+      stop(now,"shared wheel geometry >= 20 cm");return;
     }
     if (!permit || faulted()) { stop(now, "interlock"); return; }
     if (mode == Mode::Idle) return;
@@ -574,7 +585,7 @@ class MotorGroup {
     const int sign = int8_t(direction_);
     const float boundaryLeft = sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_;
     const bool nearEdge=positionKnown && boundaryLeft<=decelDm/10.f;
-    if (centered && calibrated() && fabsf(wheel[0] - wheel[1]) > 0.5f) {
+    if (centered && calibrated() && fabsf(wheel[0] - wheel[1]) >= wheelMismatchLimit()) {
       log("FAULT", "M1=%+.3f m M2=%+.3f m difference=%+.3f m PWM=%d/%d",
           wheel[0], wheel[1], wheel[0] - wheel[1], applied[0], applied[1]);
       const unsigned ahead = int8_t(direction_)*(wheel[0]-wheel[1])>0 ? 0 : 1;
@@ -719,6 +730,15 @@ class MotorGroup {
                            uint32_t now,float& progressDifference,float speedCapMps,bool stopping=false) {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
+    if(controlSeconds>0)for(unsigned i=0;i<2;++i)
+      sharedFilteredMps_[i]+=controlSeconds/(.12f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
+    const float measured[2]={sharedFilteredMps_[0],sharedFilteredMps_[1]};
+    const float rawMax=std::max(fabsf(wheelMps(0)),fabsf(wheelMps(1)));
+    const float filteredMax=std::max(fabsf(measured[0]),fabsf(measured[1]));
+    const bool wasHeld=speedCapGuard_.held();
+    const float capScale=speedCapGuard_.update(rawMax,filteredMax,speedCapMps,updateSeconds);
+    if(wasHeld!=speedCapGuard_.held())log("LIMIT","hard speed cap %s raw=%.2f cap=%.2f km/h",
+        speedCapGuard_.held()?"hold":"release",rawMax*3.6f,speedCapMps*3.6f);
     const bool slowShared=std::isfinite(speedCapMps) && speedCapMps<=.60f;
     if(pairCorridor_)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.72f);
     else if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.65f);
@@ -726,15 +746,13 @@ class MotorGroup {
     else if(runtimeShared_&&std::isfinite(speedCapMps)&&
             speedCapMps<SharedMaxKmh/3.6f)
       targetMps=std::min(targetMps,speedCapMps*.78f);
+    targetMps*=speedCapGuard_.targetScale();
     // Ramp increases continuously, including held jog commands.
     const float acceleration=pairCorridor_?.45f:slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
-    if(controlSeconds>0)for(unsigned i=0;i<2;++i)
-      sharedFilteredMps_[i]+=controlSeconds/(.12f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
-    const float measured[2]={sharedFilteredMps_[0],sharedFilteredMps_[1]};
-    const float trimFraction=pairCorridor_||slowShared?.50f:.25f;
+    const float trimFraction=runtimeShared_||slowShared?.50f:.25f;
     progressDifference = 0;
     if (!centered && calibrated()) progressDifference = segmentLead(sign);
     if (centered && calibrated()) {
@@ -742,12 +760,13 @@ class MotorGroup {
       const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
     }
-    if(pairCorridor_) {
-      if(!std::isfinite(progressDifference)||fabsf(progressDifference)>=PairWheelFaultM) {
+    if(runtimeShared_&&centered) {
+      if(!std::isfinite(progressDifference)||fabsf(progressDifference)>=SharedWheelFaultM) {
         latch(MotorFault::WheelMismatch);
         stop(now,"pair wheel geometry");return false;
       }
-      targetMps=std::min(targetMps,pairWheelTargetCap(progressDifference));
+      if(pairCorridor_||fabsf(progressDifference)>=PairWheelWarnM)
+        targetMps=std::min(targetMps,pairWheelTargetCap(progressDifference));
       rampedTargetMps_=std::min(rampedTargetMps_,targetMps);
       targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
     }
@@ -762,17 +781,12 @@ class MotorGroup {
     if (controlSeconds>0)
       sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
                    wheelBalance_.trim(0),wheelBalance_.trim(1));
-    const float rawMax=std::max(fabsf(wheelMps(0)),fabsf(wheelMps(1)));
-    const float filteredMax=std::max(fabsf(measured[0]),fabsf(measured[1]));
-    // Derate the ceiling, not the previously slewed PWM.
-    const bool hardCap=std::isfinite(speedCapMps)&&(speedCapMps<=0 || rawMax>=speedCapMps);
-    const float capScale=std::isfinite(speedCapMps)&&speedCapMps>0 ?
-      std::clamp((speedCapMps-filteredMax)/(speedCapMps*.20f),0.f,1.f):1.f;
+    const bool hardCap=speedCapGuard_.held();
     const float previousDuty[2]={fabsf(applied[0])/1023.f,fabsf(applied[1])/1023.f};
     for (unsigned i = 0; i < 2; ++i) {
       if(hardCap||capScale<=0.f) {
         if(speedCapMps<=0)integral_[i]=0;
-        else if(integral_[i]>0)integral_[i]*=.90f;
+        else if(integral_[i]>0)integral_[i]*=std::max(0.f,1.f-2.f*updateSeconds);
         effectiveTargetKmh_[i]=0;
         write(i,0,now);
         if(faulted()) {stop(now,"motor PWM error");return false;}
@@ -781,7 +795,7 @@ class MotorGroup {
       const float correction=wheelBalance_.controlTrim(i);
       // Do not reduce available torque just because the speed setpoint is low.
       float ceiling = pwmCeiling(i)*capScale;
-      if(pairCorridor_)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
+      if(runtimeShared_&&centered)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
           DriverDutyRisePerSecond*updateSeconds,ceiling);
       const float reachable=wheelBalance_.reachableTarget(i,targetMps);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
@@ -818,14 +832,19 @@ class MotorGroup {
     }
   }
   float positionForTarget(float metres) const {
-    if (metres == low_) return wheelPosition(false) + HalfWheelbaseM;
-    if (metres == high_) return wheelPosition(true) - HalfWheelbaseM;
+    if (metres == low_) return runtimeShared_?leftCentreEstimate():wheelPosition(false)+HalfWheelbaseM;
+    if (metres == high_) return runtimeShared_?rightCentreEstimate():wheelPosition(true)-HalfWheelbaseM;
     return position;
   }
   bool ordinaryPositionCommand() const { return mode == Mode::Target || mode == Mode::Program; }
   PositionTickError targetTickError(int sign) const {
-    const int axle = target == low_ ? (Motor1OnRight ? 1 : 0) :
-                     target == high_ ? (Motor1OnRight ? 0 : 1) : -1;
+    int axle = target == low_ ? (Motor1OnRight ? 1 : 0) :
+               target == high_ ? (Motor1OnRight ? 0 : 1) : -1;
+    if(runtimeShared_&&axle>=0) {
+      const float a=float(count[0]-origin_[0])*metersPerCount_[0];
+      const float b=float(count[1]-origin_[1])*metersPerCount_[1];
+      axle=(target==low_?a<=b:a>=b)?0:1;
+    }
     const int64_t ticks[2]{count[0] - origin_[0], count[1] - origin_[1]};
     return positionTickError(double(target) - double(referenceM_), sign, ticks, metersPerCount_, axle);
   }
@@ -964,7 +983,7 @@ class MotorGroup {
     if (!ready() || (!permitted_ && !manual) || !speedCalibrated() ||
         (!manual && ((!side_ && !centered) || (runtimeShared_ && (!centered || !surveyed_))))) return false;
     if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
-                          float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) {
+                          float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) {
       latch(MotorFault::WheelMismatch);
       stop(now, "encoders disagree before start");
       return false;
@@ -981,7 +1000,7 @@ class MotorGroup {
     started_ = now;
     segmentStartM_ = position;
     resetSync();
-    rampedTargetMps_=0;
+    rampedTargetMps_=0;speedCapGuard_.reset();
     duration_ = duration;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
@@ -1093,6 +1112,7 @@ class MotorGroup {
   Encoder encoder_[2];
   MotorFeedbackCheck feedback_[2];
   WheelBalance wheelBalance_;
+  SpeedCapGuard speedCapGuard_;
   SyncMetrics sync_;
   int64_t syncOrigin_[2]{};
   float syncStartReferenceLead_=0;

@@ -21,6 +21,8 @@ int main() {
   assert(sharedJogRoom(g,1,1,g.inner()-h,g.inner()+h,.015f));
   assert(!sharedJogRoom(g,-1,1,-g.inner()-h,-g.inner()+h,.015f));
   assert(sharedJogRoom(g,-1,-1,-g.inner()-h,-g.inner()+h,.015f));
+  assert(SharedWheelFaultM==.20f);
+  assert(!sharedJogRoom(g,1,-1,g.inner()-h+.06f,g.inner()+h-.01f,.015f));
   assert(!allowedSharedPreset(20) && allowedSharedPreset(75) && allowedSharedPreset(15));
   assert(sharedOdometryGapOk(1,0,0));
   const float cap=sharedZoneSpeedCap(1.5833f);

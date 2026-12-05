@@ -1146,7 +1146,8 @@ class Firmware {
         n["corridor"]=i?remotePairCorridor_:local_.pairCorridor();
       }
     }
-    if(own.centered&&remoteState_.centered)d["gapM"]=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    d["wheelFaultLimitM"]=SharedWheelFaultM;
+    if(own.centered&&remoteState_.centered)d["gapM"]=conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f);
     d["eventGap"]=eventLog.latest()>EventLogCapacity&&cursor<eventLog.latest()-EventLogCapacity;
     auto lines=d["lines"].to<JsonArray>();
     for(unsigned i=0;i<24;++i) {
@@ -1357,7 +1358,10 @@ class Firmware {
     }
     if(!own.centered||!remoteState_.centered)return nullptr;
     if(!own.calibrated||!remoteState_.calibrated)return "MOTOR_CALIBRATION";
-    const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    const float base=WheelbaseMm/1000.f;
+    if(fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>=SharedWheelFaultM||
+       fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>=SharedWheelFaultM)return "WHEEL_GEOMETRY";
+    const float gap=conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f);
     const float v1=std::max(own.wheelMps[0],own.wheelMps[1]),v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
     if(!std::isfinite(gap)||!std::isfinite(v1)||!std::isfinite(v2))return "ODOMETRY_INVALID";
     const bool gapSafe=pairGapSafe(gap,v1,v2);
@@ -1381,24 +1385,26 @@ class Firmware {
     if(!remoteState_.ready)return "K2_NOT_READY";
     if(!own.centered)return "K1_NO_CENTRE";
     if(!remoteState_.centered)return "K2_NO_CENTRE";
+    const float base=WheelbaseMm/1000.f;
+    const float e1=own.wheelPosition[1]-own.wheelPosition[0]-base;
+    const float e2=remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base;
+    if(!std::isfinite(e1)||!std::isfinite(e2)||fabsf(e1)>=SharedWheelFaultM||fabsf(e2)>=SharedWheelFaultM)
+      return "WHEEL_GEOMETRY";
     if(!alignment && !own.surveyed)return "K1_OUTSIDE_ZONE";
     if(!alignment && !remoteState_.surveyed)return "K2_OUTSIDE_ZONE";
-    const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    const float gap=conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f);
     const float v1=std::max(own.wheelMps[0],own.wheelMps[1]);
     const float v2=std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]);
     if constexpr(!MixedGan) {
       if(local_.pairCorridor()||remotePairCorridor_||pairActive(pairPhase_)||alignment) {
         const bool transition=pairPhase_==PairPhase::Arm||pairPhase_==PairPhase::RestoreArm||pairPhase_==PairPhase::Disarm||pairPhase_==PairPhase::AlignArm||pairPhase_==PairPhase::AlignDisarm||pairPhase_==PairPhase::ReturnLeft;
         if(!transition&&local_.pairCorridor()!=remotePairCorridor_)return "CORRIDOR_MISMATCH";
-        const float base=WheelbaseMm/1000.f;
-        if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position)||
-            fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>PairWheelFaultM||
-            fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>PairWheelFaultM)return "WHEEL_GEOMETRY";
+        if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position))return "ODOMETRY_INVALID";
         if(alignment) {
           const PairGeometry g{local_.trackLength(),base};
           if(!g.valid()||g.outer()<g.alignPosition()+.10f||
-             own.wheelPosition[0]+base*.5f < -g.outer()||
-             remoteState_.wheelPosition[1]-base*.5f > g.outer())return "ALIGN_OUTSIDE_SAFE_TRACK";
+             std::min(own.wheelPosition[0]+base*.5f,own.wheelPosition[1]-base*.5f)<-g.outer()||
+             std::max(remoteState_.wheelPosition[0]+base*.5f,remoteState_.wheelPosition[1]-base*.5f)>g.outer())return "ALIGN_OUTSIDE_SAFE_TRACK";
         }
         return pairGapSafe(gap,v1,v2)?nullptr:"PAIR_GAP";
       }
@@ -1484,13 +1490,13 @@ class Firmware {
     if(!runtimePairHealthy(now))return 0.f;
     if(pairCorridorActive())return pairSpeedCap(i,now);
     const auto own=local_.status(now);
-    return sharedZoneSpeedCap(remoteState_.wheelPosition[0]-own.wheelPosition[1]);
+    return sharedZoneSpeedCap(conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f));
   }
   float pairSpeedCap(unsigned i,uint32_t now) const {
     if constexpr (MixedGan || Role!=1) return 0.f;
     if (!runtimePairHealthy(now)) return 0.f;
     const auto own=local_.status(now);
-    const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
+    const float gap=conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f);
     const float other=i==0?-std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]):
         std::max(own.wheelMps[0],own.wheelMps[1]);
     const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
@@ -1537,7 +1543,7 @@ class Firmware {
       if(const char* reason=runtimePairBlock(now,false,true))return reason;
       if(own.servo||remoteState_.servo||local_.pairServoMoving(now)||remotePairServoMoving_)return "SERVO_ACTIVE";
       if(!local_.pairQuiet(now)||!remotePairQuiet_)return "WAIT_QUIET";
-      if(!pairGapSafe(remoteState_.wheelPosition[0]-own.wheelPosition[1],0,0))return "PAIR_GAP";
+      if(!pairGapSafe(conservativeAxleGap(own.wheelPosition[0],own.wheelPosition[1],remoteState_.wheelPosition[0],remoteState_.wheelPosition[1],WheelbaseMm/1000.f),0,0))return "PAIR_GAP";
       return nullptr;
     }
     return "PROFILE";

@@ -15,7 +15,7 @@ inline const char *motorFaultMessage(MotorFault fault) {
     case MotorFault::PwmOutput: return "Помилка налаштування або запису ШІМ";
     case MotorFault::NoFeedback: return "Команда ШІМ активна, немає приросту енкодера. Можливі перевантаження на підйомі, заклинювання, несправність привода або енкодера. Рух зупинено";
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
-    case MotorFault::WheelMismatch: return "Розбіжність між колесами понад 50 см";
+    case MotorFault::WheelMismatch: return "Розбіжність енкодерів перевищила допустимий поріг";
     case MotorFault::TrackOverrun: return "Вихід за межі робочої зони троса";
     default: return "";
   }
