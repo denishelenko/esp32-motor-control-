@@ -34,6 +34,15 @@ template<size_t N> class TraceRing {
   uint32_t total_=0;
 };
 
+struct EndpointReport {
+  bool valid=false;
+  uint32_t at=0;
+  float position=0,target=0,remaining=0,travel[2]{},speed[2]{};
+  int64_t ticks[2]{};
+  int16_t pwm[2]{};
+  uint32_t noProgress[2]{},powered[2]{};
+  uint8_t fault=0,motor=0;
+};
 // One accepted motion command; programs retain their individual segments.
 class LastRunTrace {
  public:
@@ -51,6 +60,7 @@ class LastRunTrace {
   uint8_t finalFault=0, finalFaultMotor=0;
   char reason[120]{};
   DriveTracePoint beforeStop{}, afterStop{};
+  EndpointReport endpoint{};
   bool haveBeforeStop=false, haveAfterStop=false;
 
   void begin(uint32_t now,const Command &cmd,const DriveTracePoint &p,float length,
@@ -64,6 +74,7 @@ class LastRunTrace {
       startRaw[i]=p.raw[i]; firstTickMs[i]=UINT32_MAX; firstTickPwm[i]=0; saturatedMs[i]=0; peakRpm[i]=peakPwm[i]=0;}
     if(cpm[0]>0 && cpm[1]>0)startRelativeGapM=float(p.relative[0])/cpm[0]-float(p.relative[1])/cpm[1];
     finalFault=finalFaultMotor=0; reason[0]=0; haveBeforeStop=haveAfterStop=false;
+    endpoint=EndpointReport{};
     startup_.clear(); body_.clear(); tail_.clear();
     sample(p,true);
   }

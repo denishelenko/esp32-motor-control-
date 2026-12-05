@@ -304,6 +304,7 @@ class Carriage {
   }
   void traceService(uint32_t now) {
     if(!trace_ || !trace_->collecting)return;
+    if(motors.endpointReport().valid)trace_->endpoint=motors.endpointReport();
     if(traceStopSequence_!=motors.stopSequence) {
       traceStopSequence_=motors.stopSequence;
       if(!trace_->stopping && motors.mode==Mode::Idle) {

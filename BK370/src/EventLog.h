@@ -73,7 +73,8 @@ inline void log(const char *event, const char *format = "", ...) {
       !strcmp(event,"STOP") || !strcmp(event,"BOOT") || !strcmp(event,"NOTICE") ||
       !strcmp(event,"POWER") || !strcmp(event,"WIFI") || !strcmp(event,"RADIO") || !strcmp(event,"NET") || !strcmp(event,"WARN") ||
       !strcmp(event,"SHARED") || !strcmp(event,"PAIR") || !strcmp(event,"ENCODER") ||
-      !strcmp(event,"TRACK") || !strcmp(event,"UI") || !strcmp(event,"LED")) eventLog.append(line);
+      !strcmp(event,"TRACK") || !strcmp(event,"UI") || !strcmp(event,"LED") ||
+      !strcmp(event,"ENDPOINT") || !strcmp(event,"FEEDBACK")) eventLog.append(line);
   else eventLog.print(line);
 }
 }

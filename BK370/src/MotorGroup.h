@@ -38,6 +38,7 @@ class MotorGroup {
   uint8_t faultMotor = 0;
   uint32_t stopSequence=0;
   DriveTracePoint stopPoint{};
+  const EndpointReport& endpointReport() const{return endpointReport_;}
   float traceCountsPerM(unsigned i) const {return countsPerMeter_[i];}
   float traceTicksPerTurn(unsigned i) const {return wheelTurnMetres_[i]*countsPerMeter_[i];}
   float traceReferenceCps(unsigned i) const {return referenceCountsPerSecond_[i];}
@@ -641,8 +642,7 @@ class MotorGroup {
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM());
         if(std::min(remaining,boundaryLeft)<=std::max(zones.brake,stopLeadM())) {
           endpoint_.begin(now,count,sign);
-          log("ENDPOINT","braking start pos=%+.3f target=%+.3f remaining=%.3f M1=%lld M2=%lld",
-              position,target,remaining,(long long)count[0],(long long)count[1]);
+          log("ENDPOINT","start x=%+.3f goal=%+.3f",position,target);
         }
       }
       if (waiting_) {
@@ -665,9 +665,7 @@ class MotorGroup {
       const uint8_t missing=endpointMissing;
       if(missing) {
         // Read both channels before classifying a final-approach timeout.
-        log("ENDPOINT","no progress mask=%u age=%lu/%lu powered=%lu/%lu ms",unsigned(missing),
-            (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now),
-            (unsigned long)endpoint_.powered(0),(unsigned long)endpoint_.powered(1));
+        log("ENDPOINT","no progress mask=%u",unsigned(missing));
         failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout");
         return;
       }
@@ -946,16 +944,22 @@ class MotorGroup {
     const float requestedCeiling = maxPwm / 100.0f;
     return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
   }
-  void logEndpoint(uint32_t now,const char* why) const {
-    const int64_t a=endpoint_.travel(0,count[0]),b=endpoint_.travel(1,count[1]);
-    const float am=float(a)*metersPerCount_[0],bm=float(b)*metersPerCount_[1];
-    log("ENDPOINT","%s target=%+.3f pos=%+.3f remaining=%+.3f",why,target,position,target-positionForTarget(target));
-    log("ENDPOINT","brake ticks M1=%lld M2=%lld travel=%+.3f/%+.3f m delta=%+.1f cm",
-        (long long)a,(long long)b,am,bm,(am-bm)*100.f);
-    log("ENDPOINT","PWM=%d/%d speed=%.2f/%.2f km/h no-progress=%lu/%lu ms",
-        applied[0],applied[1],wheelMps(0)*3.6f,wheelMps(1)*3.6f,
-        (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now));
-    log("ENDPOINT","difference is odometry; slip, stall or encoder loss not distinguished");
+  void logEndpoint(uint32_t now,const char* why) {
+    auto& r=endpointReport_;r=EndpointReport{};
+    r.valid=true;r.at=now;r.position=position;r.target=target;
+    r.remaining=target-positionForTarget(target);
+    r.fault=uint8_t(fault);r.motor=faultMotor;
+    log("ENDPOINT","result fault=%u motor=%u",unsigned(r.fault),unsigned(r.motor));
+    for(unsigned i=0;i<2;++i){
+      r.ticks[i]=endpoint_.travel(i,count[i]);r.travel[i]=float(r.ticks[i])*metersPerCount_[i];
+      r.pwm[i]=applied[i];r.speed[i]=wheelMps(i)*3.6f;
+      r.noProgress[i]=endpoint_.age(i,now);r.powered[i]=endpoint_.powered(i);
+      log("ENDPOINT","M%u ticks=%lld d=%+.3fm",i+1,(long long)r.ticks[i],r.travel[i]);
+      log("ENDPOINT","M%u pwm=%d v=%.2f km/h",i+1,r.pwm[i],r.speed[i]);
+      log("ENDPOINT","M%u noTicks=%lu on=%lu ms",i+1,(unsigned long)r.noProgress[i],(unsigned long)r.powered[i]);
+    }
+    log("ENDPOINT","delta=%+.1fcm remain=%+.3fm",(r.travel[0]-r.travel[1])*100.f,r.remaining);
+    (void)why; // STOP/MOVE stores the full result.
   }
   void failEndpoint(uint32_t now,uint8_t motor,const char* reason) {
     latch(MotorFault::TargetNotReached,motor);
@@ -1118,7 +1122,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
     diagnostics_.reset();
-    feedbackSuspectMask_=0;endpoint_.reset();
+    feedbackSuspectMask_=0;endpoint_.reset();endpointReport_=EndpointReport{};
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
       feedback_[i].reset();
@@ -1227,6 +1231,7 @@ class MotorGroup {
   uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];
   EndpointProgress endpoint_;
+  EndpointReport endpointReport_;
   uint8_t feedbackSuspectMask_=0;
   WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;
