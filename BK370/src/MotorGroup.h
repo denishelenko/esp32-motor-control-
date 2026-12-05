@@ -10,6 +10,7 @@
 #include "PositionTicks.h"
 #include "SharedPairSequence.h"
 #include "EndpointProgress.h"
+#include "PrecisionApproach.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -393,10 +394,11 @@ class MotorGroup {
   bool startProgram(uint8_t id, uint32_t now) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
     program = id;
+    programSegment_=0;
     ladderCentering_ = false;
     if (id == 2) {
-      ladderCenterM_ = (low_ + high_) * 0.5f;
-      ladderMaxRadiusM_ = min(ladderCenterM_ - low_, high_ - ladderCenterM_);
+      ladderCenterM_ = (automaticLow() + automaticHigh()) * 0.5f;
+      ladderMaxRadiusM_ = min(ladderCenterM_ - automaticLow(), automaticHigh() - ladderCenterM_);
       ladderStepM_ = 2.0f * distanceScale();
       ladderMaxLevel_ = uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
       ladderLevel_ = 0;
@@ -404,7 +406,7 @@ class MotorGroup {
       ladderNextRight_ = false;
       ladderCentering_ = fabsf(position - ladderCenterM_) > TargetToleranceM;
     }
-    const float first = id == 1 ? (positionForTarget(high_) < high_ - 0.1f ? high_ : low_) :
+    const float first = id == 1 ? (positionForTarget(automaticHigh()) < automaticHigh() - 0.1f ? automaticHigh() : automaticLow()) :
         ladderCentering_ ? ladderCenterM_ : nextTarget();
     return beginTarget(first, Mode::Program, now);
   }
@@ -688,14 +690,23 @@ class MotorGroup {
       }
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
-          const float next = program == 1 ? (target == high_ ? low_ : high_) : nextTarget();
+          const float next = program == 1 ? (target == automaticHigh() ? automaticLow() : automaticHigh()) : nextTarget();
           if (!beginTarget(next, Mode::Program, now)) stop(now, "program ended");
         }
         return;
       }
 
       if(endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
-      if (serviceFinalApproach(remaining, controlRemaining, now)) return;
+      const bool precision=precisionActive(sign);
+      const float toward=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
+      const bool boundaryBrake=precision&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
+      if(boundaryBrake&&finalPhase_==FinalPhase::Drive&&remaining>PositionSettleToleranceM) {
+        log("ENDPOINT","predictive boundary brake room=%.3f speed=%.2f",boundaryLeft,toward*3.6f);
+        failEndpoint(now,0,"target not reached: braking reserve");return;
+      }
+      const bool earlyBrake=precision&&(boundaryBrake||
+          PrecisionApproach::targetBrake(remaining,toward,PositionSettleToleranceM,stopLeadM()));
+      if (serviceFinalApproach(remaining, controlRemaining, now,earlyBrake)) return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
         return;
@@ -808,7 +819,8 @@ class MotorGroup {
         motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
     // For known target distances, reserve enough braking room before accelerating.
     if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
-    float targetMps = tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    const float startEnvelope=tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    float targetMps=startEnvelope;
     float distanceLeft = positioning ? remaining : INFINITY;
     if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
     if (isfinite(distanceLeft)) {
@@ -823,14 +835,19 @@ class MotorGroup {
       const float feasible=std::sqrt(2.f*(tuning.decelDkmh/36.f)*std::max(0.f,distanceLeft-stopLeadM()));
       targetMps=std::max(targetMps,std::min({speedCapMps,presetKmh(speed)/3.6f,FinalCreepMps,feasible}));
     }
+    // Avoid creeping below a sustainable speed outside the final stop band.
+    if(precisionActive(sign))
+      targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,PositionSettleToleranceM));
     return targetMps;
   }
   bool driveBalancedWheels(int sign,float targetMps,bool creeping,float updateSeconds,
                            uint32_t now,float& progressDifference,float speedCapMps,bool stopping=false) {
+    const bool precision=!stopping&&precisionActive(sign);
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
+    const float filterSeconds=precision?.04f:.12f;
     if(controlSeconds>0)for(unsigned i=0;i<2;++i)
-      sharedFilteredMps_[i]+=controlSeconds/(.12f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
+      sharedFilteredMps_[i]+=controlSeconds/(filterSeconds+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
     const float measured[2]={sharedFilteredMps_[0],sharedFilteredMps_[1]};
     const float rawMax=std::max(fabsf(wheelMps(0)),fabsf(wheelMps(1)));
     const float filteredMax=std::max(fabsf(measured[0]),fabsf(measured[1]));
@@ -936,9 +953,18 @@ class MotorGroup {
         reachable=EndpointSpeedBalance::limitedTarget(reachable,sign*measured[1-i]);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
+      // Raw feedback catches a release from static friction before the filter.
+      if(precision&&PrecisionApproach::overspeed(sign*wheelMps(i),fabsf(effectiveTargetKmh_[i])/3.6f)) {
+        if(applied[i])log("ENDPOINT","M%u raw overspeed %.2f km/h; PWM cut",i+1,sign*wheelMps(i)*3.6f);
+        integral_[i]=0;
+        write(i,0,now);
+        if(faulted()){stop(now,"motor PWM error");return false;}
+        continue;
+      }
       const float oldIntegral=integral_[i];
+      const float integralSeconds=precision?PrecisionApproach::integralSample(controlSeconds,endpoint_.age(i,now)):controlSeconds;
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
-          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,pairCorridor_?2.0f:slowShared?.6f:1.2f);
+          correction,integralSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,precision?3.f:pairCorridor_?2.0f:slowShared?.6f:1.2f);
       if(capScale<1.f)integral_[i]=std::min(integral_[i],oldIntegral);
       const bool assist=endpoint_.active()&&ordinaryPositionCommand()&&!stopping&&
           endpoint_.age(i,now)>=EndpointProgress::WarnMs&&reachable>.025f&&
@@ -946,7 +972,8 @@ class MotorGroup {
           (!oneSuspect||i==suspected)&&
           sign*(target-positionForTarget(target))>stopLeadM()+.01f&&
           (sign>0?high_-rightCentreEstimate():leftCentreEstimate()-low_)>stopLeadM()+.01f;
-      if(assist) duty=EndpointProgress::assist(duty,previousDuty[i],ceiling,updateSeconds,true);
+      if(assist) duty=precision?PrecisionApproach::recoveryDuty(duty,previousDuty[i],ceiling,updateSeconds):
+          EndpointProgress::assist(duty,previousDuty[i],ceiling,updateSeconds,true);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
@@ -974,15 +1001,24 @@ class MotorGroup {
         log("BALANCE", "travel difference=%+.1f cm from reference", progressDifference * 100.0f);
     }
   }
+  bool independentPrecision() const { return !side_&&!runtimeShared_&&!pairCorridor_; }
+  float automaticLow() const { return low_+(independentPrecision()?PrecisionApproach::reserve(low_,high_):0.f); }
+  float automaticHigh() const { return high_-(independentPrecision()?PrecisionApproach::reserve(low_,high_):0.f); }
+  bool lowGoal(float metres) const { return metres==low_||metres==automaticLow(); }
+  bool highGoal(float metres) const { return metres==high_||metres==automaticHigh(); }
+  bool precisionActive(int sign) const {
+    return independentPrecision()&&ordinaryPositionCommand()&&endpoint_.active()&&!waiting_&&
+        finalPhase_==FinalPhase::Drive&&sign*(target-positionForTarget(target))<=PrecisionApproach::ZoneM;
+  }
   float positionForTarget(float metres) const {
-    if (metres == low_) return runtimeShared_?leftCentreEstimate():wheelPosition(false)+HalfWheelbaseM;
-    if (metres == high_) return runtimeShared_?rightCentreEstimate():wheelPosition(true)-HalfWheelbaseM;
+    if (lowGoal(metres)) return runtimeShared_?leftCentreEstimate():wheelPosition(false)+HalfWheelbaseM;
+    if (highGoal(metres)) return runtimeShared_?rightCentreEstimate():wheelPosition(true)-HalfWheelbaseM;
     return position;
   }
   bool ordinaryPositionCommand() const { return mode == Mode::Target || mode == Mode::Program; }
   PositionTickError targetTickError(int sign) const {
-    int axle = target == low_ ? (Motor1OnRight ? 1 : 0) :
-               target == high_ ? (Motor1OnRight ? 0 : 1) : -1;
+    int axle = lowGoal(target) ? (Motor1OnRight ? 1 : 0) :
+               highGoal(target) ? (Motor1OnRight ? 0 : 1) : -1;
     if(runtimeShared_&&axle>=0) {
       const float a=float(count[0]-origin_[0])*metersPerCount_[0];
       const float b=float(count[1]-origin_[1])*metersPerCount_[1];
@@ -1025,13 +1061,13 @@ class MotorGroup {
     stop(now,reason);
   }
   enum class FinalPhase : uint8_t { Drive, Brake, Creep };
-  bool serviceFinalApproach(float remaining, float controlRemaining, uint32_t now) {
+  bool serviceFinalApproach(float remaining, float controlRemaining, uint32_t now,bool earlyBrake=false) {
     const bool ordinary = ordinaryPositionCommand();
     const bool quietNearTarget = ordinary && remaining >= 0 &&
         remaining <= PositionSettleToleranceM && now - started_ >= 100U &&
         now - lastEncoderChange_ >= 100U &&
         fabsf(wheelMps(0)) <= .02f && fabsf(wheelMps(1)) <= .02f;
-    if (finalPhase_ == FinalPhase::Drive && controlRemaining > stopLeadM() && !quietNearTarget) return false;
+    if (finalPhase_ == FinalPhase::Drive && controlRemaining > stopLeadM() && !quietNearTarget && !earlyBrake) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
     if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
       if(ordinary)failEndpoint(now,0,"target not reached: braking timeout");
@@ -1073,10 +1109,13 @@ class MotorGroup {
       log("ENCODER", "shared cable survey complete at %.3f m", position);
     }
     if (ordinary) {
-      // Do not advance a program after an overshoot or an excessive short stop.
-      if (remaining < -PositionNumericToleranceM || remaining > tolerance || mode == Mode::Target) {
+      // Only reserved program endpoints accept the same tolerance on either side.
+      const bool reservedEnd=mode==Mode::Program&&independentPrecision()&&
+          (target==automaticLow()||target==automaticHigh());
+      const float overshootTolerance=reservedEnd?tolerance:PositionNumericToleranceM;
+      if (remaining < -overshootTolerance || remaining > tolerance || mode == Mode::Target) {
         if(remaining>tolerance)failEndpoint(now,0,"target not reached: stopped short");
-        else stop(now, remaining < -PositionNumericToleranceM ? "target overshot" : "at target, wheels stopped");
+        else stop(now, remaining < -overshootTolerance ? "target overshot" : "at target, wheels stopped");
         return true;
       }
     } else {
@@ -1115,8 +1154,8 @@ class MotorGroup {
     if(centered && calibrated()) log("SYNC", "ref gap after quiet=%+.1f cm",referenceLead()*100.f);
     log("POSITION", "target=%.3f m measured=%.3f m error=%+.1f cm travel=%+.3f m",
         commanded, position, direction * (position - commanded) * 100.0f, position - origin);
-    if (commanded == low_ || commanded == high_) {
-      const bool right = commanded == high_;
+    if (lowGoal(commanded) || highGoal(commanded)) {
+      const bool right = highGoal(commanded);
       const float axleTarget = commanded + (right ? HalfWheelbaseM : -HalfWheelbaseM);
       const float axlePosition = wheelPosition(right);
       log("AXLE", "%s target=%+.3f m measured=%+.3f m error=%+.1f cm",
@@ -1195,6 +1234,11 @@ class MotorGroup {
         !isfinite(metres) || metres < low_ - RailCommandToleranceM || metres > high_ + RailCommandToleranceM) return false;
     if (metres <= low_ + RailCommandToleranceM) metres = low_;
     else if (metres >= high_ - RailCommandToleranceM) metres = high_;
+    if(independentPrecision()&&(m==Mode::Target||m==Mode::Program)) {
+      const float safe=std::clamp(metres,automaticLow(),automaticHigh());
+      if(safe!=metres)log("MOVE","edge reserve: requested=%+.3f goal=%+.3f",metres,safe);
+      metres=safe;
+    }
     const float current = positionForTarget(metres);
     if (fabsf(metres - current) <= (m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
       stop(now, "already at target");
@@ -1204,6 +1248,7 @@ class MotorGroup {
     segmentStartM_ = position;
     segmentLength_ = fabsf(metres - current);
     target = metres;
+    if(m==Mode::Program)log("MOVE","program=%u segment=%lu",unsigned(program),(unsigned long)++programSegment_);
     log("MOVE", "START %s from=%+.3f m target=%+.3f m distance=%.3f m",
         directionName(), segmentStartM_, target, segmentLength_);
     if (m == Mode::Target || m == Mode::Program) {
@@ -1215,7 +1260,7 @@ class MotorGroup {
     return true;
   }
   float nextTarget() {
-    if (program != 2) return nextProgramTarget(program, position, low_, high_, distanceScale());
+    if (program != 2) return nextProgramTarget(program, position, automaticLow(), automaticHigh(), distanceScale());
     if (ladderCentering_) ladderCentering_ = false;
     const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
     const float mark = ladderCenterM_ + (ladderNextRight_ ? radius : -radius);
@@ -1307,6 +1352,7 @@ class MotorGroup {
   bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
+  uint32_t programSegment_=0;
   uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;
   uint32_t lastPowered_ = 0, lastUpdate_ = 0, waitAt_ = 0, telemetryAt_ = 0;
   uint32_t sampledAt_ = 0;
