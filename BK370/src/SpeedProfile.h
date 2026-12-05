@@ -55,6 +55,15 @@ inline uint32_t segmentTimeoutMs(float length,float requestedMps) {
   const float seconds=10.f+2.f*std::max(0.f,length)/std::max(.10f,requestedMps);
   return uint32_t(std::clamp(seconds*1000.f,30000.f,180000.f));
 }
+// Manual jog: time-based startup, independent of automatic distance settings.
+inline float jogStart(float cruise,uint32_t elapsedMs) {
+  constexpr float startMps=2.5f/3.6f, accelMps2=1.75f;
+  constexpr uint32_t rampMs=200;
+  cruise=std::max(0.f,cruise);
+  const float initial=std::min(startMps,cruise);
+  if (elapsedMs<=rampMs) return initial*float(elapsedMs)/float(rampMs);
+  return std::min(cruise,initial+accelMps2*float(elapsedMs-rampMs)/1000.f);
+}
 inline float tunedStart(float cruise,float start,float travelled,float seconds,const MotionZones& z,const MotionTuning& t) {
   start=std::min(start,cruise);
   const float ramp=t.startDs/10.f;
