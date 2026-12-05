@@ -38,7 +38,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3717; // Both nodes must use matching firmware.
+constexpr uint32_t RadioMagic = 0x424b3718; // Both nodes must use matching firmware.
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI

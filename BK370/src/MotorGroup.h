@@ -633,6 +633,7 @@ class MotorGroup {
                           sign * (target - (positionKnown ? positionForTarget(target) : position))};
     const float remaining = float(error.actualM);
     const float controlRemaining = float(error.controlM);
+    uint8_t endpointMissing=0;
     if (positioning) {
       if (!waiting_ && positionKnown && ordinaryPositionCommand() && !endpoint_.active()) {
         const float request=std::min(presetKmh(speed)/3.6f,std::min(speedCapMps,trackingCapMps));
@@ -652,6 +653,7 @@ class MotorGroup {
         return;
       }
 
+      if(endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
       if (serviceFinalApproach(remaining, controlRemaining, now)) return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
@@ -660,11 +662,12 @@ class MotorGroup {
     }
     const bool creeping = finalPhase_ == FinalPhase::Creep;
     if(endpoint_.active() && ordinaryPositionCommand()) {
-      const uint8_t missing=endpoint_.sample(now,count);
+      const uint8_t missing=endpointMissing;
       if(missing) {
         // Read both channels before classifying a final-approach timeout.
-        log("ENDPOINT","no progress mask=%u age M1/M2=%lu/%lu ms",unsigned(missing),
-            (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now));
+        log("ENDPOINT","no progress mask=%u age=%lu/%lu powered=%lu/%lu ms",unsigned(missing),
+            (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now),
+            (unsigned long)endpoint_.powered(0),(unsigned long)endpoint_.powered(1));
         failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout");
         return;
       }
@@ -888,7 +891,8 @@ class MotorGroup {
           endpoint_.age(i,now)>=EndpointProgress::WarnMs&&reachable>.025f&&
           fabsf(wheelMps(i))<.02f&&fabsf(measured[i])<.025f&&capScale>=.999f&&
           (!oneSuspect||i==suspected)&&
-          fabsf(target-positionForTarget(target))>stopLeadM()+.01f;
+          sign*(target-positionForTarget(target))>stopLeadM()+.01f&&
+          (sign>0?high_-rightCentreEstimate():leftCentreEstimate()-low_)>stopLeadM()+.01f;
       if(assist) duty=EndpointProgress::assist(duty,previousDuty[i],ceiling,updateSeconds,true);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
