@@ -1,4 +1,5 @@
 #include "../src/SharedPairSequence.h"
+#include "../src/WheelBalance.h"
 #include <cassert>
 #include <iostream>
 using namespace bk370;
@@ -53,6 +54,17 @@ int main(){
  assert(pairDirectionalCap(0,1,.75f,0)<PairTestMaxMps);
  assert(pairDirectionalCap(1,1,.75f,0)==PairTestMaxMps);
  assert(pairDirectionalCap(0,1,.3f,0)==0);
+ assert(pairTrackingCap(PairPhase::Pass,0,5,8,-1,-1,1)<1);
+ assert(pairTrackingCap(PairPhase::Pass,1,5,8,-1,-1,1)==1);
+ assert(pairTrackingCap(PairPhase::StageRight,0,0,1,1,1,1)<1);
+ assert(pairTrackingCap(PairPhase::Pass,0,5,8,-1,-1,0)==0);
+ assert(pairWheelTargetCap(.005f)==1.f);
+ assert(pairWheelTargetCap(.025f)<1.f);
+ assert(pairWheelTargetCap(-.04f)<=.25001f);
+ assert(pairWheelTargetCap(.05f)==0.f);
+ assert(leadingDutyCeiling(-.04f,1,.20f,.01f,.8f)<.08f);
+ assert(leadingDutyCeiling(-.04f,0,.20f,.01f,.8f)==.8f);
+ assert(leadingDutyCeiling(.02f,0,.20f,.01f,.8f)<.21f);
  assert(!(PairGeometry{4,.283161f}).valid());
  const PairGeometry g{16,.283161f};PairObservation arm[2]={{-1,true,true,false,false},{1,true,true,false,true}};
  assert(!pairStepComplete(pairStep(PairPhase::Arm,g),arm));

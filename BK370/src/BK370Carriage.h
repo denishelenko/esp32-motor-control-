@@ -38,7 +38,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3716; // Both nodes must use matching firmware.
+constexpr uint32_t RadioMagic = 0x424b3717; // Both nodes must use matching firmware.
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
@@ -267,7 +267,7 @@ class Firmware {
           (!runtimeShared_ || (pairPermit_ && now-radioAt_<=SharedFreshMs));
       if constexpr (MixedGan) local_.tick(now,permit);
       else local_.tick(now,permit,runtimeShared_?remotePairCap_:INFINITY,
-          runtimeShared_ && online && remoteArmed_);
+          runtimeShared_ && online && remoteArmed_,runtimeShared_?remotePairTrackingCap_:INFINITY);
       recordSharedDiagnostics(now);
       if constexpr(!MixedGan) {
         if(now-pwmAt_>=100 || !pwmHistory_.end()) {pwmAt_=now;recordPwm(1,local_.status(now),now);}
@@ -336,7 +336,8 @@ class Firmware {
       const bool permit = (!SharedCable || Role == 0 || (online && remoteHandshake_ && remoteState_.powered)) &&
           (!(runtimeShared_ || remoteRuntimeShared_) || (runtimeSafe && (!calJogNode_ || calJogNode_==1)));
       if constexpr (MixedGan) local_.tick(now,permit);
-      else local_.tick(now,permit,runtimeShared_?sharedMotionCap(0,now):INFINITY,runtimeShared_);
+      else local_.tick(now,permit,runtimeShared_?sharedMotionCap(0,now):INFINITY,runtimeShared_,
+          runtimeShared_?sharedTrackingCap(0,now):INFINITY);
       if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) servicePair(now);
       serviceSharedTrace(now);
       if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
@@ -768,6 +769,8 @@ class Firmware {
           (!calJogSettling_ && (calJogNode_ ? calJogNode_==2 && sharedJogPermit(now,2,calJogDir_,true) : runtimePairHealthy(now))));
     if constexpr (!MixedGan) {
       p.status.maxMps=sharedMotionCap(1,now);
+      // Command packets reuse target for the soft tracking cap in m/s.
+      p.status.target=sharedTrackingCap(1,now);
       // Command packets use this spare flag to allow stationary remote HTTP.
       p.status.ready=sharedHttpSafe(now) && pending_.op==Op::Idle;
     }
@@ -827,6 +830,7 @@ class Firmware {
         pairPermit_ = p.pairPermit;
         remoteHttpSafe_=p.status.ready;
         remotePairCap_=std::isfinite(p.status.maxMps)?std::clamp(p.status.maxMps,0.f,SharedMaxKmh/3.6f):0.f;
+        remotePairTrackingCap_=std::isfinite(p.status.target)?std::clamp(p.status.target,0.f,remotePairCap_):0.f;
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
         if (p.sequence == appliedSeq_) continue;
         appliedSeq_ = p.sequence;
@@ -1388,8 +1392,8 @@ class Firmware {
         if(!transition&&local_.pairCorridor()!=remotePairCorridor_)return "CORRIDOR_MISMATCH";
         const float base=WheelbaseMm/1000.f;
         if(!std::isfinite(own.position)||!std::isfinite(remoteState_.position)||
-            fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>.05f||
-            fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>.05f)return "WHEEL_GEOMETRY";
+            fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base)>PairWheelFaultM||
+            fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base)>PairWheelFaultM)return "WHEEL_GEOMETRY";
         if(alignment) {
           const PairGeometry g{local_.trackLength(),base};
           if(!g.valid()||g.outer()<g.alignPosition()+.10f||
@@ -1500,11 +1504,28 @@ class Firmware {
     }
     // Preserve the closing envelope during the final approach as well.
     const int closingDirection=direction[i]?direction[i]:(i==0?1:-1);
-    float result=pairDirectionalCap(i,closingDirection,gap,other);
-    if((pairPhase_==PairPhase::StageRight||pairPhase_==PairPhase::Pass)&&
-        direction[0]!=0&&direction[0]==direction[1])
-      result=std::min(result,pairFollowCap(i,x[1]-x[0],direction[0]));
-    return result;
+    return pairDirectionalCap(i,closingDirection,gap,other);
+  }
+  float sharedTrackingCap(unsigned i,uint32_t now) const {
+    const float hard=sharedMotionCap(i,now);
+    if constexpr(MixedGan||Role!=1)return hard;
+    if(!pairCorridorActive()||!pairActive(pairPhase_)||hard<=0)return hard;
+    const auto own=local_.status(now);
+    const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+    const auto step=pairStep(pairPhase_,g,alignLeftOut_);
+    const float x[2]={own.position,remoteState_.position};
+    int direction[2]={0,0};
+    for(unsigned n=0;n<2;++n)if(step.action[n]==PairAction::Move) {
+      const float error=step.target[n]-x[n];
+      if(!std::isfinite(error))return 0.f;
+      direction[n]=error>PairSettleM?1:error<-PairSettleM?-1:0;
+    }
+    const float track=pairTrackingCap(pairPhase_,i,x[0],x[1],direction[0],direction[1],hard);
+    // When either carriage loses wheel agreement, slow both before the hard interlock.
+    const float base=WheelbaseMm/1000.f;
+    const float error=std::max(fabsf(own.wheelPosition[1]-own.wheelPosition[0]-base),
+                                fabsf(remoteState_.wheelPosition[1]-remoteState_.wheelPosition[0]-base));
+    return std::min(track,pairWheelTargetCap(error));
   }
   const char* pairStartBlock(uint32_t now) const {
     if constexpr (Role==1 && !MixedGan && !SharedCable && UseIna226) {
@@ -2437,7 +2458,7 @@ class Firmware {
   uint32_t pairAt_=0,pairAckAt_=0;
   float pairLeadOrigin_=0;
   bool pairFollowerIssued_=false;
-  float remotePairCap_=0.f;
+  float remotePairCap_=0.f, remotePairTrackingCap_=0.f;
   SharedRunTrace* sharedTrace_=nullptr;
   SharedRunTrace* faultTrace_=nullptr;
   SharedRunTrace* spareTrace_=nullptr;

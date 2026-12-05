@@ -11,6 +11,7 @@ constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=1.f, PairFollowM=2.f, PairGoalM=1.f;
 constexpr float SharedAlignMarginM=.08f;
 constexpr float PairTestMaxMps=1.00f, PairSettleM=.03f;
+constexpr float PairWheelFaultM=.05f, PairWheelWarnM=.015f, PairWheelSlowM=.035f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
 
@@ -63,6 +64,18 @@ struct PairStep { PairAction action[2]{}; float target[2]{}; PairPhase next=Pair
 inline bool pairActive(PairPhase p) {return p!=PairPhase::Idle&&p!=PairPhase::Done&&p!=PairPhase::Fault;}
 inline bool pairFollowerStart(float origin,float x,float gap) {
   return std::isfinite(origin)&&std::isfinite(x)&&std::isfinite(gap)&&origin-x>=PairLeadM && gap>=PairFollowM-.10f;
+}
+// Tracking is a setpoint limit, never an instantaneous PWM cutoff.
+inline float pairTrackingCap(PairPhase phase,unsigned i,float x1,float x2,int dir1,int dir2,float hardCap) {
+  if(!std::isfinite(hardCap)||hardCap<=0||!std::isfinite(x1)||!std::isfinite(x2))return 0.f;
+  if((phase==PairPhase::StageRight||phase==PairPhase::Pass)&&dir1!=0&&dir1==dir2)
+    return std::min(hardCap,pairFollowCap(i,x2-x1,dir1));
+  return hardCap;
+}
+inline float pairWheelTargetCap(float error) {
+  if(!std::isfinite(error)||std::fabs(error)>=PairWheelFaultM)return 0.f;
+  const float fraction=std::clamp((std::fabs(error)-PairWheelWarnM)/(PairWheelSlowM-PairWheelWarnM),0.f,1.f);
+  return PairTestMaxMps-(PairTestMaxMps-.25f)*fraction;
 }
 inline bool pairAligning(PairPhase p) {
   return p>=PairPhase::AlignArm && p<=PairPhase::AlignDisarm;

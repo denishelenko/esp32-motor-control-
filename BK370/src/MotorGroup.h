@@ -460,7 +460,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; effectiveTargetKmh_[i]=0; write(i, 0, now); }
   }
-  void tick(uint32_t now, bool permit, float speedCapMps = INFINITY) {
+  void tick(uint32_t now, bool permit, float speedCapMps = INFINITY,float trackingCapMps=INFINITY) {
     permitted_ = permit;
     if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
     if (pairCorridor_) speedCapMps=min(speedCapMps,PairTestMaxMps);
@@ -632,7 +632,7 @@ class MotorGroup {
     if (now - lastUpdate_ < 20) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
-    const float targetMps=computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,speedCapMps);
+    const float targetMps=computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,std::min(speedCapMps,trackingCapMps));
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     float progressDifference=0;
     if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference,speedCapMps)) return;
@@ -690,6 +690,11 @@ class MotorGroup {
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
     if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
+    // Short pair corrections may have no feasible cruise zone.
+    if(pairCorridor_ && positioning && segmentLength_<=.15f) {
+      const float distance=std::min(remaining,boundaryLeft);
+      return std::min({limitMps,.10f,std::sqrt(2.f*PairBrakeMps2*std::max(0.f,distance-stopLeadM()))});
+    }
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
@@ -715,20 +720,21 @@ class MotorGroup {
     const float controlSeconds = speedSampleSeconds_;
     speedSampleSeconds_ = 0;
     const bool slowShared=std::isfinite(speedCapMps) && speedCapMps<=.60f;
-    if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.65f);
+    if(pairCorridor_)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.72f);
+    else if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.65f);
     // Keep tracking headroom below a moving collision-speed envelope.
     else if(runtimeShared_&&std::isfinite(speedCapMps)&&
             speedCapMps<SharedMaxKmh/3.6f)
       targetMps=std::min(targetMps,speedCapMps*.78f);
     // Ramp increases continuously, including held jog commands.
-    const float acceleration=slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
+    const float acceleration=pairCorridor_?.45f:slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     if(controlSeconds>0)for(unsigned i=0;i<2;++i)
       sharedFilteredMps_[i]+=controlSeconds/(.12f+controlSeconds)*(wheelMps(i)-sharedFilteredMps_[i]);
     const float measured[2]={sharedFilteredMps_[0],sharedFilteredMps_[1]};
-    const float trimFraction=slowShared?.50f:.25f;
+    const float trimFraction=pairCorridor_||slowShared?.50f:.25f;
     progressDifference = 0;
     if (!centered && calibrated()) progressDifference = segmentLead(sign);
     if (centered && calibrated()) {
@@ -736,9 +742,18 @@ class MotorGroup {
       const float second = float(count[1] - origin_[1]) * metersPerCount_[1];
       progressDifference = sign * (first - second);
     }
+    if(pairCorridor_) {
+      if(!std::isfinite(progressDifference)||fabsf(progressDifference)>=PairWheelFaultM) {
+        latch(MotorFault::WheelMismatch);
+        stop(now,"pair wheel geometry");return false;
+      }
+      targetMps=std::min(targetMps,pairWheelTargetCap(progressDifference));
+      rampedTargetMps_=std::min(rampedTargetMps_,targetMps);
+      targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
+    }
     if (controlSeconds > 0) {
       wheelBalance_.updateLinear(sign*measured[0],sign*measured[1],controlSeconds,
-                                  tuning.balancePct/100.f,progressDifference,WheelBalance::PositionDeadbandM,slowShared?4.f:2.f);
+                                  tuning.balancePct/100.f,progressDifference,WheelBalance::PositionDeadbandM,pairCorridor_?6.f:slowShared?4.f:2.f);
       if (creeping) wheelBalance_.resetSaturation();
       else wheelBalance_.updateSaturation(sign*wheelMps(0),sign*wheelMps(1),
           fabsf(applied[0])/1023.f,fabsf(applied[1])/1023.f,
@@ -753,6 +768,7 @@ class MotorGroup {
     const bool hardCap=std::isfinite(speedCapMps)&&(speedCapMps<=0 || rawMax>=speedCapMps);
     const float capScale=std::isfinite(speedCapMps)&&speedCapMps>0 ?
       std::clamp((speedCapMps-filteredMax)/(speedCapMps*.20f),0.f,1.f):1.f;
+    const float previousDuty[2]={fabsf(applied[0])/1023.f,fabsf(applied[1])/1023.f};
     for (unsigned i = 0; i < 2; ++i) {
       if(hardCap||capScale<=0.f) {
         if(speedCapMps<=0)integral_[i]=0;
@@ -764,13 +780,15 @@ class MotorGroup {
       }
       const float correction=wheelBalance_.controlTrim(i);
       // Do not reduce available torque just because the speed setpoint is low.
-      const float ceiling = pwmCeiling(i)*capScale;
+      float ceiling = pwmCeiling(i)*capScale;
+      if(pairCorridor_)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
+          DriverDutyRisePerSecond*updateSeconds,ceiling);
       const float reachable=wheelBalance_.reachableTarget(i,targetMps);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       const float oldIntegral=integral_[i];
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
-          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,slowShared?.6f:1.2f);
+          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,pairCorridor_?2.0f:slowShared?.6f:1.2f);
       if(capScale<1.f)integral_[i]=std::min(integral_[i],oldIntegral);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.

@@ -178,7 +178,7 @@ class Carriage {
   bool pairCorridor() const {return motors.pairCorridor();}
   bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
   bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
-  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false) {
+  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false,float trackingCapMps=INFINITY) {
     traceServoBeforeStop_ = servo.enabled;
     traceLinkOk_=linkOk;
     if constexpr (UseIna226) battery.tick(now);
@@ -199,7 +199,7 @@ class Carriage {
             !linkOk ? "radio/shared interlock" : "INA226/power interlock");
       }
     }
-    motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY));
+    motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY),trackingCapMps);
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
     servo.tick(now);

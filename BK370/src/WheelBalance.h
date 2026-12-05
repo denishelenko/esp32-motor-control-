@@ -4,6 +4,15 @@
 
 namespace bk370 {
 
+// Limit the leading wheel even when both PI outputs are slew-limited.
+inline float leadingDutyCeiling(float signedLead,unsigned motor,float otherDuty,float rise,float ceiling) {
+  if(!std::isfinite(signedLead)||!std::isfinite(otherDuty)||!std::isfinite(rise))return 0.f;
+  const float lead=motor==0?signedLead:-signedLead;
+  if(lead<=.010f)return ceiling;
+  const float blend=std::clamp((lead-.010f)/.030f,0.f,1.f);
+  const float ratio=1.f-.65f*blend;
+  return std::min(ceiling,std::max(0.f,otherDuty+rise)*ratio);
+}
 class WheelBalance {
  public:
   static constexpr float PositionDeadbandM = .002f;
