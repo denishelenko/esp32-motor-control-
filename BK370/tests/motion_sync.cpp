@@ -63,12 +63,22 @@ int main(){
  prepare();MotorGroup mismatch;center(mismatch);encoderCount[0]=1100;assert(!mismatch.jog(Direction::Right,351));assert(mismatch.fault==MotorFault::WheelMismatch);pins(0);
  std::cout<<"PASS fresh encoder mismatch rejected before any motor power\n";
  MotorFeedbackCheck f;int64_t progress=99;
- f.update(0,0,0);assert(!f.sample(0,2000,progress));
- f.update(100,0,2000);assert(!f.sample(0,2999,progress));f.update(120,0,2800);assert(f.sample(0,3000,progress)&&progress==0);
- f.update(0,0,3001);assert(!f.sample(0,9000,progress));f.update(-100,0,9000);assert(!f.sample(-1,9999,progress));assert(f.sample(-1,10000,progress)&&progress==1);assert(f.sample(1,10500,progress)&&progress==-2);
- f.update(100,1,10501);assert(!f.sample(1,11500,progress));assert(f.sample(2,11501,progress)&&progress==1);
- f.update(0,2,UINT32_MAX-100);f.update(100,2,UINT32_MAX-100);assert(f.sample(3,899,progress)&&progress==1);
- std::cout<<"PASS actual feedback timer: zero duty disarms, net progress, reversal, rollover\n";
+ f.update(1,0,100);assert(!f.sample(0,1100,progress));
+ f.update(80,0,1100);assert(!f.sample(0,1699,progress));
+ assert(f.sample(0,1700,progress)&&progress==0);
+ f.reset();f.update(100,0,2000);assert(!f.sample(0,2899,progress));assert(f.sample(0,2900,progress)&&progress==0);
+ f.reset();f.update(100,0,3000);assert(!f.sample(2,3100,progress));assert(f.motionSeen());
+ f.update(0,2,3300);assert(!f.sample(2,3400,progress));f.update(100,2,3400);
+ assert(!f.sample(2,3699,progress));assert(f.sample(2,3700,progress)&&progress==0);
+ f.reset();f.update(-100,0,4000);assert(!f.sample(1,4040,progress));assert(!f.sample(4,4080,progress));
+ assert(!f.sample(4,4159,progress));assert(f.sample(4,4160,progress)&&progress<0);
+ f.reset();f.update(100,0,UINT32_MAX-100);assert(!f.sample(0,798,progress));assert(f.sample(0,799,progress)&&progress==0);
+ SpeedCapGuard cap;assert(cap.update(.70f,.70f,1.f,.02f)==1.f);
+ assert(cap.update(1.f,.90f,1.f,.02f)==0.f&&cap.held());
+ assert(cap.update(.90f,.85f,1.f,.02f)==0.f);
+ assert(cap.update(.79f,.84f,1.f,.02f)>0.f&&!cap.held()&&cap.targetScale()<.65f);
+ assert(cap.update(.1f,.1f,0.f,.02f)==0.f);
+ std::cout<<"PASS feedback supervision, short PWM interruptions, reversal, rollover and cap hysteresis\n";
  for(auto &cfg:Carriage2Motors)for(int command:{-123,0,123}){
   std::vector<std::pair<int,int>> writes;
   assert(writeDirectionalPwm(cfg,command,[&](int pin,int duty){writes.emplace_back(pin,duty);return true;}));

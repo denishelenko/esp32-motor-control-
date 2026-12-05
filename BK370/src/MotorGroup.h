@@ -464,7 +464,9 @@ class MotorGroup {
     reversalWaiting_ = false;
     diagnostics_.reset();
     finalPhase_ = FinalPhase::Drive;
-    for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; effectiveTargetKmh_[i]=0; write(i, 0, now); }
+    for (unsigned i = 0; i < 2; ++i) {
+      integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
+    }
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY,float trackingCapMps=INFINITY) {
     permitted_ = permit;
@@ -630,6 +632,8 @@ class MotorGroup {
         const auto &cfg = settings_[i];
         const int physical = cfg.reverseMotor ? -applied[i] : applied[i];
         log("FAULT", "M%u dir=%d ticks=%lld PWM=%d", i + 1, sign, (long long)progress, applied[i]);
+        log("FEEDBACK","M%u powered=%lu ms loaded=%lu ms motionSeen=%d",
+            i+1,(unsigned long)feedback_[i].poweredMs(),(unsigned long)feedback_[i].loadedMs(),feedback_[i].motionSeen());
         log("FAULT", "goal=%.2f M1=%.2f M2=%.2f PWM=%d/%d",fabsf(targetCentiKmh)/100.f,fabsf(wheelMps(0))*3.6f,fabsf(wheelMps(1))*3.6f,applied[0],applied[1]);
         if (progress==0 && sign*wheelMps(1-i)>.05f)
           log("SLIP", "M%u stall M%u moves %s%s; load/slip/encoder?",i+1,2-i,directionName(),nearEdge?" edge":"");
@@ -676,10 +680,10 @@ class MotorGroup {
       testBrakeAt_ = now;
       return;
     }
-    int64_t feedbackProgress;
+    int64_t feedbackProgress=0;
     const int64_t signedTravel = testSign_ * (count[i] - testLegStart_);
     if (signedTravel < -6 || (feedback_[i].sample(count[i], now, feedbackProgress) && feedbackProgress <= 0)) {
-      latch(signedTravel < 0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
+      latch(signedTravel < -6 || feedbackProgress<0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
       stop(now, "wheel test encoder feedback");
       return;
     }
@@ -747,6 +751,7 @@ class MotorGroup {
             speedCapMps<SharedMaxKmh/3.6f)
       targetMps=std::min(targetMps,speedCapMps*.78f);
     targetMps*=speedCapGuard_.targetScale();
+    if(speedCapGuard_.held())rampedTargetMps_=0;
     // Ramp increases continuously, including held jog commands.
     const float acceleration=pairCorridor_?.45f:slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);
@@ -765,8 +770,12 @@ class MotorGroup {
         latch(MotorFault::WheelMismatch);
         stop(now,"pair wheel geometry");return false;
       }
-      if(pairCorridor_||fabsf(progressDifference)>=PairWheelWarnM)
-        targetMps=std::min(targetMps,pairWheelTargetCap(progressDifference));
+      if(pairCorridor_)targetMps=std::min(targetMps,pairWheelTargetCap(progressDifference));
+      else {
+        const float blend=std::clamp((fabsf(progressDifference)-PairWheelWarnM)/
+            (PairWheelSlowM-PairWheelWarnM),0.f,1.f);
+        targetMps+=(std::min(targetMps,.25f)-targetMps)*blend;
+      }
       rampedTargetMps_=std::min(rampedTargetMps_,targetMps);
       targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
     }
@@ -957,10 +966,14 @@ class MotorGroup {
     int64_t current[2];
     for (unsigned i = 0; i < 2; ++i) {
       if (!encoder_[i].read(current[i])) {
-        encodersReady = false;
-        lastEncoderChange_ = now;
-        latch(MotorFault::EncoderRead, i + 1);
-        return false;
+        // Retry the hardware read once, without sleeping or inventing counts.
+        if(!encoder_[i].read(current[i])) {
+          encodersReady=false;lastEncoderChange_=now;
+          latch(MotorFault::EncoderRead,i+1);return false;
+        }
+        if(!encoderRetryAt_[i]||now-encoderRetryAt_[i]>=1000U) {
+          encoderRetryAt_[i]=now;log("ENCODER","M%u PCNT read recovered on retry",i+1);
+        }
       }
     }
     if (!encodersReady || count[0] != current[0] || count[1] != current[1]) lastEncoderChange_ = now;
@@ -1008,6 +1021,7 @@ class MotorGroup {
     diagnostics_.reset();
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
+      feedback_[i].reset();
     }
     return true;
   }
@@ -1110,6 +1124,7 @@ class MotorGroup {
   const MotorSettings *settings_ = Motors;
   float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
   Encoder encoder_[2];
+  uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];
   WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;
