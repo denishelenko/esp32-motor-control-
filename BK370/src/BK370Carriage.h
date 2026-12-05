@@ -1489,10 +1489,21 @@ class Firmware {
     const float gap=remoteState_.wheelPosition[0]-own.wheelPosition[1];
     const float other=i==0?-std::min(remoteState_.wheelMps[0],remoteState_.wheelMps[1]):
         std::max(own.wheelMps[0],own.wheelMps[1]);
-    const float cap=pairClosingCap(gap-pairMinAxleGap()-pairStopDistance(other));
-    float result=std::min(PairTestMaxMps,cap);
-    if(pairPhase_==PairPhase::Pass)
-      result=std::min(result,pairFollowCap(i,remoteState_.position-own.position));
+    const PairGeometry g{local_.trackLength(),WheelbaseMm/1000.f};
+    const auto step=pairStep(pairPhase_,g,alignLeftOut_);
+    const float x[2]={own.position,remoteState_.position};
+    int direction[2]={0,0};
+    for(unsigned n=0;n<2;++n)if(step.action[n]==PairAction::Move) {
+      const float error=step.target[n]-x[n];
+      if(!std::isfinite(error))return 0.f;
+      direction[n]=error>PairSettleM?1:error<-PairSettleM?-1:0;
+    }
+    // Preserve the closing envelope during the final approach as well.
+    const int closingDirection=direction[i]?direction[i]:(i==0?1:-1);
+    float result=pairDirectionalCap(i,closingDirection,gap,other);
+    if((pairPhase_==PairPhase::StageRight||pairPhase_==PairPhase::Pass)&&
+        direction[0]!=0&&direction[0]==direction[1])
+      result=std::min(result,pairFollowCap(i,x[1]-x[0],direction[0]));
     return result;
   }
   const char* pairStartBlock(uint32_t now) const {
@@ -1517,7 +1528,9 @@ class Firmware {
     pairPhase_=p;pairIssued_=false;pairAt_=now;pairAckAt_=0;pairAcked_=false;
     pairFollowerIssued_=false;
     log("PAIR","phase=%u",unsigned(p));
-    if(p==PairPhase::Ready)notifyClient("Парна робота: обидві каретки готові.");
+    if(p==PairPhase::StageRight)notifyClient("Парна робота: одночасна підготовка праворуч, дистанція 2 м.");
+    else if(p==PairPhase::AlignRight)notifyClient("Одночасне вирівнювання K1 / K2.");
+    else if(p==PairPhase::Ready)notifyClient("Парна робота: обидві каретки готові.");
     else if(p==PairPhase::SoloCenter)notifyClient("Парна робота: одиночний цикл K1.");
     else if(p==PairPhase::Pass)notifyClient("Парна робота: синхронний прохід.");
     else if(p==PairPhase::Done)notifyClient("Парна робота завершена. K1 ліворуч, K2 праворуч.");

@@ -10,8 +10,12 @@ int main(){
   PairObservation o[2]={{-g.inner(),true,false,false,true},{g.inner(),true,false,false,true}};
   assert(std::fabs(g.alignPosition()-.5215805f)<1e-5);
   assert(pairGapSafe(2*(g.alignPosition()-PairSettleM)-g.wheelbase,0,0));
-  assert(pairStep(PairPhase::AlignRight,g).target[1]==g.alignPosition());
-  assert(pairStep(PairPhase::AlignLeft,g).target[0]==-g.alignPosition());
+  const auto align=pairStep(PairPhase::AlignRight,g);
+  assert(align.action[0]==PairAction::Move&&align.action[1]==PairAction::Move);
+  assert(align.target[0]==-g.alignPosition()&&align.target[1]==g.alignPosition());
+  const auto stage=pairStep(PairPhase::StageRight,g);
+  assert(stage.action[0]==PairAction::Move&&stage.action[1]==PairAction::Move);
+  assert(std::fabs(stage.target[1]-stage.target[0]-PairFollowM)<1e-5);
   auto p=PairPhase::Arm;unsigned phases=0;
   while(pairActive(p)){
     auto s=pairStep(p,g);
@@ -28,7 +32,7 @@ int main(){
     o[0].quiet=false;assert(!pairStepComplete(s,o));o[0].quiet=true;assert(pairStepComplete(s,o));
     p=s.next;assert(++phases<30);
   }
-  assert(p==PairPhase::Done);assert(phases==9);
+  assert(p==PairPhase::Done);assert(phases==8);
   assert(std::fabs(o[0].x+g.rightStart())<1e-5&&std::fabs(o[1].x-g.rightStart())<1e-5);
   assert(!o[0].corridor&&!o[1].corridor);
   assert(!pairFollowerStart(5,4.1f,2.1f));
@@ -44,6 +48,11 @@ int main(){
  }
  assert(!pairGapSafe(.3f,0,0));assert(!pairGapSafe(1.f,.7f,-.7f));assert(!pairGapSafe(NAN,0,0));
  assert(pairGapSafe(1.7f,0,-.5f));assert(pairFollowCap(0,3)<pairFollowCap(1,3));assert(pairFollowCap(1,1.5f)<pairFollowCap(0,1.5f));
+ assert(pairFollowCap(1,3,1)<pairFollowCap(0,3,1));
+ assert(pairFollowCap(0,1.5f,1)<pairFollowCap(1,1.5f,1));
+ assert(pairDirectionalCap(0,1,.75f,0)<PairTestMaxMps);
+ assert(pairDirectionalCap(1,1,.75f,0)==PairTestMaxMps);
+ assert(pairDirectionalCap(0,1,.3f,0)==0);
  assert(!(PairGeometry{4,.283161f}).valid());
  const PairGeometry g{16,.283161f};PairObservation arm[2]={{-1,true,true,false,false},{1,true,true,false,true}};
  assert(!pairStepComplete(pairStep(PairPhase::Arm,g),arm));

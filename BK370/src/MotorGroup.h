@@ -566,7 +566,8 @@ class MotorGroup {
     const uint32_t elapsed = now - started_;
     if ((mode == Mode::Timed && elapsed >= duration_) || (mode == Mode::Jog && now - jogAt_ >= 500U) ||
         (mode != Mode::Timed && elapsed >= ((mode == Mode::Survey || mode == Mode::Park) ? 65000U :
-          (positionCommand() ? segmentTimeoutMs(segmentLength_,presetKmh(speed)/3.6f) : 30000U)) && !waiting_)) {
+          (positionCommand() ? (pairCorridor_?PairPhaseTimeoutMs:
+              segmentTimeoutMs(segmentLength_,presetKmh(speed)/3.6f)) : 30000U)) && !waiting_)) {
       stop(now, mode == Mode::Jog ? "jog heartbeat timeout" : mode == Mode::Timed ? "timed test completed" : "segment time limit");
       return;
     }
@@ -716,7 +717,7 @@ class MotorGroup {
     const bool slowShared=std::isfinite(speedCapMps) && speedCapMps<=.60f;
     if(slowShared)targetMps=std::min(targetMps,std::max(0.f,speedCapMps)*.65f);
     // Keep tracking headroom below a moving collision-speed envelope.
-    else if(runtimeShared_&&!pairCorridor_&&std::isfinite(speedCapMps)&&
+    else if(runtimeShared_&&std::isfinite(speedCapMps)&&
             speedCapMps<SharedMaxKmh/3.6f)
       targetMps=std::min(targetMps,speedCapMps*.78f);
     // Ramp increases continuously, including held jog commands.

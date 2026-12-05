@@ -10,7 +10,7 @@ constexpr float PairBodyOverhangM=.10f, PairPositionErrorM=.05f;
 constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=1.f, PairFollowM=2.f, PairGoalM=1.f;
 constexpr float SharedAlignMarginM=.08f;
-constexpr float PairTestMaxMps=.50f, PairSettleM=.03f;
+constexpr float PairTestMaxMps=1.00f, PairSettleM=.03f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
 
@@ -21,7 +21,7 @@ struct PairGeometry {
   float alignPosition() const { return inner()+SharedAlignMarginM; }
   float rightStart() const { return outer()-.15f; }
   float startGap() const { return wheelbase+2*PairBodyOverhangM+PairClearanceM+PairPositionErrorM+PairStageReserveM; }
-  float leftStart() const { return rightStart()-startGap(); }
+  float leftStart() const { return rightStart()-PairFollowM; }
   float leadTarget() const { return leftStart()-PairLeadM; }
   float restoreLeft() const { return -inner()-.15f; }
   bool valid() const {
@@ -42,10 +42,17 @@ inline bool pairGapSafe(float gap,float vLeft,float vRight) {
   return std::isfinite(gap)&&std::isfinite(vLeft)&&std::isfinite(vRight)&&
     gap>=pairMinAxleGap()+pairStopDistance(vLeft)+pairStopDistance(-vRight);
 }
-inline float pairFollowCap(unsigned i,float centreGap) {
+inline float pairFollowCap(unsigned i,float centreGap,int direction=-1) {
+  if(!std::isfinite(centreGap))return 0.f;
   const float error=centreGap-PairFollowM;
-  const float correction=i==0?error:-error;
-  return std::clamp(PairTestMaxMps-.5f*std::max(0.f,correction-.05f),.15f,PairTestMaxMps);
+  const float correction=(i==0?-1.f:1.f)*direction*error;
+  return std::clamp(PairTestMaxMps-.5f*std::max(0.f,correction-.05f),.30f,PairTestMaxMps);
+}
+// Closing motion reserves braking room for the other node and a tracking margin.
+inline float pairDirectionalCap(unsigned i,int direction,float gap,float otherClosing) {
+  if(!std::isfinite(gap)||!std::isfinite(otherClosing)||gap<pairMinAxleGap())return 0.f;
+  if((i==0&&direction<0)||(i==1&&direction>0)||direction==0)return PairTestMaxMps;
+  return std::min(PairTestMaxMps,pairClosingCap(gap-pairMinAxleGap()-pairStopDistance(otherClosing)-.08f));
 }
 
 enum class PairPhase:uint8_t { Idle, Arm, StageRight, StageLeft, Ready, SoloCenter,
@@ -63,13 +70,13 @@ inline bool pairAligning(PairPhase p) {
 inline PairStep pairStep(PairPhase p,const PairGeometry& g,float alignLeftOut=0.f) {
   using P=PairPhase;using A=PairAction;
   switch(p) {
-    case P::AlignArm:return {{A::Arm,A::Arm},{0,0},P::AlignLeftOut};
+    case P::AlignArm:return {{A::Arm,A::Arm},{0,0},P::AlignRight};
     case P::AlignLeftOut:return {{A::Move,A::None},{std::min(alignLeftOut,-g.alignPosition()),0},P::AlignRight};
-    case P::AlignRight:return {{A::None,A::Move},{0,g.alignPosition()},P::AlignLeft};
+    case P::AlignRight:return {{A::Move,A::Move},{-g.alignPosition(),g.alignPosition()},P::AlignDisarm};
     case P::AlignLeft:return {{A::Move,A::None},{-g.alignPosition(),0},P::AlignDisarm};
     case P::AlignDisarm:return {{A::Disarm,A::Disarm},{0,0},P::Idle};
     case P::Arm:return {{A::Arm,A::Arm},{0,0},P::StageRight};
-    case P::StageRight:return {{A::None,A::Move},{0,g.rightStart()},P::StageLeft};
+    case P::StageRight:return {{A::Move,A::Move},{g.leftStart(),g.rightStart()},P::Ready};
     case P::StageLeft:return {{A::Move,A::None},{g.leftStart(),0},P::Ready};
     case P::Ready:return {{A::None,A::None},{0,0},P::Pass};
     case P::SoloCenter:return {{A::Move,A::None},{0,0},P::SoloOpen};
