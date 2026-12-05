@@ -12,11 +12,11 @@ inline bool validDeviceName(const String &name) {
   }
   return true;
 }
-inline String loadDeviceName(const char *fallback) {
+inline String loadDeviceName(const char *fallback,bool keepSaved=false) {
   Preferences prefs;
   const bool opened = prefs.begin("bk370-id", false);
   const String saved = opened ? prefs.getString("hostname", "") : String();
-  String name = BK370_DEVICE_NAME;
+  String name = keepSaved&&validDeviceName(saved)?saved:String(BK370_DEVICE_NAME);
 
   // Explicit name takes priority.
   if (!validDeviceName(name)) name = saved;

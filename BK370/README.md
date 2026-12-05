@@ -518,3 +518,30 @@ python tools/wifi_range_test.py --host carriage-01.local --distance 10 --seconds
 - Three consecutive low-voltage batches still latch protection; 8 A and invalid/stale measurement protection are unchanged.
 - The 9 V pack threshold does not guarantee that each series cell remains above its individual safe discharge limit. Use only a verified balanced pack with suitable cell-level protection; do not rely on an assumed BMS pack cutoff.
 - The charge percentage remains the original voltage estimate, independent of the calibration cutoff.
+
+### Перестановка Main / Remote (OTA)
+
+Зупиніть обидві каретки та фізично зафіксуйте їх. Профілі `main_swapped_ota` і `remote_swapped_ota` змінюють логічний порядок, а не апаратні калібрування. Обидві плати мають отримати узгоджені профілі. MAC-адреси у Settings.h залишаються прив'язаними до фізичних кареток. Невідповідність MAC блокує рух та ESP-NOW, але залишає OTA для відновлення.
+
+| Профіль | Фізична плата | Роль | OTA за замовчуванням |
+|---|---|---|---|
+| main_ota | 1 | K1 | motor-control.local |
+| remote_ota | 2 | K2 | carriage-01.local |
+| main_swapped_ota | 2 | K1 | carriage-01.local |
+| remote_swapped_ota | 1 | K2 | motor-control.local |
+
+Зворотний порядок (з каталогу BK370):
+
+```bash
+pio run -e remote_swapped_ota -t upload
+pio run -e main_swapped_ota -t upload
+```
+
+Повернення:
+
+```bash
+pio run -e remote_ota -t upload
+pio run -e main_ota -t upload
+```
+
+Збережені hostname залишаються за фізичними платами. Після перестановки сайт відкривається за адресою carriage-01.local. Після обох OTA перезапустіть плати, позначте фізичний центр і перевірте напрямки моторів на закріпленому стенді. Спільний режим використовує нові логічні K1/K2: розташуйте каретки відповідно до їхніх зон. Не використовуйте старий і новий порядок одночасно. Калібрування в Settings.h продовжують редагуватися за фізичним номером. Окремий стендовий firmware motor_calibration_ota не змінено. Заміна місць не виконується на ходу.

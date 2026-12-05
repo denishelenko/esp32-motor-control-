@@ -61,7 +61,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0);
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit();
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -91,9 +91,11 @@ class Firmware {
 #ifndef BK_MIXED_GAN
     releaseSleepOutputs();
 #endif
-    local_.begin(SharedCable && Role != 0 ? (Role == 1 ? -1 : 1) : 0, Role == 2);
+    local_.begin(SharedCable && Role != 0 ? (Role == 1 ? -1 : 1) : 0, physicalCarriage2(Role == 2));
     boot_ = esp_random() | 1U;
-    deviceName_ = loadDeviceName(Role == 2 ? RemoteHostName : SiteHostName);
+    deviceName_ = loadDeviceName(SwapCarriageRoles?
+        (physicalCarriage2(Role==2)?RemoteHostName:SiteHostName):(Role==2?RemoteHostName:SiteHostName),
+        SwapCarriageRoles);
     if constexpr (HomeWifi) WiFi.setHostname(deviceName_.c_str());
     log("OTA", "device=%s.local", deviceName_.c_str());
     networkDiag_.begin(HomeWifi);
@@ -101,6 +103,13 @@ class Firmware {
     WiFi.setSleep(false);
     const String mac = WiFi.macAddress();
     log("WIFI", "station MAC=%s", mac.c_str());
+    if constexpr(Role!=0&&!MixedGan) {
+      uint8_t actual[6]{};
+      identityOk_=esp_wifi_get_mac(WIFI_IF_STA,actual)==ESP_OK&&memcmp(actual,roleMac(Role==2),6)==0;
+      log("BOOT","logical K%d physical=%u swapped=%d MAC match=%d",Role,
+          unsigned(physicalNumber(Role==2)),SwapCarriageRoles,identityOk_);
+      if(!identityOk_)log("FAULT","Wrong hardware role profile; motion and radio blocked; OTA recovery available");
+    }
     if constexpr (HomeWifi) {
       WiFi.setAutoReconnect(true);
       if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
@@ -192,6 +201,11 @@ class Firmware {
         });
       }
       server_.on("/", [this] { server_.sendHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false");
+        if constexpr(SwapCarriageRoles) {
+          html.replace("<h1>Дві каретки</h1>","<h1>Дві каретки · 2/1</h1>");
+          html.replace("data-carriage=\"1\"","data-carriage=\"1\" title=\"K1 · фізична каретка 2\"");
+          html.replace("data-carriage=\"2\"","data-carriage=\"2\" title=\"K2 · фізична каретка 1\"");
+        }
         html.replace("<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a>",
           "<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a><a class=\"logLink\" href=\"/logs2\" target=\"_blank\" rel=\"noopener\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
       server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
@@ -233,7 +247,7 @@ class Firmware {
       });
       if constexpr (!HomeWifi) log("WEB", "http://%s.local/ or http://192.168.4.1/", deviceName_.c_str());
     }
-    if constexpr (Role != 0) startRadio();
+    if constexpr (Role != 0) if(identityOk_)startRadio();
   }
 
   void tick() {
@@ -245,6 +259,7 @@ class Firmware {
     networkDiag_.tick(millis());
     if constexpr (HomeWifi) serviceHomeWifi();
     if (otaReady_) ArduinoOTA.handle();
+    if(!identityOk_){delay(1);return;}
     if constexpr (Role != 2) {
       expireOperator(millis());
       uint32_t at=millis();
@@ -532,7 +547,7 @@ class Firmware {
     server_.send(200, "text/html; charset=utf-8", html);
   }
   template<class Fn> static void eachSleepOutput(Fn fn) {
-    const auto &motors = motorSettingsFor(Role == 2);
+    const auto &motors = motorSettingsFor(physicalCarriage2(Role == 2));
     for (const auto &motor : motors) { fn(motor.pwmA); fn(motor.pwmB); }
     for (uint8_t pin : {ServoPin, StrobePin, GreenPin, RedPin}) fn(pin);
   }
@@ -547,7 +562,7 @@ class Firmware {
   void enterBatteryDeepSleep(uint32_t now) {
     local_.stop(now, "battery shutdown");
     bool held = true;
-    const auto &motors = motorSettingsFor(Role == 2);
+    const auto &motors = motorSettingsFor(physicalCarriage2(Role == 2));
     for (const auto &motor : motors) { ledcDetach(motor.pwmA); ledcDetach(motor.pwmB); }
     eachSleepOutput([&held](uint8_t pin) {
       const auto gpio = static_cast<gpio_num_t>(pin);
@@ -735,7 +750,7 @@ class Firmware {
 #ifdef BK_MIXED_GAN
     return Role == 1 ? pair::GanMac : pair::BkMac;
 #else
-    return Role == 1 ? RemoteMac : MainMac;
+    return roleMac(Role==1);
 #endif
   }
   static inline QueueHandle_t frames_ = nullptr;
@@ -1002,7 +1017,7 @@ class Firmware {
     auto centi=[](float v) { return int16_t(std::lround(std::clamp(v*360.f,-32767.f,32767.f))); };
     pwmHistory_.record(now,index,s.pwm[0],s.pwm[1],uint8_t(s.fault),s.faultMotor,
         valid?centi(s.wheelMps[0]):0,valid?centi(s.wheelMps[1]):0,s.targetCentiKmh,valid);
-    const auto &motors=motorSettingsFor(index==1);
+    const auto &motors=motorSettingsFor(physicalCarriage2(index==1));
     float rpm[2]{}, speed[2]{}, pwm[2]{}, cap[2]{};
     bool rpmOk=valid;
     for(unsigned i=0;i<2;++i) {
@@ -2345,6 +2360,7 @@ class Firmware {
   }
   void serializeStatus(JsonObject obj, const Status &s, bool online, int8_t rssi, bool carriage2 = false) {
     obj["online"] = online;
+    if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);
     serializeRun(obj["run"].to<JsonObject>(),carriage2?1:0);
     if (rssi > -127 && rssi < 0) obj["rssi"] = rssi;
     obj["position"] = s.position;
@@ -2440,7 +2456,7 @@ class Firmware {
     if (s.calibrated) {
       obj["wheelSpeed1"] = s.wheelMps[0];
       obj["wheelSpeed2"] = s.wheelMps[1];
-      const auto &motors = motorSettingsFor(carriage2);
+      const auto &motors = motorSettingsFor(physicalCarriage2(carriage2));
       for(unsigned i=0;i<2;++i) {
         const double ticks=motors[i].countsPerWheelTurn>0?motors[i].countsPerWheelTurn:NominalCountsPerWheel;
         if(ticks>0) obj[i==0?"wheelRpm1":"wheelRpm2"]=s.countsPerSecond[i]*60.f/ticks;
@@ -2612,6 +2628,7 @@ class Firmware {
   uint16_t powerSeq_[2]{};
   bool remoteHandshake_ = false;
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
+  bool identityOk_=true;
   String deviceName_;
   bool otaReady_ = false;
   bool apStandbyEnabled_ = false, apStandby_ = false;

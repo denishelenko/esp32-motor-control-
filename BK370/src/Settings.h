@@ -3,6 +3,7 @@
 #include <initializer_list>
 #include "MainOtaSettings.h"
 #include "RuntimeSharedGeometry.h"
+#include "RoleMapping.h"
 
 namespace bk370 {
 struct MotorSettings {
@@ -39,7 +40,10 @@ constexpr double NominalCountsPerWheel = 11.0 * 9.3 * 4.0;
 constexpr float NominalWheelRpm = 1452.0f;
 constexpr uint8_t ServoPin = 21, StrobePin = 16;
 
-#if BK_ROLE == 2
+#if defined(BK370_SWAP_ROLES) && (defined(BK_MIXED_GAN) || defined(BK_SHARED_CABLE) || (BK_ROLE != 1 && BK_ROLE != 2))
+#error Swapped roles require the normal two-BK370 firmware
+#endif
+#if (BK_ROLE == 2 && !defined(BK370_SWAP_ROLES)) || (BK_ROLE == 1 && defined(BK370_SWAP_ROLES))
 constexpr uint8_t GreenPin = 18, RedPin = 17;
 #else
 constexpr uint8_t GreenPin = 17, RedPin = 18;
@@ -74,6 +78,9 @@ static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASS
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {0x7C, 0x4F, 0xAD, 0x21, 0xDD, 0x44};
 constexpr uint8_t RemoteMac[6] = {0xCC, 0x68, 0xC7, 0x83, 0xBB, 0xA0};
+constexpr const uint8_t* roleMac(bool logical2) {
+  return physicalCarriage2(logical2)?RemoteMac:MainMac;
+}
 constexpr float TrackHalfLengthM = 9.5f;
 constexpr float MinTrackLengthM = 1.0f, MaxTrackLengthM = 100.0f;
 constexpr float OuterWheelLimitM = 9.5f;
