@@ -661,7 +661,7 @@ for(const [id,dir] of [["left","left"],["right","right"]]){
   jogPointer=e.pointerId;jogCarriage=selected;
   const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage});
   refresh();
-  jogTimer=setInterval(refresh,160);
+  jogTimer=setInterval(refresh,100);
  };
  b.onpointerup=stopJog;
  b.onpointercancel=stopJog;
