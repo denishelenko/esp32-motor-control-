@@ -94,6 +94,9 @@ static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
               OuterWheelLimitM <= TrackHalfLengthM, "Wheel limits must fit within the track");
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
+// Independent manual speed limits; raise only after cable tests.
+constexpr float SharedJogMaxMps = 0.30f;
+constexpr float ManualJogMaxMps = 5.f / 3.6f;
 constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;
@@ -111,6 +114,7 @@ constexpr uint8_t DriverPwmCeilingPercent = 100;
 constexpr uint8_t UnmonitoredPwmCeilingPercent = 35;
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
 constexpr float DriverDutyRisePerSecond = .50f;
+constexpr float ManualJogDutyRisePerSecond = 1.0f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;
