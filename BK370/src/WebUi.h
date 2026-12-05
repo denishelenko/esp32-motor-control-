@@ -157,7 +157,7 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 </main><div id="replaceBattery" role="alert" hidden><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i class="connectionPulse" aria-hidden="true"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button id="staleStop" type="button" disabled style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800">Аварійний СТОП</button><a href="/network" target="_blank" rel="noopener">Діагностика мережі</a></div><script>
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
-let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8,pairAligning=false;
+let shared=legacyShared,sharedAvailable=false,sharedMismatch=false,sharedModeMismatch=false,serverSharedReady=false,sharedPairAvailable=false,pairSelected=false,sharedMaxKmh=15,pairRunning=false,pairCorridor=false,pairTestMaxKmh=1.8,pairAligning=false;
 let sharedJogLeft=[false,false],sharedJogRight=[false,false],calJogKmh=1.08,calJogSettling=false;
 let sharedTargetBlock="—",sharedPairBlock="—",sharedUnderlyingBlock="—",sharedMotionPending=false,sharedJogNode=0;
 const blockNames={PHYSICAL_END:"межа фізичного троса",OK:"дозволено",LATCHED:"потрібне скидання захисту",PAIR_CORRIDOR:"закрийте парний коридор (скидання захисту)",K1_POWER:"K1: захист живлення",K2_POWER:"K2: захист живлення",K1_MOTOR_FAULT:"K1: помилка моторів",K2_MOTOR_FAULT:"K2: помилка моторів",K1_NOT_READY:"K1 не готова",K2_NOT_READY:"K2 не готова",K1_NO_CENTRE:"K1: немає центра",K2_NO_CENTRE:"K2: немає центра",K1_OUTSIDE_ZONE:"K1 поза зоною",K2_OUTSIDE_ZONE:"K2 поза зоною",JOG_SETTLING:"очікуємо зупинки",MANUAL_JOG:"ручний рух",WAIT_QUIET:"очікуємо нерухомості обох",COMMAND_ACK:"очікуємо підтвердження команди",RADIO_STALE:"застаріла телеметрія",RADIO_SESSION:"немає радіосесії",ZONE_LIMIT:"межа зеленої зони",ZONE_GAP:"недостатній проміжок",GAP_TOO_SMALL:"недостатній проміжок",PAIR_GAP:"недостатня дистанція",WHEEL_GEOMETRY:"розбіжність коліс",SERVO_ACTIVE:"серво активне",OTHER_MOVING:"інша каретка рухається",SELECTED_BUSY:"каретка зайнята",PAIR_ACTIVE:"парний сценарій триває",PAIR_TRACK_GEOMETRY:"недостатня довжина троса",MODE_MISMATCH:"режим не підтверджений",SETUP_ACK:"очікуємо підтвердження режиму",LENGTH_MISMATCH:"різна довжина троса"};
@@ -441,7 +441,7 @@ function redraw(){
   const left=pct(legacyShared?lo:selected===1?-edge:middle),right=pct(legacyShared?hi:selected===1?-middle:edge);
   $("target").style.left=left;$("target").style.width="calc("+right+" - "+left+")";
   $("zero").textContent=legacyShared?"Позначити край":"Позначити поточне місце як центр";
-  $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&(sharedMismatch||pairCorridor));
+  $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&(sharedModeMismatch||pairCorridor))||calJogSettling||sharedJogNode!==0;
   $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedJogLeft[selected-1];
   $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedJogRight[selected-1];
   $("clearReference").disabled=!bothStopped||surveying||parking||!c.centered||(!c.ready&&!c.referenceFault);
@@ -484,7 +484,7 @@ function redraw(){
  $("feedbackReset").disabled=pairRunning||calJogSettling||feedbackNodes.some(x=>!x.online||x.moving||x.servoEnabled||x.locked||x.overCurrent||(x.fault&&!x.feedbackFault));
  $("batteryReset").hidden=c.batteryCritical||(!c.fault&&!c.locked&&!c.overCurrent)||((c.feedbackFault||calibrationFault)&&!mixedGan&&!c.overCurrent&&!c.locked);
  $("batteryReset").textContent=c.overCurrent?"Скинути помилку струму":c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
- $("zero").title=!c.online?"Каретка офлайн":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
+ $("zero").title=!c.online?"Каретка офлайн":c.servoEnabled?"Вимкніть сервопривід":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
  $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&(legacyShared?!sharedReady:sharedTargetBlock!=="OK"));
  $("target").title=shared&&!legacyShared?explainBlock(sharedTargetBlock):"Вибрати точку";
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
@@ -528,6 +528,7 @@ function redraw(){
 }
 function setState(s){
  shared=legacyShared||!!s.sharedMode;sharedAvailable=!!s.sharedAvailable;sharedMismatch=!!s.sharedMismatch;
+ sharedModeMismatch=typeof s.sharedModeMismatch==="boolean"?s.sharedModeMismatch:(sharedMismatch&&s.sharedBlock!=="LATCHED");
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
  const wasPairRunning=pairRunning;
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
@@ -760,6 +761,8 @@ $("calibrationPrepare").onclick=()=>{
 $("zero").onclick=()=>{
  if($("zero").disabled)return;
  if(!legacyShared&&!gan&& !confirm("Каретка фізично перебуває точно в центрі троса? Обидва відліки буде обнулено."))return;
+ if(!connected||!ws||ws.readyState!==1){$("notice").textContent="Немає зв’язку. Мітку не змінено.";return;}
+ $("notice").textContent="Очікуємо підтвердження центрування каретки "+selected+"…";
  send({type:"zero"});
 };
 all("[data-program]").forEach(b=>b.onclick=()=>{pairSelected=false;const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});

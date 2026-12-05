@@ -2251,8 +2251,17 @@ class Firmware {
         notifyClient("Зупиніть обидві каретки перед зміною мітки.");
         return;
       }
+      if (c.op == Op::Zero && !SharedCable && !MixedGan && sharedInterlockActive() &&
+          (runtimeShared_!=remoteRuntimeShared_ || pairCorridorActive())) {
+        notifyClient("Центрування: спочатку узгодьте режим спільного троса або закрийте парний коридор.");
+        return;
+      }
       if (c.op == Op::Zero && !(MixedGan && selected == 2) && !current.canZero) {
-        notifyClient("Центрування недоступне: потрібні справні енкодери, вимкнені приводи й 350 мс спокою. Для спільного троса спочатку скиньте стару мітку.");
+        notifyClient(current.servo ?
+          "Центрування недоступне: вимкніть сервопривід і дочекайтеся зупинки." :
+          "Центрування недоступне: потрібні справні енкодери, вимкнені приводи й 350 мс спокою. Перевірте журнал ENCODER.");
+        log("ENCODER","zero denied K%d fault=%u ready=%d centered=%d servo=%d",selected,
+            unsigned(current.fault),current.ready,current.centered,current.servo);
         return;
       }
     }
@@ -2454,6 +2463,7 @@ class Firmware {
     d["linked"] = linked_;
     d["sharedAvailable"] = Role==1 && !MixedGan && !SharedCable && UseIna226;
     d["sharedMode"] = runtimeShared_;
+    d["sharedModeMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
     d["sharedRecoveryAvailable"]=runtimeShared_ && (runtimeFault_||pairCorridorActive()) && !pairActive(pairPhase_);

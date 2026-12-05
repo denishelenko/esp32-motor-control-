@@ -17,7 +17,7 @@ function browser(name){
  const sockets=[],messages=[],intervals=[];let clock=1000;
  const document={getElementById:e,querySelector:e,querySelectorAll:s=>buttons[s]||[],createElement:()=>new Element(),activeElement:null,addEventListener(){}};
  class WebSocket{static OPEN=1;constructor(){this.readyState=1;sockets.push(this)}send(msg){messages.push(JSON.parse(msg))}close(){this.readyState=3}}
- const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>clock},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
+ const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>clock},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},confirm:()=>true,console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
  vm.runInContext(script(name),context);
  return {e,sockets,messages,intervals,context,buttons,advance:ms=>{clock+=ms;},send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
 }
@@ -52,6 +52,18 @@ const trip=browser('WebUi');
 const tripData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,ready:false,powered:false,locked:true,overCurrent:true,tripAmps:8}, {...sample}]};
 trip.send(tripData);assert.equal(trip.e('driveFault').hidden,false);assert.match(trip.e('driveFault').textContent,/Двигуни та сервопривід зупинено/);assert.match(trip.e('driveFault').textContent,/8.00/);assert.equal(trip.e('batteryReset').hidden,false);assert.equal(trip.e('batteryReset').textContent,'Скинути помилку струму');trip.e('batteryReset').onclick();assert.equal(trip.messages.at(-1).type,'battery_reset');
 console.log('PASS overcurrent alert and manual reset in main UI');
+const recovery=browser('WebUi');
+const recoveryData={...data,linked:false,ui:{...data.ui,selected:1},sharedMode:true,sharedAvailable:true,
+ sharedMismatch:true,sharedModeMismatch:false,sharedBlock:'LATCHED',sharedReady:false,
+ carriages:[{...sample,ready:false,centered:false,canZero:true,fault:'Endpoint',calibrationFault:true},{...sample}]};
+recovery.send(recoveryData);assert.equal(recovery.e('zero').disabled,false);
+assert.equal(recovery.e('program1').disabled,true);
+recovery.e('zero').onclick();assert.equal(recovery.messages.at(-1).type,'zero');
+recovery.send({...recoveryData,sharedModeMismatch:true});assert.equal(recovery.e('zero').disabled,true);
+recovery.send({...recoveryData,pairCorridor:true});assert.equal(recovery.e('zero').disabled,true);
+recovery.send({...recoveryData,carriages:[{...recoveryData.carriages[0],canZero:false},{...sample}]});
+assert.equal(recovery.e('zero').disabled,true);
+console.log('PASS reference recovery during shared fault latch without enabling motion');
 const lowBattery=browser('WebUi');
 const powerData={...data,ui:{...data.ui,selected:1},carriages:[{...sample,batteryLow:true},{...sample}]};
 lowBattery.send(powerData);

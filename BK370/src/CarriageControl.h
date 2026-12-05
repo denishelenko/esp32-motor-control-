@@ -92,7 +92,15 @@ class Carriage {
     }
     if (motors.pairCorridor() && cmd.op!=Op::Abort && cmd.op!=Op::Stop &&
         cmd.op!=Op::MotorStop && cmd.op!=Op::Reset && cmd.op!=Op::Idle) return false;
-    if (cmd.op == Op::Zero) return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.zero(now);
+    if (cmd.op == Op::Zero) {
+      // Only coordinates change; battery protection remains active.
+      if (!referenceResetReady(now)) {
+        log("ENCODER", "zero rejected: motorReady=%d servo=%d moving=%d",
+            motors.canZero(now),servo.enabled,servo.moving(now));
+        return false;
+      }
+      return motors.zero(now);
+    }
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
     if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
@@ -280,7 +288,7 @@ class Carriage {
     s.servoClosed = servo.closedAngle;
     s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
     s.ready = powerReady(now) && motors.ready() && !motors.softStopActive();
-    s.canZero = motors.canZero(now);
+    s.canZero = referenceResetReady(now);
     s.powered = powerAllowed(now) && !motors.faulted();
     s.fault = motors.fault;
     s.faultMotor = motors.faultMotor;
@@ -323,6 +331,11 @@ class Carriage {
       const bool quiet=elapsed>=350U && motors.wheelsQuiet(now,350U);
       if(quiet || elapsed>=LastRunTrace::SettleTimeoutMs)trace_->finish(tracePoint(now),quiet);
     }
+  }
+  bool referenceResetReady(uint32_t now) const {
+    if constexpr (UseIna226) if (battery.batteryCritical()) return false;
+    return motors.canZero(now) && !motors.softStopActive() &&
+        !motors.pairCorridor() && !servo.enabled && !servo.moving(now);
   }
   bool powerAllowed(uint32_t now) const {
     if constexpr (UseIna226) return battery.allowed(now);
