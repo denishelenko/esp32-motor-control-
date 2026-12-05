@@ -598,9 +598,11 @@ class MotorGroup {
   }
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,float speedCapMps) const {
-    const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
+    const bool manual = mode == Mode::Jog;
+    const bool slowMode = mode == Mode::Survey || mode == Mode::Park;
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
-    if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
+    if (manual) limitMps = min(limitMps, side_ ? SharedJogMaxMps : ManualJogMaxMps);
+    else if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
@@ -609,7 +611,8 @@ class MotorGroup {
         motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
     // For known target distances, reserve enough braking room before accelerating.
     if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
-    float targetMps = tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    float targetMps = manual ? jogStart(limitMps,elapsed) :
+        tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
     float distanceLeft = positioning ? remaining : INFINITY;
     if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
     if (isfinite(distanceLeft)) {
@@ -658,7 +661,8 @@ class MotorGroup {
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       float duty=wheelDuty(reachable,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
-          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i]);
+          correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],
+           mode == Mode::Jog && !stopping ? ManualJogDutyRisePerSecond : DriverDutyRisePerSecond);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
