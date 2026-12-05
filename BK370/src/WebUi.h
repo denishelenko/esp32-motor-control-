@@ -441,7 +441,7 @@ function redraw(){
   const left=pct(legacyShared?lo:selected===1?-edge:middle),right=pct(legacyShared?hi:selected===1?-middle:edge);
   $("target").style.left=left;$("target").style.width="calc("+right+" - "+left+")";
   $("zero").textContent=legacyShared?"Позначити край":"Позначити поточне місце як центр";
-  $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&sharedMismatch);
+  $("zero").disabled=!bothStopped||!c.canZero||(legacyShared&&c.centered)||surveying||parking||(!legacyShared&&(sharedMismatch||pairCorridor));
   $("left").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==1||c.centered))):!sharedJogLeft[selected-1];
   $("right").disabled=legacyShared?(!bothReady||surveying||(!sharedReady&&(selected!==2||c.centered))):!sharedJogRight[selected-1];
   $("clearReference").disabled=!bothStopped||surveying||parking||!c.centered||(!c.ready&&!c.referenceFault);
@@ -476,8 +476,9 @@ function redraw(){
  const feedbackNodes=shared&&!legacyShared?state:[c];
  const feedbackFault=feedbackNodes.some(x=>x.feedbackFault);
  const calibrationFault=c.calibrationFault&&!gan&&!legacyShared;
- $("calibrationPrepare").hidden=!calibrationFault;
- $("calibrationPrepare").disabled=!c.canZero||c.moving||c.locked||c.overCurrent||c.servoEnabled||
+ $("calibrationPrepare").hidden=gan||legacyShared||(!calibrationFault&&!c.centered);
+ $("calibrationPrepare").textContent=calibrationFault?"Підготувати ручне калібрування":"Скинути стару мітку центра";
+ $("calibrationPrepare").disabled=!c.online||!c.canZero||c.moving||c.locked||c.overCurrent||c.servoEnabled||
    pairRunning||calJogSettling||(shared&&!bothStopped);
  $("feedbackReset").hidden=mixedGan||!feedbackFault;
  $("feedbackReset").disabled=pairRunning||calJogSettling||feedbackNodes.some(x=>!x.online||x.moving||x.servoEnabled||x.locked||x.overCurrent||(x.fault&&!x.feedbackFault));
@@ -749,8 +750,11 @@ $("feedbackReset").onclick=()=>{
 $("batteryReset").onclick=()=>send({type:"battery_reset"});
 $("sharedRecover").onclick=()=>send({type:"shared_recover"});
 $("calibrationPrepare").onclick=()=>{
- if(!$("calibrationPrepare").disabled&&confirm("Каретка під візуальним контролем, трос вільний? Після підготовки рух лише утриманням кнопки.")){
-  $("calibration").open=true;send({type:"calibration_prepare",verified:true});
+ const c=state[selected-1];
+ const invalidate=!c?.calibrationFault;
+ const message=invalidate?"Скинути старий центр? До нової мітки автоматичний рух буде заблоковано. Контролюйте каретку візуально.":"Каретка під візуальним контролем, трос вільний? Після підготовки рух лише утриманням кнопки.";
+ if(!$("calibrationPrepare").disabled&&confirm(message)){
+  $("calibration").open=true;send({type:"calibration_prepare",verified:true,invalidate});
  }
 };
 $("zero").onclick=()=>{

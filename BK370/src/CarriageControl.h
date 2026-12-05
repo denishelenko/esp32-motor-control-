@@ -112,7 +112,7 @@ class Carriage {
     }
     if (cmd.op == Op::Reset) {
       if(cmd.value==2) {
-        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.prepareCalibration(now);
+        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.prepareCalibration(now,cmd.direction==1);
       }
       if(cmd.value==1) {
         return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.resetFeedbackFault(now);

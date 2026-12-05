@@ -1396,7 +1396,11 @@ class Firmware {
     if(!std::isfinite(gap)||!std::isfinite(v1)||!std::isfinite(v2))return "ODOMETRY_INVALID";
     const bool gapSafe=pairGapSafe(gap,v1,v2);
     if(!gapSafe&&(v1>.02f||v2<-.02f))return "CLOSING_WHILE_NEAR";
-    return calibrationDirectionAllowed(node,direction,true,gapSafe)?nullptr:"GAP_TOO_SMALL";
+    // Reserve room for the commanded jog before the first encoder update.
+    const float nextV1=node==1&&direction>0?std::max(v1,CalibrationJogMps):v1;
+    const float nextV2=node==2&&direction<0?std::min(v2,-CalibrationJogMps):v2;
+    return calibrationDirectionAllowed(node,direction,true,pairGapSafe(gap,nextV1,nextV2))?
+        nullptr:"GAP_TOO_SMALL";
   }
   bool sharedJogPermit(uint32_t now,int node,int direction,bool active=false) const {
     return sharedJogBlock(now,node,direction,active)==nullptr;
@@ -1899,7 +1903,7 @@ class Firmware {
           else notifyClient("Дочекайтеся закриття парного коридору.");
           return;
         }
-        Command c;c.op=Op::Reset;c.value=2;
+        Command c;c.op=Op::Reset;c.value=2;c.direction=(d["invalidate"]|false)?1:0;
         linked_=false;
         if(selected==1) {
           if(!local_.execute(c,now)){notifyClient("K1: підготовку калібрування відхилено.");return;}
@@ -1922,7 +1926,8 @@ class Firmware {
         const bool resetLocal=shared||selected==1;
         const bool resetRemote=shared||selected==2;
         const auto allowed=[](const Status& s) {
-          return (s.fault==MotorFault::None||(s.fault==MotorFault::TargetNotReached&&!s.faultMotor))&&
+          return (s.fault==MotorFault::None||(s.fault==MotorFault::TargetNotReached&&(!s.faultMotor||SharedCable))||
+            (SharedCable&&s.fault==MotorFault::NoFeedback))&&
             s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&!s.locked&&!s.overCurrent;
         };
         if((shared&&(!runtimeShared_||!remoteRuntimeShared_))||
@@ -1931,7 +1936,8 @@ class Firmware {
               !remotePairQuiet_||remotePairServoMoving_))) {
           notifyClient("Відновлення недоступне: потрібні справне живлення, зупинка, зв’язок і відсутність інших помилок.");return;
         }
-        const auto recoverable=[](const Status& s){return s.fault==MotorFault::TargetNotReached&&!s.faultMotor;};
+        const auto recoverable=[](const Status& s){return (s.fault==MotorFault::TargetNotReached&&(!s.faultMotor||SharedCable))||
+          (SharedCable&&s.fault==MotorFault::NoFeedback);};
         if((!resetLocal||!recoverable(own))&&
            (!resetRemote||!recoverable(remoteState_))) {
           notifyClient("Активної помилки енкодера або недосягнення цілі немає.");return;
@@ -2390,12 +2396,13 @@ class Firmware {
     obj["ready"] = s.ready;
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
-    obj["recenterRequired"] = s.fault==MotorFault::WheelMismatch||s.fault==MotorFault::NoFeedback||
-      (s.fault==MotorFault::TargetNotReached&&s.faultMotor);
+    obj["recenterRequired"] = !SharedCable&&!MixedGan&&(s.fault==MotorFault::WheelMismatch||
+      s.fault==MotorFault::NoFeedback||(s.fault==MotorFault::TargetNotReached&&s.faultMotor));
     obj["calibrationFault"] = s.fault==MotorFault::WheelMismatch||s.fault==MotorFault::TrackOverrun||
       s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached;
     obj["targetNotReached"] = s.fault==MotorFault::TargetNotReached;
-    obj["feedbackFault"] = s.fault==MotorFault::TargetNotReached&&!s.faultMotor;
+    obj["feedbackFault"] = SharedCable?(s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached):
+      (s.fault==MotorFault::TargetNotReached&&!s.faultMotor);
     obj["powered"] = s.powered;
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;

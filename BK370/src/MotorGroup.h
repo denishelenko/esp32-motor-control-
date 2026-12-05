@@ -232,21 +232,22 @@ class MotorGroup {
   }
   static constexpr uint32_t ReferenceQuietMs = 350;
   bool requiresRecenter() const {
+    if(side_&&!runtimeShared_)return false; // Legacy outer-mark profile.
     return fault==MotorFault::WheelMismatch || fault==MotorFault::NoFeedback ||
         (fault==MotorFault::TargetNotReached && faultMotor!=0);
   }
   bool referenceFault() const {
-    return requiresRecenter() || fault==MotorFault::TrackOverrun;
+    return requiresRecenter() || fault==MotorFault::WheelMismatch || fault==MotorFault::TrackOverrun;
   }
   bool calibrationResettable() const {
     return referenceFault()||fault==MotorFault::TargetNotReached;
   }
   // Release a position/feedback fault for supervised jog, not automatic motion.
-  bool prepareCalibration(uint32_t now) {
+  bool prepareCalibration(uint32_t now,bool discardReference=false) {
     if((side_&&!runtimeShared_)||pairCorridor_||!canResetReference(now)||
        !refreshEncoders(now)||!canResetReference(now))return false;
     if(faulted()&&!calibrationResettable())return false;
-    if(requiresRecenter()) {centered=false;stopPending_=false;}
+    if(discardReference||requiresRecenter()) {centered=false;stopPending_=false;}
     surveyed_=false;
     if(runtimeShared_) {
       const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
@@ -322,7 +323,8 @@ class MotorGroup {
   }
   // Only release the feedback latch; never rewrite encoder origins.
   bool resetFeedbackFault(uint32_t now) {
-    if(requiresRecenter()||(fault!=MotorFault::None&&fault!=MotorFault::TargetNotReached))return false;
+    if(requiresRecenter()||(fault!=MotorFault::None&&fault!=MotorFault::TargetNotReached&&
+        !(side_&&!runtimeShared_&&fault==MotorFault::NoFeedback)))return false;
     if(!pairQuiet(now)||!hardwareReady_||!pwmReady_[0]||!pwmReady_[1]||
        !refreshEncoders(now)||!pairQuiet(now))return false;
     if(centered&&calibrated()) {
