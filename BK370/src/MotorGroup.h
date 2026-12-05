@@ -508,6 +508,13 @@ class MotorGroup {
     }
     if(runtimeShared_&&positionKnown&&mode!=Mode::WheelTest&&
         (!std::isfinite(wheel[0]-wheel[1])||fabsf(wheel[0]-wheel[1])>=SharedWheelFaultM)) {
+      if(!faulted()) {
+        log("ENCODER","shared geometry M1=%+.3f M2=%+.3f delta=%+.1f cm limit=20 cm",
+            double(wheel[0]),double(wheel[1]),double((wheel[0]-wheel[1])*100.f));
+        log("ENCODER","M1/M2 ticks=%lld/%lld PWM=%d/%d speed=%.2f/%.2f km/h",
+            (long long)count[0],(long long)count[1],applied[0],applied[1],
+            double(wheelMps(0)*3.6f),double(wheelMps(1)*3.6f));
+      }
       latch(MotorFault::WheelMismatch);
       stop(now,"shared wheel geometry >= 20 cm");return;
     }
@@ -651,7 +658,7 @@ class MotorGroup {
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     float progressDifference=0;
     if (!driveBalancedWheels(sign,targetMps,creeping,updateSeconds,now,progressDifference,speedCapMps)) return;
-    reportDrive(now,targetMps,progressDifference);
+    reportDrive(now,fabsf(targetCentiKmh)/360.f,progressDifference);
   }
  private:
   void serviceWheelTest(uint32_t now, bool freshSpeed) {
@@ -751,7 +758,7 @@ class MotorGroup {
             speedCapMps<SharedMaxKmh/3.6f)
       targetMps=std::min(targetMps,speedCapMps*.78f);
     targetMps*=speedCapGuard_.targetScale();
-    if(speedCapGuard_.held())rampedTargetMps_=0;
+    if(speedCapGuard_.held())targetMps=rampedTargetMps_=0.f;
     // Ramp increases continuously, including held jog commands.
     const float acceleration=pairCorridor_?.45f:slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);
