@@ -78,6 +78,18 @@ int main(){
  std::vector<int> cleared;
  assert(!writeDirectionalPwm(Motors[1],0,[&](int pin,int){cleared.push_back(pin);return pin!=Motors[1].pwmA;}));assert(cleared.size()==2);
  std::cout<<"PASS remote reverseMotor mapping and both zero writes attempted on error\n";
+ // Manual startup and slew are independent of automatic motion tuning.
+ assert(jogStart(ManualJogMaxMps,0)==0.f);
+ assert(std::fabs(jogStart(ManualJogMaxMps,200)-2.5f/3.6f)<.0001f);
+ assert(std::fabs(jogStart(ManualJogMaxMps,1000)-ManualJogMaxMps)<.0001f);
+ assert(std::fabs(jogStart(SharedJogMaxMps,200)-SharedJogMaxMps)<.0001f);
+ assert(jogStart(.1f,1000)<=.1f && jogStart(0.f,1000)==0.f);
+ float autoIntegral=0.f,jogIntegral=0.f;
+ const float autoDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,autoIntegral);
+ const float jogDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,jogIntegral,ManualJogDutyRisePerSecond);
+ assert(std::fabs(autoDuty-.005f)<.0001f && std::fabs(jogDuty-.01f)<.0001f);
+ assert(wheelDuty(0.f,0.f,.22f,0.f,1.f,0.f,.01f,jogDuty,.01f,jogIntegral,ManualJogDutyRisePerSecond)==0.f);
+ std::cout<<"PASS independent jog ramp, caps, PWM slew and zero target\n";
  // Test production profile and compact units.
  MotionTuning tune;const float cruise=5.f/3.6f,start=2.f/3.6f,finish=1.f/3.6f;
  const auto zones=motionZones(10,1.5f,tune);
