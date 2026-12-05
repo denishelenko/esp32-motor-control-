@@ -892,6 +892,14 @@ class Firmware {
           if (pending_.op==Op::SharedSetup) {
             alignAfterSetup_=false;runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
           }
+          if(pending_.op==Op::Reset && pending_.value==1) {
+            if(p.accepted) {
+              if(runtimeShared_)pairStopRecoveryPending_=true;
+              notifyClient(runtimeShared_?
+                "Помилки енкодерів скинуто; очікуємо закриття парного коридору.":
+                "K2: помилку енкодера скинуто. Центр збережено. Подайте нову команду.");
+            } else notifyClient("K2: відновлення відхилено; перевірте межі, живлення та енкодери.");
+          }
           if(pending_.op==Op::PairRecover) {
             runtimeFault_=!p.accepted||pairCorridorActive();
             if(!runtimeFault_) {
@@ -1849,6 +1857,42 @@ class Firmware {
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
       return;
     }
+    if(!strcmp(type,"feedback_reset")) {
+      // Acknowledge only a confirmed stationary feedback fault.
+      if constexpr(!MixedGan) {
+        if(!(d["verified"]|false)||pending_.op!=Op::Idle||calJogNode_||calJogSettling_) {
+          notifyClient("Відновлення: підтвердьте фізичну позицію та дочекайтеся зупинки/ACK.");return;
+        }
+        const auto own=local_.status(now);
+        const bool shared=runtimeShared_||remoteRuntimeShared_;
+        const bool resetLocal=shared||selected==1;
+        const bool resetRemote=shared||selected==2;
+        const auto allowed=[](const Status& s) {
+          return (s.fault==MotorFault::None||s.fault==MotorFault::NoFeedback)&&
+            s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&!s.locked&&!s.overCurrent;
+        };
+        if((shared&&(!runtimeShared_||!remoteRuntimeShared_))||
+           (resetLocal&&(!allowed(own)||!local_.pairQuiet(now)||local_.pairServoMoving(now)))||
+           (resetRemote&&(!online||now-radioAt_>SharedFreshMs||!allowed(remoteState_)||
+              !remotePairQuiet_||remotePairServoMoving_))) {
+          notifyClient("Відновлення недоступне: потрібні справне живлення, зупинка, зв’язок і відсутність інших помилок.");return;
+        }
+        if((!resetLocal||own.fault!=MotorFault::NoFeedback)&&
+           (!resetRemote||remoteState_.fault!=MotorFault::NoFeedback)) {
+          notifyClient("Активної помилки відсутності імпульсів немає.");return;
+        }
+        Command c;c.op=Op::Reset;c.value=1;
+        if(shared){runtimeFault_=true;voltageRecoveryPending_=pairStopRecoveryPending_=false;}
+        if(resetLocal&&!local_.execute(c,now)) {
+          notifyClient("K1: відновлення відхилено. Перевірте межі, енкодери та нерухомість.");return;
+        }
+        if(resetRemote) {
+          pending_=c;pendingAt_=now;++sequence_;sendCommand(now);
+          notifyClient("Очікуємо підтвердження відновлення K2. Рух не запускається.");
+        } else notifyClient("Помилку енкодера скинуто. Центр збережено. Подайте нову команду.");
+        return;
+      }
+    }
     if(!strcmp(type,"shared_recover")) {
       if(!recoverSharedPair(now))notifyClient("Скидання парного захисту недоступне: потрібні зв’язок, нерухомість обох кареток і підтвердження команд.");
       return;
@@ -2289,6 +2333,7 @@ class Firmware {
     obj["ready"] = s.ready;
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
+    obj["feedbackFault"] = s.fault==MotorFault::NoFeedback;
     obj["powered"] = s.powered;
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;

@@ -294,6 +294,22 @@ class MotorGroup {
     log("ENCODER", "reference established at %.3f m; M1=0 M2=0", referenceM_);
     return true;
   }
+  // Only release the feedback latch; never rewrite encoder origins.
+  bool resetFeedbackFault(uint32_t now) {
+    if(fault!=MotorFault::None&&fault!=MotorFault::NoFeedback)return false;
+    if(!pairQuiet(now)||!hardwareReady_||!pwmReady_[0]||!pwmReady_[1]||
+       !refreshEncoders(now)||!pairQuiet(now))return false;
+    if(centered&&calibrated()) {
+      const float l=leftCentreEstimate(),r=rightCentreEstimate();
+      if(!std::isfinite(l)||!std::isfinite(r)||r-l>=wheelMismatchLimit()||
+         l<low_||r>high_)return false;
+    }
+    if(!resetFault(now))return false;
+    for(auto& check:feedback_)check.reset();
+    feedbackSuspectMask_=0;
+    log("FEEDBACK","Operator verified position; fault cleared, origins preserved; new command required");
+    return true;
+  }
   bool resetFault(uint32_t now) {
     if (!faulted()) return true;
     if (mode != Mode::Idle || applied[0] || applied[1] || now - faultAt_ < 500 || !hardwareReady_ ||
@@ -463,6 +479,7 @@ class MotorGroup {
     waiting_ = false;
     reversalWaiting_ = false;
     diagnostics_.reset();
+    feedbackSuspectMask_=0;
     finalPhase_ = FinalPhase::Drive;
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
@@ -797,6 +814,22 @@ class MotorGroup {
     if (controlSeconds>0)
       sync_.sample(now-started_,sign*wheelMps(0),sign*wheelMps(1),segmentLead(sign),
                    wheelBalance_.trim(0),wheelBalance_.trim(1));
+    // A missing response is first handled by reducing the leading drive.
+    const uint8_t suspectMask=(feedback_[0].suspect()?1:0)|(feedback_[1].suspect()?2:0);
+    if(suspectMask!=feedbackSuspectMask_) {
+      log("FEEDBACK","suspect mask=%u PWM=%d/%d ticks=%lld/%lld",
+          unsigned(suspectMask),applied[0],applied[1],(long long)count[0],(long long)count[1]);
+      feedbackSuspectMask_=suspectMask;
+    }
+    const bool oneSuspect=suspectMask==1||suspectMask==2;
+    const unsigned suspected=suspectMask==1?0:1;
+    if(oneSuspect) {
+      // Keep the unresponsive motor under normal PI and current protection.
+      // The other motor must not pull the carriage away while feedback is absent.
+      targetMps=std::min(targetMps,.25f);
+      rampedTargetMps_=std::min(rampedTargetMps_,targetMps);
+      targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
+    }
     const bool hardCap=speedCapGuard_.held();
     const float previousDuty[2]={fabsf(applied[0])/1023.f,fabsf(applied[1])/1023.f};
     for (unsigned i = 0; i < 2; ++i) {
@@ -813,6 +846,8 @@ class MotorGroup {
       float ceiling = pwmCeiling(i)*capScale;
       if(runtimeShared_&&centered)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
           DriverDutyRisePerSecond*updateSeconds,ceiling);
+      if(oneSuspect&&i!=suspected)ceiling=std::min(ceiling,
+          std::max(0.f,previousDuty[i]-1.0f*updateSeconds));
       const float reachable=wheelBalance_.reachableTarget(i,targetMps);
       effectiveTargetKmh_[i]=sign*balancedTargetMps(reachable,correction,trimFraction)*3.6f;
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
@@ -1026,6 +1061,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
     diagnostics_.reset();
+    feedbackSuspectMask_=0;
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
       feedback_[i].reset();
@@ -1133,6 +1169,7 @@ class MotorGroup {
   Encoder encoder_[2];
   uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];
+  uint8_t feedbackSuspectMask_=0;
   WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;
   SyncMetrics sync_;

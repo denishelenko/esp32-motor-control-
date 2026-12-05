@@ -111,6 +111,9 @@ class Carriage {
       return true;
     }
     if (cmd.op == Op::Reset) {
+      if(cmd.value==1) {
+        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.resetFeedbackFault(now);
+      }
       if constexpr (UseIna226) {
         if ((battery.locked || battery.overCurrent) && !battery.reset(now)) return false;
       }
