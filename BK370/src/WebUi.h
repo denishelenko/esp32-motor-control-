@@ -760,7 +760,7 @@ $("calibrationPrepare").onclick=()=>{
 };
 $("zero").onclick=()=>{
  if($("zero").disabled)return;
- if(!legacyShared&&!gan&& !confirm("Каретка фізично перебуває точно в центрі троса? Обидва відліки буде обнулено."))return;
+ if(!legacyShared&&!(mixedGan&&selected===2)&& !confirm("Каретка фізично перебуває точно в центрі троса? Обидва відліки буде обнулено."))return;
  if(!connected||!ws||ws.readyState!==1){$("notice").textContent="Немає зв’язку. Мітку не змінено.";return;}
  $("notice").textContent="Очікуємо підтвердження центрування каретки "+selected+"…";
  send({type:"zero"});
