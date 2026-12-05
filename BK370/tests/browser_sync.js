@@ -17,10 +17,12 @@ function browser(name){
  const sockets=[],messages=[],intervals=[];let clock=1000;
  const document={getElementById:e,querySelector:e,querySelectorAll:s=>buttons[s]||[],createElement:()=>new Element(),activeElement:null,addEventListener(){}};
  class WebSocket{static OPEN=1;constructor(){this.readyState=1;sockets.push(this)}send(msg){messages.push(JSON.parse(msg))}close(){this.readyState=3}}
- const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>clock},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},confirm:()=>true,console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
+ const context=vm.createContext({document,window:{addEventListener(){}},HTMLElement:Element,WebSocket,location:{hostname:'motor-control.local'},performance:{now:()=>clock},setInterval:fn=>{intervals.push(fn);return intervals.length},clearInterval(){},setTimeout(){},clearTimeout(){},confirm:()=>{throw new Error("Unexpected native dialog")},alert:()=>{throw new Error("Unexpected native dialog")},prompt:()=>{throw new Error("Unexpected native dialog")},console,URLSearchParams,AbortController,fetch:()=>new Promise(()=>{})});
  vm.runInContext(script(name),context);
  return {e,sockets,messages,intervals,context,buttons,advance:ms=>{clock+=ms;},send:s=>sockets[0].onmessage({data:JSON.stringify(s)})};
 }
+assert.doesNotMatch(script('WebUi'),/\b(?:alert|confirm|prompt)\s*\(/);
+assert.doesNotMatch(fs.readFileSync(root+'/previews/BK370_main_olive.html','utf8'),/\b(?:alert|confirm|prompt)\s*\(/);
 const a=browser('WebUi'),b=browser('WebUi');
 const sample={online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:35,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:false,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:1,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startPwm:35,risePct:50,startTime:.5,accelRate:6.3,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:33,hasIna226:true,currentLimitA:8,maxSpeed:1.9};
 const data={type:'state',linked:false,nodeOnline:true,trackLengths:[19,19],railM:9.5,limitM:9.3584195,wheelbaseM:.283161,carriages:[{...sample},{...sample}],ui:{selected:1,calibration:false,telemetryDetails:false,metricPresets:[5,5],drafts:[{},{}]},notice:''};
