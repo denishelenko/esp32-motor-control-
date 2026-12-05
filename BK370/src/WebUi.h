@@ -522,10 +522,10 @@ function setState(s){
  pairRunning=!!s.pairRunning;pairCorridor=!!s.pairCorridor;pairTestMaxKmh=Number(s.pairTestMaxKmh)||1.8;
  pairAligning=!!s.pairAligning;
  if(pairAligning||(wasPairRunning&&!pairRunning)||(!pairRunning&&!pairCorridor&&Number(s.pairPhase)===15))pairSelected=false;
+ else if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  sharedTargetBlock=s.sharedTargetBlock||"—";sharedPairBlock=s.sharedPairBlock||"—";
  sharedUnderlyingBlock=s.sharedUnderlyingBlock||"—";sharedMotionPending=!!s.sharedMotionPending;
  sharedJogNode=Number(s.calJogNode)||0;
- else if(pairRunning&&Number(s.pairPhase)<16)pairSelected=true;
  sharedJogLeft=[!!s.sharedJogLeft1,!!s.sharedJogLeft2];
  sharedJogRight=[!!s.sharedJogRight1,!!s.sharedJogRight2];
  calJogSettling=!!s.calJogSettling;calJogKmh=Number(s.calJogKmh)||1.08;
@@ -600,7 +600,12 @@ function connect(){
  let receivedState=false;
  socket.onmessage=e=>{
   if(socket!==ws)return;
-  try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;receivedState=true;setState(s);if(first&&socket.readyState===1)socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));}if(s.type==="notice")$("notice").textContent=s.message}catch(_){}
+  try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;setState(s);receivedState=true;if(first&&socket.readyState===1)socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));}if(s.type==="notice")$("notice").textContent=s.message}catch(error){
+   console.error("BK370 telemetry/UI",error);
+   receivedState=false;hasState=false;
+   $("connectionReason").textContent="Помилка інтерфейсу: "+String(error.message||error);
+   setConnected(false);
+  }
  };
  socket.onclose=e=>disconnect(socket,"WebSocket закрито · код "+(e?.code??"—"));
  socket.onerror=()=>disconnect(socket,"Помилка WebSocket");
