@@ -9,6 +9,7 @@
 #include "LastRunTrace.h"
 #include "PositionTicks.h"
 #include "SharedPairSequence.h"
+#include "EndpointProgress.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -296,7 +297,7 @@ class MotorGroup {
   }
   // Only release the feedback latch; never rewrite encoder origins.
   bool resetFeedbackFault(uint32_t now) {
-    if(fault!=MotorFault::None&&fault!=MotorFault::NoFeedback)return false;
+    if(fault!=MotorFault::None&&fault!=MotorFault::NoFeedback&&fault!=MotorFault::TargetNotReached)return false;
     if(!pairQuiet(now)||!hardwareReady_||!pwmReady_[0]||!pwmReady_[1]||
        !refreshEncoders(now)||!pairQuiet(now))return false;
     if(centered&&calibrated()) {
@@ -455,6 +456,7 @@ class MotorGroup {
   }
   void stop(uint32_t now, const char *reason) {
     if (mode != Mode::Idle || applied[0] || applied[1]) {
+      if(endpoint_.active())logEndpoint(now,reason);
       stopPoint=tracePoint(now); ++stopSequence;
       lastStopReason = reason; lastStopAt = now;
       log("STOP", "%s", reason);
@@ -479,7 +481,7 @@ class MotorGroup {
     waiting_ = false;
     reversalWaiting_ = false;
     diagnostics_.reset();
-    feedbackSuspectMask_=0;
+    feedbackSuspectMask_=0;endpoint_.reset();
     finalPhase_ = FinalPhase::Drive;
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
@@ -632,6 +634,16 @@ class MotorGroup {
     const float remaining = float(error.actualM);
     const float controlRemaining = float(error.controlM);
     if (positioning) {
+      if (!waiting_ && positionKnown && ordinaryPositionCommand() && !endpoint_.active()) {
+        const float request=std::min(presetKmh(speed)/3.6f,std::min(speedCapMps,trackingCapMps));
+        const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
+            startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM());
+        if(std::min(remaining,boundaryLeft)<=std::max(zones.brake,stopLeadM())) {
+          endpoint_.begin(now,count,sign);
+          log("ENDPOINT","braking start pos=%+.3f target=%+.3f remaining=%.3f M1=%lld M2=%lld",
+              position,target,remaining,(long long)count[0],(long long)count[1]);
+        }
+      }
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
           const float next = program == 1 ? (target == high_ ? low_ : high_) : nextTarget();
@@ -647,11 +659,23 @@ class MotorGroup {
       }
     }
     const bool creeping = finalPhase_ == FinalPhase::Creep;
+    if(endpoint_.active() && ordinaryPositionCommand()) {
+      const uint8_t missing=endpoint_.sample(now,count);
+      if(missing) {
+        // Read both channels before classifying a final-approach timeout.
+        log("ENDPOINT","no progress mask=%u age M1/M2=%lu/%lu ms",unsigned(missing),
+            (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now));
+        failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout");
+        return;
+      }
+    }
     const unsigned stalled=diagnostics_.update(now,sign,applied,wheelMps(0),wheelMps(1));
     if(stalled) log("WARN", "M%u slow M%u moves %s%s PWM=%d/%d",stalled,3-stalled,directionName(),nearEdge?" edge":"",applied[0],applied[1]);
     for (unsigned i = 0; i < 2; ++i) {
       int64_t progress;
       if (feedback_[i].sample(count[i], now, progress) && progress <= 0) {
+        // The endpoint watchdog owns missing progress; reversal stays immediate.
+        if(progress==0&&endpoint_.active()&&ordinaryPositionCommand())continue;
         latch(progress < 0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
         const auto &cfg = settings_[i];
         const int physical = cfg.reverseMotor ? -applied[i] : applied[i];
@@ -752,6 +776,11 @@ class MotorGroup {
     if (mode == Mode::Timed && RampDownMs)
       targetMps = min(targetMps, limitMps * min(1.0f, (duration_ - elapsed) / float(RampDownMs)));
     if (creeping) targetMps = min(limitMps, FinalCreepMps);
+    // Keep a small feasible speed on the final slope, outside the stop margin.
+    if(endpoint_.active()&&ordinaryPositionCommand()&&distanceLeft>stopLeadM()) {
+      const float feasible=std::sqrt(2.f*(tuning.decelDkmh/36.f)*std::max(0.f,distanceLeft-stopLeadM()));
+      targetMps=std::max(targetMps,std::min({speedCapMps,presetKmh(speed)/3.6f,FinalCreepMps,feasible}));
+    }
     return targetMps;
   }
   bool driveBalancedWheels(int sign,float targetMps,bool creeping,float updateSeconds,
@@ -855,6 +884,12 @@ class MotorGroup {
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
           correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,pairCorridor_?2.0f:slowShared?.6f:1.2f);
       if(capScale<1.f)integral_[i]=std::min(integral_[i],oldIntegral);
+      const bool assist=endpoint_.active()&&ordinaryPositionCommand()&&!stopping&&
+          endpoint_.age(i,now)>=EndpointProgress::WarnMs&&reachable>.025f&&
+          fabsf(wheelMps(i))<.02f&&fabsf(measured[i])<.025f&&capScale>=.999f&&
+          (!oneSuspect||i==suspected)&&
+          fabsf(target-positionForTarget(target))>stopLeadM()+.01f;
+      if(assist) duty=EndpointProgress::assist(duty,previousDuty[i],ceiling,updateSeconds,true);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
@@ -907,6 +942,21 @@ class MotorGroup {
     const float requestedCeiling = maxPwm / 100.0f;
     return min(constrain(settings_[i].dutyMultiplier, 0.0f, 1.0f), requestedCeiling);
   }
+  void logEndpoint(uint32_t now,const char* why) const {
+    const int64_t a=endpoint_.travel(0,count[0]),b=endpoint_.travel(1,count[1]);
+    const float am=float(a)*metersPerCount_[0],bm=float(b)*metersPerCount_[1];
+    log("ENDPOINT","%s target=%+.3f pos=%+.3f remaining=%+.3f",why,target,position,target-positionForTarget(target));
+    log("ENDPOINT","brake ticks M1=%lld M2=%lld travel=%+.3f/%+.3f m delta=%+.1f cm",
+        (long long)a,(long long)b,am,bm,(am-bm)*100.f);
+    log("ENDPOINT","PWM=%d/%d speed=%.2f/%.2f km/h no-progress=%lu/%lu ms",
+        applied[0],applied[1],wheelMps(0)*3.6f,wheelMps(1)*3.6f,
+        (unsigned long)endpoint_.age(0,now),(unsigned long)endpoint_.age(1,now));
+    log("ENDPOINT","difference is odometry; slip, stall or encoder loss not distinguished");
+  }
+  void failEndpoint(uint32_t now,uint8_t motor,const char* reason) {
+    latch(MotorFault::TargetNotReached,motor);
+    stop(now,reason);
+  }
   enum class FinalPhase : uint8_t { Drive, Brake, Creep };
   bool serviceFinalApproach(float remaining, float controlRemaining, uint32_t now) {
     const bool ordinary = ordinaryPositionCommand();
@@ -917,7 +967,8 @@ class MotorGroup {
     if (finalPhase_ == FinalPhase::Drive && controlRemaining > stopLeadM() && !quietNearTarget) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
     if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
-      stop(now, "braking or creep timed out");
+      if(ordinary)failEndpoint(now,0,"target not reached: braking timeout");
+      else stop(now, "braking or creep timed out");
       return true;
     }
     const float tolerance = ordinary ? PositionSettleToleranceM : mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
@@ -957,14 +1008,16 @@ class MotorGroup {
     if (ordinary) {
       // Do not advance a program after an overshoot or an excessive short stop.
       if (remaining < -PositionNumericToleranceM || remaining > tolerance || mode == Mode::Target) {
-        stop(now, remaining < -PositionNumericToleranceM ? "target overshot" :
-                  remaining > tolerance ? "stopped short; no automatic restart" : "at target, wheels stopped");
+        if(remaining>tolerance)failEndpoint(now,0,"target not reached: stopped short");
+        else stop(now, remaining < -PositionNumericToleranceM ? "target overshot" : "at target, wheels stopped");
         return true;
       }
     } else {
       stop(now, remaining < -TargetToleranceM ? "target overshot" : remaining > tolerance ? "stopped short; no automatic restart" : "at target, wheels stopped");
       return true;
     }
+    if(endpoint_.active())logEndpoint(now,"segment complete");
+    endpoint_.reset();
     saveStop(target, segmentStartM_, int8_t(direction_));
     logMoveEnd(now, "segment complete");
     waiting_ = true;
@@ -1061,7 +1114,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
     diagnostics_.reset();
-    feedbackSuspectMask_=0;
+    feedbackSuspectMask_=0;endpoint_.reset();
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
       feedback_[i].reset();
@@ -1169,6 +1222,7 @@ class MotorGroup {
   Encoder encoder_[2];
   uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];
+  EndpointProgress endpoint_;
   uint8_t feedbackSuspectMask_=0;
   WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;

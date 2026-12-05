@@ -7,7 +7,7 @@
 #include "EventLog.h"
 
 namespace bk370 {
-enum class MotorFault : uint8_t { None, EncoderRead, PwmOutput, NoFeedback, Reversed, WheelMismatch, TrackOverrun };
+enum class MotorFault : uint8_t { None, EncoderRead, PwmOutput, NoFeedback, Reversed, WheelMismatch, TrackOverrun, TargetNotReached };
 
 inline const char *motorFaultMessage(MotorFault fault) {
   switch (fault) {
@@ -17,6 +17,7 @@ inline const char *motorFaultMessage(MotorFault fault) {
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
     case MotorFault::WheelMismatch: return "Розбіжність енкодерів перевищила допустимий поріг";
     case MotorFault::TrackOverrun: return "Вихід за межі робочої зони троса";
+    case MotorFault::TargetNotReached: return "Не досягнуто кінцевої точки. Перевірте підйом, тягу та енкодери; деталі в журналі ENDPOINT";
     default: return "";
   }
 }

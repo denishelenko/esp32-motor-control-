@@ -458,7 +458,8 @@ function redraw(){
   if(!item.online)return [];
   const prefix=single?"":"Каретка "+(i+1)+" · ";
   const alerts=[];
-  if(item.fault)alerts.push(prefix+(item.faultMotor?"M"+item.faultMotor+(item.referenceFault?(item.faultMotor===1?" (праве колесо, ймовірно випереджає; перевірте пробуксовування або зупинку M2)":" (ліве колесо, ймовірно випереджає; перевірте пробуксовування або зупинку M1)"):"")+" · ":"")+item.fault+
+  if(item.targetNotReached)alerts.push(prefix+"Не досягнуто точки"+(item.faultMotor?" · M"+item.faultMotor+": недостатній приріст":" · загальна зупинка обох приводів")+". Перевірте ENDPOINT у журналі: відліки, PWM та різниця від початку гальмування.");
+  else if(item.fault)alerts.push(prefix+(item.faultMotor?"M"+item.faultMotor+(item.referenceFault?(item.faultMotor===1?" (праве колесо, ймовірно випереджає; перевірте пробуксовування або зупинку M2)":" (ліве колесо, ймовірно випереджає; перевірте пробуксовування або зупинку M1)"):"")+" · ":"")+item.fault+
     (item.referenceFault?(shared?". Зупиніть обидві каретки, скиньте стару мітку та повторно позначте фізичний край.":
       item.canZero?". Перевірте причину, поставте каретку у фізичний центр і натисніть «Позначити поточне місце як центр».":". Дочекайтеся зупинки обох коліс (350 мс без відліків).") : ""));
   if(item.overCurrent)alerts.push(prefix+"Двигуни та сервопривід зупинено: INA226 зафіксував "+Number(item.tripAmps).toFixed(2)+" А (поріг "+Number(item.currentLimitA||8).toFixed(1)+" А). Програма завершена. Перевірте навантаження та скиньте помилку вручну.");

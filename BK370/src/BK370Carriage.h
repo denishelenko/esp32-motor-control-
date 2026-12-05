@@ -1868,7 +1868,7 @@ class Firmware {
         const bool resetLocal=shared||selected==1;
         const bool resetRemote=shared||selected==2;
         const auto allowed=[](const Status& s) {
-          return (s.fault==MotorFault::None||s.fault==MotorFault::NoFeedback)&&
+          return (s.fault==MotorFault::None||s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached)&&
             s.mode==Mode::Idle&&!s.pwm[0]&&!s.pwm[1]&&!s.servo&&!s.locked&&!s.overCurrent;
         };
         if((shared&&(!runtimeShared_||!remoteRuntimeShared_))||
@@ -1877,9 +1877,10 @@ class Firmware {
               !remotePairQuiet_||remotePairServoMoving_))) {
           notifyClient("Відновлення недоступне: потрібні справне живлення, зупинка, зв’язок і відсутність інших помилок.");return;
         }
-        if((!resetLocal||own.fault!=MotorFault::NoFeedback)&&
-           (!resetRemote||remoteState_.fault!=MotorFault::NoFeedback)) {
-          notifyClient("Активної помилки відсутності імпульсів немає.");return;
+        const auto recoverable=[](MotorFault x){return x==MotorFault::NoFeedback||x==MotorFault::TargetNotReached;};
+        if((!resetLocal||!recoverable(own.fault))&&
+           (!resetRemote||!recoverable(remoteState_.fault))) {
+          notifyClient("Активної помилки енкодера або недосягнення цілі немає.");return;
         }
         Command c;c.op=Op::Reset;c.value=1;
         if(shared){runtimeFault_=true;voltageRecoveryPending_=pairStopRecoveryPending_=false;}
@@ -2333,7 +2334,8 @@ class Firmware {
     obj["ready"] = s.ready;
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
-    obj["feedbackFault"] = s.fault==MotorFault::NoFeedback;
+    obj["targetNotReached"] = s.fault==MotorFault::TargetNotReached;
+    obj["feedbackFault"] = s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached;
     obj["powered"] = s.powered;
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;
