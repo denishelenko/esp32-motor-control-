@@ -2557,7 +2557,8 @@ class Firmware {
     const char* mode=d["mode"]|"";
     const uint8_t value=!strcmp(mode,"red")?LightRed:!strcmp(mode,"green")?LightGreen:!strcmp(mode,"strobe")?LightStrobe:0;
     if(!mute&&!autoStrobe&&!value)return;
-    const bool both=!mute&&!autoStrobe&&Role==1&&linked_;
+    // Auto-strobe preference applies to both nodes, independent of motion sync.
+    const bool both=Role==1&&(autoStrobe||(!mute&&linked_));
     const bool own=selected==1||both, remote=Role==1&&(selected==2||both);
     if(remote&&(!online||lightPending_)){notifyClient("K2: очікуйте зв’язку або підтвердження LED");return;}
     auto desired=[&](uint8_t old) {
