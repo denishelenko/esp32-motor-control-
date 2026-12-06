@@ -1,6 +1,7 @@
 #pragma once
 #include "MotorGroup.h"
 #include "SharedRunTrace.h"
+#include "LightControl.h"
 #include <new>
 #ifdef ARDUINO
 #include <esp_heap_caps.h>
@@ -23,7 +24,7 @@ class Carriage {
     }
     if constexpr (UseIna226) battery.begin();
     servo.begin();
-    lastActivityAt_ = millis();
+    lightAt_ = millis();
     for (uint8_t pin : {RedPin, GreenPin, StrobePin}) {
       pinMode(pin, OUTPUT);
       digitalWrite(pin, LOW);
@@ -33,7 +34,7 @@ class Carriage {
     traceServoBeforeStop_ = servo.enabled;
     motors.stop(now, reason);
     servo.off();
-    test_ = LightTest::Off;
+    pairLight_=false;
     traceService(now);
   }
   // Repeated jog heartbeats do not replace the report.
@@ -80,14 +81,19 @@ class Carriage {
       if constexpr (!UseIna226) return false;
       if (!powerReady(now) || servo.enabled || servo.moving(now) ||
           !motors.configurePairCorridor(cmd.op==Op::PairArm,now,cmd.value==1)) return false;
+      pairLight_=false;
       return cmd.op==Op::PairDisarm || servo.close(now);
     }
     if (cmd.op==Op::PairMove || cmd.op==Op::PairServo) {
       if (!motors.pairCorridor() || !motors.pairQuiet(now) || !powerReady(now) || motors.faulted()) return false;
       if (cmd.op==Op::PairMove)
         return !servo.enabled && !servo.moving(now) && motors.moveTo(cmd.metres,now);
-      if (cmd.value==1) return servo.openPreset(servo.selected,false,now);
-      if (cmd.value==0) return servo.close(now);
+      if (cmd.value==1) {
+        const bool ok=servo.openPreset(servo.selected,false,now);
+        pairLight_=ok;lightAt_=now;
+        return ok;
+      }
+      if (cmd.value==0) {pairLight_=false;return servo.close(now);}
       return false;
     }
     if (motors.pairCorridor() && cmd.op!=Op::Abort && cmd.op!=Op::Stop &&
@@ -111,7 +117,7 @@ class Carriage {
       else
 #endif
         motors.stop(now, "command · brake LOW/LOW");
-      test_ = LightTest::Off;
+      pairLight_=false;
       if (cmd.op == Op::Stop && !wheelTest) {
         if (powerAllowed(now)) servo.close(now);
         else servo.off();
@@ -141,8 +147,18 @@ class Carriage {
     if (cmd.op == Op::ServoTiming) return servo.setCycleTiming(uint16_t(cmd.servoOpenTicks) * 100,
         uint16_t(cmd.servoClosedTicks) * 100);
     if (cmd.op == Op::Speed) { if (!speedPreset(cmd.speed)) return false; motors.setSpeed(cmd.speed); return true; }
-    if (cmd.op == Op::Servo || cmd.op == Op::Start || cmd.op == Op::Program) {
+    if (cmd.op == Op::ServoAngles) {
+      // Settings may move the servo only while motors are stationary.
+      if (!powerReady(now)||motors.faulted()||motors.mode!=Mode::Idle||
+          !motors.wheelsQuiet(now,350)||servo.moving(now)||
+          !validServoAngles(cmd.servoClosed,cmd.servoOpen)) return false;
+      const bool opened=servo.enabled&&servo.angle!=servo.closedAngle;
+      if (!servo.configure(cmd.servoClosed,cmd.servoOpen))return false;
+      return opened?servo.openPreset(servo.selected,false,now):servo.close(now);
+    }
+    if (cmd.op == Op::Servo) {
       if (!servo.configure(cmd.servoClosed, cmd.servoOpen)) return false;
+      pairLight_=false;
     }
     if (cmd.op == Op::Servo && !cmd.direction) {
       if (powerAllowed(now)) servo.close(now);
@@ -150,18 +166,10 @@ class Carriage {
       return true;
     }
     if (!powerReady(now) || motors.faulted()) return false;
-    if (cmd.op == Op::LightTest) {
-      if (motors.mode != Mode::Idle || servo.enabled || servo.moving(now) ||
-          cmd.value < uint8_t(LightTest::Red) || cmd.value > uint8_t(LightTest::Strobe)) return false;
-      test_ = static_cast<LightTest>(cmd.value);
-      testAt_ = now;
-      return true;
-    }
-    test_ = LightTest::Off;
     switch (cmd.op) {
       case Op::Servo:
         return cmd.duration ? servo.hold(cmd.servoOpen, cmd.duration, now) :
-            servo.openPreset(cmd.servoOpen, motors.mode == Mode::Program, now);
+            servo.openPreset(cmd.servoOpen, false, now);
       case Op::WheelTest:
         return cmd.value >= 1 && cmd.value <= 2 && wheelTestReady(now) &&
             motors.startWheelTest(cmd.value - 1, now);
@@ -226,30 +234,44 @@ class Carriage {
     motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY),trackingCapMps);
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
+    if(!permit||motors.faulted()||!motors.pairCorridor())pairLight_=false;
     servo.tick(now);
     traceService(now);
-    // Lights describe local hardware, not the coordinator's permission to drive.
-    const bool operational = (linkOk || sharedLightLink) && power && !motors.faulted();
-    if (!operational || now - testAt_ >= 3000) test_ = LightTest::Off;
-    const bool strobing = servo.enabled && servo.angle >= 90 && servo.angle <= 180 &&
-        servo.angle != servo.closedAngle;
-    const bool moving = motors.applied[0] || motors.applied[1] || servo.moving(now) || strobing;
-    if (moving && !moving_) blinkAt_ = now;
-    if (moving || moving_) lastActivityAt_ = now;
-    moving_ = moving;
-    constexpr uint32_t GreenQuietMs = 500;
-    const bool greenReady = !moving && now - lastActivityAt_ >= GreenQuietMs && motors.wheelsQuiet(now, GreenQuietMs);
-    if (strobing && !strobing_) strobeAt_ = now;
-    strobing_ = strobing;
-    const bool testing = test_ != LightTest::Off;
-    const bool testBlink = (now - testAt_) / 125 % 2 == 0;
-    led(RedPin, operational && (testing ? test_ == LightTest::Red && testBlink : moving && (now - blinkAt_) / 125 % 2 == 0), red_);
-    led(GreenPin, operational && (testing ? test_ == LightTest::Green && testBlink : greenReady && !standby_), green_);
-    led(StrobePin, operational && (testing ? test_ == LightTest::Strobe && testBlink : strobing && (now - strobeAt_) / 125 % 2 == 0), strobe_);
+    updateLights(now);
   }
+  bool setLights(uint8_t preference,uint32_t now) {
+    if(!validLight(preference))return false;
+    if(light_!=preference) {
+      light_=preference;lightAt_=now;
+      log("LED","mode=%u muted=%u",unsigned(light_&LightModeMask),unsigned(bool(light_&LightMuted)));
+    }
+    updateLights(now);
+    return true;
+  }
+  uint8_t lightState() const {
+    return light_|(lightBlocked()?LightSuppressed:0)|(autoLight()?LightAuto:0);
+  }
+ private:
+  bool lightBlocked() const {
+    if constexpr(UseIna226)return battery.batteryCritical()||battery.batteryShutdown()||battery.overCurrent;
+    return false;
+  }
+  bool autoLight() const {
+    return pairLight_&&motors.pairCorridor()&&servo.enabled&&servo.angle!=servo.closedAngle;
+  }
+  void updateLights(uint32_t now) {
+    const auto out=lightOutputs(light_,lightBlocked(),autoLight(),now-lightAt_);
+    if(!out.red)led(RedPin,false,red_);
+    if(!out.green)led(GreenPin,false,green_);
+    if(!out.strobe)led(StrobePin,false,strobe_);
+    if(out.red)led(RedPin,true,red_);
+    if(out.green)led(GreenPin,true,green_);
+    if(out.strobe)led(StrobePin,true,strobe_);
+  }
+ public:
   bool standbyReady(uint32_t now) const {
     return motors.mode == Mode::Idle && !motors.applied[0] && !motors.applied[1] &&
-        motors.wheelsQuiet(now, 500) && !servo.enabled && !servo.moving(now) && test_ == LightTest::Off;
+        motors.wheelsQuiet(now, 500) && !servo.enabled && !servo.moving(now);
   }
   void setStandby(bool enabled) { standby_ = enabled; }
   bool batteryShutdown() const { return UseIna226 && battery.batteryShutdown(); }
@@ -259,6 +281,7 @@ class Carriage {
   bool batteryRestartReady(uint32_t now) const {return UseIna226 && battery.restartReady(now) && standbyReady(now);}
   void enterBatteryStandby() {
     standby_ = true;
+    pairLight_=false;
     led(RedPin, false, red_); led(GreenPin, false, green_); led(StrobePin, false, strobe_);
     if constexpr (UseIna226) battery.reduceSampling();
   }
@@ -280,7 +303,7 @@ class Carriage {
     s.finishSpeedDkmh = motors.finishSpeedDkmh;
     s.decelDm = motors.decelDm;
     s.tuning = motors.tuning;
-    s.lightTest = test_;
+    s.lightTest = static_cast<LightTest>(lightState());
     s.hasIna226 = UseIna226;
     if constexpr (UseIna226) {
       s.mv = battery.valid ? battery.millivolts : 0;
@@ -356,12 +379,7 @@ class Carriage {
     return true;
   }
   bool startProgram(uint8_t id, uint32_t now) {
-    if (!motors.startProgram(id, now)) return false;
-    if (!servo.cycling() && !servo.cycle(servo.selected, now)) {
-      motors.stop(now, "servo PWM error");
-      return false;
-    }
-    return true;
+    return motors.startProgram(id, now);
   }
   void led(uint8_t pin, bool on, bool &old) {
     if (old == on) return;
@@ -374,10 +392,9 @@ class Carriage {
   MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
   BatteryMonitor battery;
   ServoOutput servo;
-  LightTest test_ = LightTest::Off;
-  uint32_t testAt_ = 0, blinkAt_ = 0, strobeAt_ = 0;
-  uint32_t lastActivityAt_ = 0;
-  bool red_ = false, green_ = false, strobe_ = false, moving_ = false, strobing_ = false;
+  uint8_t light_=DefaultLight;
+  uint32_t lightAt_=0;
+  bool red_=false,green_=false,strobe_=false,pairLight_=false;
   bool standby_ = false;
 };
 }

@@ -12,6 +12,7 @@
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include "Motion.h"
+#include "LightControl.h"
 #include "WebUi.h"
 #include "LogPage.h"
 #include "PwmHistory.h"
@@ -61,7 +62,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit();
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 32);
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -183,7 +184,13 @@ class Firmware {
 #ifndef BK_MIXED_GAN
       server_.on("/", HTTP_GET, [this] {
         if (criticalStandby_) { serveBatteryPage(); return; }
-        server_.send(200, "text/html; charset=utf-8", "<meta charset='utf-8'><a href='/logs'>Журнал K2</a> · <a href='/logs2'>Останній запуск</a> · <a href='/battery/status'>Живлення</a> · <a href='/network'>Мережа</a>");
+        if constexpr(HomeWifi) {
+          const String target=String("http://")+(SwapCarriageRoles?RemoteHostName:SiteHostName)+".local/?carriage=2";
+          server_.sendHeader("Location",target);server_.sendHeader("Cache-Control","no-store");
+          server_.send(302,"text/plain; charset=utf-8","Керування K2 через головну каретку");
+        } else {
+          server_.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><p>Для керування підключіться до Wi-Fi головної каретки.</p><a href='http://192.168.4.1/?carriage=2'>Керування K2</a> · <a href='/logs'>Журнал K2</a> · <a href='/logs2'>Останній запуск</a> · <a href='/battery/status'>Живлення</a> · <a href='/network'>Мережа</a>");
+        }
       });
 #endif
       if constexpr (!HomeWifi && !MixedGan) server_.addMiddleware([this](WebServer &, Middleware::Callback next) {
@@ -305,6 +312,7 @@ class Firmware {
         if (!online && wasOnline_) {
           log("RADIO", "BK2 disconnected");
           runs_[1].lost();
+          lightPending_=false;
           if (linked_ || sharedInterlockActive()) stopBoth(now, "paired carriage lost");
           linked_ = false;
           pending_ = Command{};
@@ -322,6 +330,7 @@ class Firmware {
           }
           sequence_++;
         }
+        if(lightPending_&&now-lightRequestedAt_>=1500U){lightPending_=false;notifyClient("K2: немає підтвердження LED");}
         if (now - sentAt_ >= 45) sendCommand(now);
       }
       if constexpr (Role==1 && !MixedGan) {
@@ -802,6 +811,8 @@ class Firmware {
       p.status.target=sharedTrackingCap(1,now);
       // Command packets use this spare flag to allow stationary remote HTTP.
       p.status.ready=sharedHttpSafe(now) && pending_.op==Op::Idle;
+      // Independent lighting request, no motion sequence changes.
+      if(lightPending_&&remoteHandshake_){p.status.lightTest=static_cast<LightTest>(lightDesired_);p.status.remainingMs=lightRevision_;}
     }
     send(p, now);
   }
@@ -821,6 +832,8 @@ class Firmware {
       p.command.duration=power.age;p.command.direction=int8_t(power.reason);p.command.speed=power.lowSamples;
       p.command.servoClosed=uint8_t(power.minimumMv);p.command.servoOpen=uint8_t(power.minimumMv>>8);
       p.command.servoOpenTicks=uint8_t(power.tripMv);p.command.servoClosedTicks=uint8_t(power.tripMv>>8);
+      // Tuning is unused in status packets; echo the LED revision.
+      memcpy(&p.command.tuning,&lightAppliedRevision_,sizeof(lightAppliedRevision_));
     }
     const char *line = nullptr;
     p.logSequence = eventLog.next(acknowledgedLogSequence_, line);
@@ -851,6 +864,7 @@ class Firmware {
           remoteBoot_ = p.sender;
           acknowledgedLogSequence_ = 0;
           appliedSeq_ = p.sequence;
+          lightAppliedRevision_=0;
           remoteArmed_ = true;
           commandAccepted_ = true;
         }
@@ -861,6 +875,14 @@ class Firmware {
         remotePairCap_=std::isfinite(p.status.maxMps)?std::clamp(p.status.maxMps,0.f,SharedMaxKmh/3.6f):0.f;
         remotePairTrackingCap_=std::isfinite(p.status.target)?std::clamp(p.status.target,0.f,remotePairCap_):0.f;
         if (p.logSequence <= eventLog.latest()) acknowledgedLogSequence_ = p.logSequence;
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+        if constexpr(!MixedGan) {
+          const uint8_t requested=uint8_t(p.status.lightTest);
+          if(validLight(requested)&&newerLightRevision(p.status.remainingMs,lightAppliedRevision_)) {
+            if(local_.setLights(requested,now))lightAppliedRevision_=p.status.remainingMs;
+          }
+        }
+#endif
         if (p.sequence == appliedSeq_) continue;
         appliedSeq_ = p.sequence;
         if constexpr (!HomeWifi && !MixedGan) {
@@ -883,6 +905,7 @@ class Firmware {
           armParking(false);
           linked_ = false;
           remoteBoot_ = p.sender;
+          lightPending_=false;
           trackLengthM_[1] = 2 * TrackHalfLengthM;
           ui_.metricPreset[1] = 5;
           remoteLogSequence_ = 0;
@@ -900,6 +923,8 @@ class Firmware {
         }
         remoteState_ = p.status;
         if constexpr (!MixedGan) {
+          uint32_t lightAck=0;memcpy(&lightAck,&p.command.tuning,sizeof(lightAck));
+          if(lightPending_&&p.receiver==boot_&&lightAck==lightRevision_&&lightPreference(uint8_t(p.status.lightTest))==lightDesired_)lightPending_=false;
           remoteRuntimeShared_=(p.command.value&1)!=0;
           remotePairCorridor_=(p.command.value&2)!=0;
           remotePairQuiet_=(p.command.value&4)!=0;
@@ -1481,7 +1506,7 @@ class Firmware {
       switch(pending_.op) {
         case Op::Idle:case Op::Stop:case Op::Abort:case Op::MotorStop:
         case Op::SharedSetup:case Op::PairRecover:case Op::Reset:case Op::Zero:case Op::ClearReference:
-        case Op::Speed:case Op::TrackLength:case Op::SpeedProfile:case Op::ServoTiming:case Op::CurrentLimit:
+        case Op::Speed:case Op::TrackLength:case Op::SpeedProfile:case Op::ServoTiming:case Op::ServoAngles:case Op::CurrentLimit:
           break;
         default:return false;
       }
@@ -1892,6 +1917,10 @@ class Firmware {
       return;
     }
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
+    if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")) {
+      if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
+      return;
+    }
     if(pairActive(pairPhase_)) {
       if(!strcmp(type,"stop")||!strcmp(type,"brake")) {
         stopBoth(now,"pair stopped by operator");lease_.release();
@@ -2106,6 +2135,10 @@ class Firmware {
     } else if (!strcmp(type, "servo")) {
       c.op = Op::Servo;
       c.direction = (d["enabled"] | true) ? 1 : 0;
+    } else if (!strcmp(type,"servo_angles")) {
+      if constexpr(MixedGan)return;
+      if(current.mode!=Mode::Idle||current.pwm[0]||current.pwm[1]||pending_.op!=Op::Idle){notifyClient("Зупиніть каретку та дочекайтеся підтвердження команди");return;}
+      c.op=Op::ServoAngles;
     } else if (!strcmp(type, "servo_timing")) {
       if (!d["openMs"].is<int>() || !d["closedMs"].is<int>()) return;
       const int openMs = d["openMs"].as<int>(), closedMs = d["closedMs"].as<int>();
@@ -2121,14 +2154,6 @@ class Firmware {
       c.op = Op::TrackLength;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
-    else if (!strcmp(type, "light_test")) {
-      const char *output = d["output"] | "";
-      if (!strcmp(output, "red")) c.value = uint8_t(LightTest::Red);
-      else if (!strcmp(output, "green")) c.value = uint8_t(LightTest::Green);
-      else if (!strcmp(output, "mosfet")) c.value = uint8_t(LightTest::Strobe);
-      else return;
-      c.op = Op::LightTest;
-    }
     else if (!strcmp(type, "zero")) c.op = Op::Zero;
     else if (!strcmp(type, "clear_reference") && sharedInterlockActive() && Role == 1) c.op = Op::ClearReference;
     else if (!strcmp(type, "survey") && SharedCable && Role == 1) c.op = Op::Survey;
@@ -2139,11 +2164,11 @@ class Firmware {
       if (c.duration != 1000 && c.duration != 2000 && c.duration != 5000 && c.duration != 10000) return;
     } else return;
 
-    if (c.op == Op::Servo || c.op == Op::Start || c.op == Op::Program) {
+    if (c.op == Op::Servo || c.op == Op::ServoAngles) {
       const int closeAngle = d["servoClosed"] | int(current.servoClosed);
       const int openAngle = d["servoOpen"] | int(current.servoSelected);
-      if (closeAngle < 0 || closeAngle > 90 || openAngle != closeAngle + 90) {
-        notifyClient("Виберіть нуль серво від 0° до 90°; відкриття дорівнює нулю +90°.");
+      if (!validServoAngles(closeAngle,openAngle)) {
+        notifyClient("Кути серво: 0 ≤ закриття < відкриття ≤ 180°.");
         return;
       }
       c.servoClosed = uint8_t(closeAngle);
@@ -2283,7 +2308,7 @@ class Firmware {
     const bool manualJog=!MixedGan && !SharedCable && !strcmp(type,"jog");
     if(manualJog && c.op==Op::Jog)c.value=1;
     const bool synchronized = c.op == Op::Survey || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
-        c.op != Op::ServoTiming && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
+        c.op != Op::ServoTiming && c.op != Op::ServoAngles && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
@@ -2293,9 +2318,9 @@ class Firmware {
       return;
     }
     const bool settingCommand = c.op == Op::Speed ||
-        c.op == Op::SpeedProfile || c.op == Op::ServoTiming || c.op == Op::TrackLength || c.op == Op::CurrentLimit;
+        c.op == Op::SpeedProfile || c.op == Op::ServoTiming || c.op == Op::ServoAngles || c.op == Op::TrackLength || c.op == Op::CurrentLimit;
     if (remote && (pending_.op == Op::Speed ||
-        pending_.op == Op::SpeedProfile || pending_.op == Op::ServoTiming || pending_.op == Op::TrackLength ||
+        pending_.op == Op::SpeedProfile || pending_.op == Op::ServoTiming || pending_.op == Op::ServoAngles || pending_.op == Op::TrackLength ||
         pending_.op == Op::CurrentLimit) &&
         c.op != Op::Stop && c.op != Op::MotorStop) {
       notifyClient("Дочекайтеся підтвердження налаштування від другої каретки.");
@@ -2358,6 +2383,28 @@ class Firmware {
       sendCommand(now);
     }
   }
+  void handleLight(const JsonDocument &d,const char* type,int selected,bool online,uint32_t now) {
+    const bool mute=!strcmp(type,"light_mute");
+    if(mute&&!d["muted"].is<bool>())return;
+    const char* mode=d["mode"]|"";
+    const uint8_t value=!strcmp(mode,"red")?LightRed:!strcmp(mode,"green")?LightGreen:!strcmp(mode,"strobe")?LightStrobe:0;
+    if(!mute&&!value)return;
+    const bool both=!mute&&Role==1&&linked_;
+    const bool own=selected==1||both, remote=Role==1&&(selected==2||both);
+    if(remote&&(!online||lightPending_)){notifyClient("K2: очікуйте зв’язку або підтвердження LED");return;}
+    auto desired=[&](uint8_t old) {
+      if(!validLight(old))old=DefaultLight;
+      return mute?muteLight(old,d["muted"].as<bool>()):selectLight(old,value);
+    };
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+    if(own)local_.setLights(desired(lightPreference(local_.lightState())),now);
+#endif
+    if(remote) {
+      lightDesired_=desired(lightPreference(uint8_t(remoteState_.lightTest)));
+      if(++lightRevision_==0)++lightRevision_;
+      lightPending_=true;lightRequestedAt_=now;
+    }
+  }
   void serializeStatus(JsonObject obj, const Status &s, bool online, int8_t rssi, bool carriage2 = false) {
     obj["online"] = online;
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);
@@ -2408,7 +2455,13 @@ class Firmware {
     obj["servoPosition"] = s.servoTarget;
     obj["servoEnabled"] = s.servo;
     obj["servoTravel90Ms"] = ServoTravel90Ms;
-    obj["lightTest"] = uint8_t(s.lightTest);
+    const uint8_t lighting=uint8_t(s.lightTest);
+    const char* ledMode=(lighting&LightModeMask)==LightRed?"red":(lighting&LightModeMask)==LightStrobe?"strobe":"green";
+    obj["ledMode"]=ledMode;
+    obj["ledEffectiveMode"]=(lighting&LightAuto)?"strobe":ledMode;
+    obj["ledMuted"]=bool(lighting&LightMuted);
+    obj["ledSuppressed"]=bool(lighting&LightSuppressed);
+    obj["ledPending"]=carriage2&&lightPending_;
     obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";
     obj["testRemainingMs"] = s.remainingMs;
     obj["surveyed"] = s.surveyed;
@@ -2524,6 +2577,7 @@ class Firmware {
     ui["telemetryDetails"] = ui_.telemetryOpen;
     if (pending_.op == Op::SpeedProfile) ui["pendingSetting"] = "ramp";
     else if (pending_.op == Op::ServoTiming) ui["pendingSetting"] = "timing";
+    else if (pending_.op == Op::ServoAngles) ui["pendingSetting"] = "servo_angles";
     else if (pending_.op == Op::TrackLength) ui["pendingSetting"] = "track";
     else if (pending_.op == Op::CurrentLimit) ui["pendingSetting"] = "current";
     reconcileUi(1, local_.status(now), local_.trackLength());
@@ -2626,6 +2680,9 @@ class Firmware {
   RunSummary runs_[2];
   uint32_t pwmAt_ = 0;
   uint16_t powerSeq_[2]{};
+  uint8_t lightDesired_=DefaultLight;
+  uint32_t lightRevision_=0,lightAppliedRevision_=0,lightRequestedAt_=0;
+  bool lightPending_=false;
   bool remoteHandshake_ = false;
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
   bool identityOk_=true;

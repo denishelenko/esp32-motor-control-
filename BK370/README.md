@@ -545,3 +545,7 @@ pio run -e main_ota -t upload
 ```
 
 Збережені hostname залишаються за фізичними платами. Після перестановки сайт відкривається за адресою carriage-01.local. Після обох OTA перезапустіть плати, позначте фізичний центр і перевірте напрямки моторів на закріпленому стенді. Спільний режим використовує нові логічні K1/K2: розташуйте каретки відповідно до їхніх зон. Не використовуйте старий і новий порядок одночасно. Калібрування в Settings.h продовжують редагуватися за фізичним номером. Окремий стендовий firmware motor_calibration_ota не змінено. Заміна місць не виконується на ходу.
+
+### Fold7 / LED / servo
+
+Approved preview: `previews/BK370_Fold7_FINAL.html`. Main uses the approved markup/CSS with real WebSocket transport; Remote uses Main as coordinator. Normal programs no longer cycle servo. Manual servo positions support 0 <= close < open <= 180 (check mechanical limits before physical tests). Angle changes are accepted only while stationary. The existing safety stops still close or disable the servo. PairServo Open alone enables automatic strobe until close/abort; muted and critical power override all outputs. Default green after reboot, red/green steady, 12 V strobe 4 Hz. LED preferences are per-carriage and volatile; linked mode changes both selected outputs, mute is per node. A separate radio revision/ack avoids overwriting motion commands. Both normal/swapped nodes must use matching firmware (radio profile bit 32). Physical testing is required; the UI has commanded/estimated servo position, no angle sensor.

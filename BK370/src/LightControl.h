@@ -1,0 +1,23 @@
+#pragma once
+#include <stdint.h>
+
+namespace bk370 {
+// Low two bits: preference. High bits: mute, protection and pair override.
+constexpr uint8_t LightModeMask=3, LightMuted=128, LightSuppressed=64, LightAuto=32;
+constexpr uint8_t LightRed=1, LightGreen=2, LightStrobe=3, DefaultLight=LightGreen;
+constexpr bool validLight(uint8_t v) {
+  return (v&LightModeMask)!=0 && (v&~(LightModeMask|LightMuted))==0;
+}
+constexpr uint8_t lightPreference(uint8_t v) {return v&(LightModeMask|LightMuted);}
+constexpr uint8_t selectLight(uint8_t old,uint8_t mode) {return (old&LightMuted)|mode;}
+constexpr uint8_t muteLight(uint8_t old,bool mute) {return (old&LightModeMask)|(mute?LightMuted:0);}
+constexpr bool newerLightRevision(uint32_t next,uint32_t old) {return next!=0&&int32_t(next-old)>0;}
+constexpr bool validServoAngles(int close,int open) {return close>=0&&close<open&&open<=180;}
+struct LightOutputs {bool red,green,strobe;};
+constexpr LightOutputs lightOutputs(uint8_t state,bool blocked,bool pairAuto,uint32_t elapsed) {
+  const bool on=validLight(state)&&!(state&LightMuted)&&!blocked;
+  const uint8_t mode=pairAuto?LightStrobe:state&LightModeMask;
+  return {on&&mode==LightRed,on&&mode==LightGreen,
+    on&&mode==LightStrobe&&((elapsed/125U)%2U==0)};
+}
+}
