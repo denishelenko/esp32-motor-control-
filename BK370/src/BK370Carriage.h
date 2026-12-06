@@ -1845,12 +1845,16 @@ class Firmware {
       const auto own=local_.status(now);
       if(!online||!remoteHandshake_||!linked_||sharedInterlockActive()||
           !own.powered||own.fault!=MotorFault::None||own.mode!=Mode::Program) {
-        stopBoth(now,"independent sync: K1/link interlock");lease_.release();return;
+        stopBoth(now,"independent sync: K1/link interlock");lease_.release();
+        notifyClient("Синхронну програму зупинено: K1 або зв’язок. Перевірте журнал.");
+        return;
       }
       if(pending_.op==Op::Program)return; // Wait for START acknowledgement.
       if(remoteState_.fault!=MotorFault::None||!remoteState_.powered||
           remoteState_.mode!=Mode::Program||remoteState_.program!=own.program) {
-        stopBoth(now,"independent sync: K2 program interrupted");lease_.release();return;
+        stopBoth(now,"independent sync: K2 program interrupted");lease_.release();
+        notifyClient("Синхронну програму зупинено: K2. Перевірте журнал.");
+        return;
       }
       if(pending_.op!=Op::Idle)return;
       const uint32_t a=own.remainingMs,b=remoteState_.remainingMs;
@@ -1864,6 +1868,7 @@ class Firmware {
         if(!linkedBarrierSince_)linkedBarrierSince_=now;
         if(now-linkedBarrierSince_>=120000U) {
           stopBoth(now,"independent sync: pass barrier timeout");lease_.release();
+          notifyClient("Синхронну програму зупинено: час очікування проходу вичерпано.");
         }
       } else linkedBarrierSince_=0;
     }
@@ -1993,7 +1998,7 @@ class Firmware {
       if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
       return;
     }
-    if(linkedProgramActive_) {
+    if(linkedProgramActive_ && strcmp(type,"servo")) {
       if(!strcmp(type,"stop")||!strcmp(type,"brake")) {
         stopBoth(now,"independent synchronized stop");lease_.release();
       } else notifyClient("Триває синхронна програма двох тросів. Для зміни параметрів натисніть СТОП.");
@@ -2443,6 +2448,10 @@ class Firmware {
         pending_.op == Op::CurrentLimit) &&
         c.op != Op::Stop && c.op != Op::MotorStop) {
       notifyClient("Дочекайтеся підтвердження налаштування від другої каретки.");
+      return;
+    }
+    if(linkedProgramActive_ && c.op==Op::Servo && pending_.op!=Op::Idle) {
+      notifyClient("Дочекайтеся підтвердження попередньої команди.");
       return;
     }
     if (remote && !online && c.op != Op::Stop) {

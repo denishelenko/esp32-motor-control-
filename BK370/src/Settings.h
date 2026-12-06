@@ -130,7 +130,7 @@ constexpr float TravelDutyRisePerSecond = 1.5f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;
-constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 10;
+constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 20;
 constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
 constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;

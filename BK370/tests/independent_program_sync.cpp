@@ -22,7 +22,12 @@ int main() {
     assert(x==y&&x>=-1.f&&x<=1.f);
   }
   assert(linkedFineSpeed(.0279f,1.f,1.f)>0.f);
-  assert(std::fabs(linkedFineSpeed(.0279f,1.f,1.f)-1.f/3.6f)<.00001f);
+  assert(std::fabs(linkedFineSpeed(.0279f,1.f,1.f)-2.f/3.6f)<.00001f);
+  assert(linkedStopAccepted(-.0394f,true));
+  assert(!linkedStopAccepted(-.051f,true));
+  assert(!linkedStopAccepted(-.0394f,false));
+  assert(linkedStopLead(2.f/3.6f,.015f,.10f)>.05f);
+  assert(linkedStopLead(0.f,.015f,.10f)==.015f);
   MotionTuning tuning;
   assert(tuning.accelDm==20 && tuning.finalCm==10 && tuning.valid());
   auto plan=travelPlan(10.f,1.5f,5.f/3.6f,2.f/3.6f,1.f/3.6f,tuning,.015f);

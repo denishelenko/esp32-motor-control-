@@ -5,8 +5,14 @@
 
 namespace bk370 {
 constexpr float LinkedPositionToleranceM=.002f;
-// A single stop at 1 km/h needs a practical settled-position window.
-constexpr float LinkedStopAcceptanceM=.025f;
+// Bounded settled-position window for independent programs.
+constexpr float LinkedStopAcceptanceM=.050f;
+inline float linkedStopLead(float toward,float configured,float finalM) {
+  return std::max(configured,std::min(finalM*.8f,std::max(0.f,toward)*.10f));
+}
+inline bool linkedStopAccepted(float remaining,bool safeGeometry) {
+  return safeGeometry&&std::isfinite(remaining)&&std::fabs(remaining)<=LinkedStopAcceptanceM;
+}
 
 class IndependentProgramGate {
  public:
@@ -40,8 +46,8 @@ inline float linkedRandomTarget(uint8_t program,uint32_t seed,uint32_t segment,f
   if(previous+step<-1.f||previous+step>1.f)step=previous<=0.f?distance:-distance;
   return std::clamp(previous+step,-1.f,1.f);
 }
-inline float linkedFineSpeed(float remaining,float limit,float boundaryCap) {
-  return remaining<=0.f?0.f:std::max(0.f,std::min({limit,boundaryCap,1.f/3.6f}));
+inline float linkedFineSpeed(float remaining,float limit,float boundaryCap,float finish=2.f/3.6f) {
+  return remaining<=0.f?0.f:std::max(0.f,std::min({limit,boundaryCap,std::max(1.f/3.6f,finish)}));
 }
 inline bool linkedFineBrake(float remaining,float toward,float tolerance,float stoppingDistance) {
   return remaining<=tolerance||(toward>.02f&&remaining<=stoppingDistance+.001f);
