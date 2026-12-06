@@ -265,7 +265,7 @@ main>section.telemetry:not(.fold-alerts){padding:8px 0 0;margin-top:6px;border-t
 <p class="sectionTitle" id="speedLabel">Максимальна швидкість, км/год</p>
 <div aria-labelledby="speedLabel" class="speed" id="speedPresets" role="group"><button data-speed="5" type="button">5</button><button data-speed="7.5" type="button">7,5</button><button data-speed="10" type="button">10</button><button data-speed="15" type="button">15</button><button data-speed="20" type="button">20</button></div>
 </div>
-<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p class="runMeta" hidden="" id="manualJogHint" role="status"></p><section class="calibrationPanel" id="wheelTestPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button disabled="" id="wheelTest1" type="button">Поворот колеса M1</button><button disabled="" id="wheelTest2" type="button">Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section hidden="" id="sharedSetup"><p id="sharedInstructions"></p><button id="survey" type="button">Відкалібрувати обидві до центра</button> <button id="clearReference" type="button">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section class="calibrationPanel" id="rampPanel"><p><strong>Профіль швидкості</strong> · зони адаптуються до заданої швидкості в межах часток дистанції. За недостатньої гальмівної дистанції цільова швидкість зменшується ще до розгону.</p><form id="rampSettings">
+<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце як центр</button><button id="right">Вправо</button></div><p class="runMeta" hidden="" id="manualJogHint" role="status"></p><section class="calibrationPanel" id="wheelTestPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button disabled="" id="wheelTest1" type="button">Поворот колеса M1</button><button disabled="" id="wheelTest2" type="button">Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section hidden="" id="sharedSetup"><p id="sharedInstructions"></p><button id="survey" type="button">Відкалібрувати обидві до центра</button> <button id="clearReference" type="button">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section class="calibrationPanel" id="rampPanel"><p><strong>Профіль швидкості</strong> · розгін триває до розрахованої швидкості, якщо вистачає гальмівного запасу. Орієнтир гальмування — 20%, за потреби зона збільшується.</p><form id="rampSettings">
 <label>Стартова швидкість, км/год<input id="startKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/></label>
 <label>Кінцева швидкість, км/год<input id="finishKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/></label>
 <label>Базова зона гальмування, м<input id="decelM" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/></label>
@@ -276,8 +276,6 @@ main>section.telemetry:not(.fold-alerts){padding:8px 0 0;margin-top:6px;border-t
 <label>Прискорення, км/год за с<input id="accelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/></label>
 <label>Гальмівне прискорення, км/год за с<input id="decelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/></label>
 <label>Запас зупинки до цілі, м<input id="stopM" inputmode="decimal" max="0.100" min="0.011" required="" step="0.001" type="number"/></label>
-<label>Макс. частка старту й розгону, %<input id="accelShare" max="70" min="10" required="" step="1" type="number"/></label>
-<label>Макс. частка гальмування, %<input id="brakeShare" max="70" min="10" required="" step="1" type="number"/></label>
 <button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
 <section class="calibrationPanel" id="servoTimingPanel"><p>Час серво в автоматичних режимах · вибрана каретка</p><form id="servoTimingSettings">
 <label>Відкрито, с<input id="servoOpenSeconds" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/></label>
@@ -311,7 +309,7 @@ let ws,selected=1,linked=false,drag=false,dragCarriage=0,jogTimer,jogPointer=nul
 let cancelledTargetDrag=false,pendingSetting="";
 const pendingDrafts=new Map();
 const rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null], trackDraft=[null,null], currentLimitDraft=[null,null], trackLengths=[19,19];
-const rampFields=["startKmh","finishKmh","decelM","holdM","accelM","finalM","startTime","accelRate","decelRate","stopM","accelShare","brakeShare"];
+const rampFields=["startKmh","finishKmh","decelM","holdM","accelM","finalM","startTime","accelRate","decelRate","stopM"];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,compiledLimit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="",wheelTestReady=false;
 $("sharedSetup").hidden=!shared;
 if(shared)$("calibration").open=true;
@@ -788,9 +786,9 @@ $("rampSettings").onsubmit=event=>{
  event.preventDefault();
  if(!event.currentTarget.checkValidity())return;
  const ramp=readRampFields();
- if(ramp.accelShare+ramp.brakeShare>90){$("rampStatus").textContent="Залиште щонайменше 10% дистанції для рівномірного руху.";return;}
+ 
  if(ramp.finalM>=ramp.decelM||ramp.stopM>=ramp.finalM){$("rampStatus").textContent="Відстані мають відповідати: запас зупинки < фінальна ділянка < зона гальмування.";return;}
- send({type:"speed_profile",...ramp,start:ramp.startKmh,finish:ramp.finishKmh});
+ send({type:"speed_profile",...ramp,start:ramp.startKmh,finish:ramp.finishKmh,accelShare:33,brakeShare:20});
 };
 function readServoTiming(){return {openMs:Math.round($("servoOpenSeconds").valueAsNumber*1000),closedMs:Math.round($("servoClosedSeconds").valueAsNumber*1000)}}
 for(const [id,key] of [["servoOpenSeconds","openMs"],["servoClosedSeconds","closedMs"]])$(id).oninput=()=>{if($(id).validity.valid)shareDraft(key,Math.round($(id).valueAsNumber*1000))};
@@ -943,7 +941,7 @@ for(const [id,dir] of [["left","left"],["right","right"]]){
   jogPointer=e.pointerId;jogCarriage=selected;
   const refresh=()=>send({type:"jog",direction:dir,carriage:jogCarriage});
   refresh();
-  jogTimer=setInterval(refresh,160);
+  jogTimer=setInterval(refresh,100);
  };
  b.onpointerup=stopJog;
  b.onpointercancel=stopJog;
@@ -965,7 +963,7 @@ setConnected(false);
 
 // Local ESP32 protocol simulator. No real WebSocket is opened.
 const simClamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const simDefaults={ledMode:"green",ledMuted:false,ledSuppressed:false,online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:100,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:true,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2.5,finishKmh:2.5,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startTime:.5,accelRate:6.3,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:33,hasIna226:true,currentLimitA:8,maxSpeed:1.9,lightTest:0,powerReason:"none",outputPwm:20,volts:11.86,amps:2.1,watts:24.9,charge:81,enc1:0,enc2:0,wheelSpeed1:1.2,wheelSpeed2:1.2,wheelPwm1:20,wheelPwm2:20,targetKmh:5,mode:"програма"};
+const simDefaults={ledMode:"green",ledMuted:false,ledSuppressed:false,online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:100,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:true,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:3.5,finishKmh:3,decelM:1.5,holdM:.1,accelM:1.5,finalM:.15,startTime:.3,accelRate:10,decelRate:4,balancePct:50,stopM:.015,accelShare:33,brakeShare:20,hasIna226:true,currentLimitA:8,maxSpeed:1.9,lightTest:0,powerReason:"none",outputPwm:20,volts:11.86,amps:2.1,watts:24.9,charge:81,enc1:0,enc2:0,wheelSpeed1:1.2,wheelSpeed2:1.2,wheelPwm1:20,wheelPwm2:20,targetKmh:5,mode:"програма"};
 const simNew=(i)=>({...simDefaults,rssi:i?-65:-51,position:i?3:-3,target:i?-8.9:8.9,volts:i?12.5:11.86,charge:i?91:81,v:i?-1.25:1.25,phase:0,cycle:false,motion:"program",direction:i?-1:1,segment:0,lightUntil:0,runAt:0,peak:5,peakA:2.1,turnTest:null});
 const sim={cars:[simNew(0),simNew(1)],lengths:[19,19],link:true,shared:false,pair:false,pairPhase:0,ui:{selected:1,calibration:false,telemetryDetails:false,metricPresets:[5,5],drafts:[{},{}]},notice:"",boot:861503,elapsed:0,jog:0,logs:[]};
 const simLog=s=>{sim.logs.push("["+sim.elapsed.toFixed(2)+" s] "+s);if(sim.logs.length>250)sim.logs.shift()};

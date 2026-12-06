@@ -35,13 +35,13 @@ class SpeedCapGuard {
 // Each wheel retains its own PI correction while the common target rises.
 inline float wheelDuty(float target,float measured,float metresPerTurn,float feedForward,float ceiling,
                        float trim,float sampleSeconds,float applied,float updateSeconds,
-                       float& integral,float fraction=.25f,float fallRate=INFINITY) {
+                       float& integral,float fraction=.25f,float fallRate=INFINITY,float riseRate=DriverDutyRisePerSecond) {
   if (target<=0 || ceiling<=0) { integral=0; return 0; }
   const float effective=balancedTargetMps(target,trim,fraction);
   const float error=(effective-measured)/std::max(.001f,metresPerTurn);
   const float base=std::clamp(feedForward*effective/target,0.f,ceiling)+SpeedKp*error;
   integral=std::clamp(integral,-ceiling,ceiling);
-  const float slew=std::clamp(applied+DriverDutyRisePerSecond*updateSeconds,0.f,ceiling);
+  const float slew=std::clamp(applied+riseRate*updateSeconds,0.f,ceiling);
   const float next=base+integral;
   // Conditional integration against the output limits.
   if ((error>0 && next<std::min(ceiling,slew)) || (error<0 && next>0))

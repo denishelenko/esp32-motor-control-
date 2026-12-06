@@ -37,8 +37,8 @@ a.e('startKmh').value='2.4';a.e('startKmh').oninput();assert.deepEqual(a.message
 data.ui.drafts[0]={startKmh:2.4,metres:12,openMs:2000,amps:4.5};feed();
 for(const tab of [a,b]){assert.equal(Number(tab.e('startKmh').value),2.4);assert.equal(Number(tab.e('trackLength').value),12);assert.equal(Number(tab.e('target').max),9.5);assert.equal(Number(tab.e('servoOpenSeconds').value),2);assert.equal(Number(tab.e('currentLimit').value),4.5)}
 assert.equal(a.e('startPwm').oninput,undefined);assert.equal(a.e('risePct').oninput,undefined);
-data.ui.drafts[0].stopM=.03;data.ui.drafts[0].accelShare=30;data.ui.drafts[0].brakeShare=35;feed();assert.equal(Number(b.e('stopM').value),.03);assert.equal(Number(b.e('accelShare').value),30);assert.equal(Number(b.e('brakeShare').value),35);
-a.e('rampSettings').onsubmit({preventDefault(){},currentTarget:a.e('rampSettings')});assert.equal(a.messages.at(-1).type,'speed_profile');assert.equal(a.messages.at(-1).startPwm,undefined);assert.equal(a.messages.at(-1).stopM,.03);assert.equal(a.messages.at(-1).accelShare,30);assert.equal(a.messages.at(-1).brakeShare,35);assert.ok(JSON.stringify(a.messages.at(-1)).length<384);
+data.ui.drafts[0].stopM=.03;data.ui.drafts[0].accelShare=30;data.ui.drafts[0].brakeShare=35;feed();assert.equal(Number(b.e('stopM').value),.03);
+a.e('rampSettings').onsubmit({preventDefault(){},currentTarget:a.e('rampSettings')});assert.equal(a.messages.at(-1).type,'speed_profile');assert.equal(a.messages.at(-1).startPwm,undefined);assert.equal(a.messages.at(-1).stopM,.03);assert.equal(a.messages.at(-1).accelShare,33);assert.equal(a.messages.at(-1).brakeShare,20);assert.ok(JSON.stringify(a.messages.at(-1)).length<384);
 a.e('speed7.5').onclick();assert.equal(a.messages.at(-1).speed,7.5);
 data.carriages[0].stopM=.03;delete data.ui.drafts[0].stopM;
 data.carriages[0].startKmh=2.4;data.trackLengths[0]=12;delete data.ui.drafts[0].metres;delete data.ui.drafts[0].startKmh;feed();assert.equal(Number(a.e('target').max),6);assert.equal(Number(b.e('target').max),6);

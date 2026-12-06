@@ -2151,9 +2151,8 @@ class Firmware {
       const float stopM=d["stopM"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::StopMm,stopM)) return;
       c.tuning.stopMm=uint8_t(lroundf(stopM*1000.f));
-      const float accelShare=d["accelShare"] | -1.f, brakeShare=d["brakeShare"] | -1.f;
-      if (!SharedUiState::valid(SharedUiState::AccelShare,accelShare) || !SharedUiState::valid(SharedUiState::BrakeShare,brakeShare)) return;
-      c.tuning.accelShare=uint8_t(accelShare); c.tuning.brakeShare=uint8_t(brakeShare);
+      // Preserve legacy packet layout; ordinary travel uses fixed nominal zones.
+      c.tuning.accelShare=33; c.tuning.brakeShare=20;
       if (!c.tuning.valid() || c.tuning.finalCm/100.f>=ramp) return;
     }
     else if (!strcmp(type, "current_limit")) {

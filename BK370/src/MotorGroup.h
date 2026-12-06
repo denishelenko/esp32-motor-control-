@@ -710,8 +710,9 @@ class MotorGroup {
     if (positioning) {
       if (!waiting_ && positionKnown && ordinaryPositionCommand() && !endpoint_.active()) {
         const float request=std::min(presetKmh(speed)/3.6f,std::min(speedCapMps,trackingCapMps));
-        const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
-            startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM());
+        const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
+            startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM()):travelPlan(segmentLength_,decelDm/10.f,request,
+            startSpeedDkmh/36.f,finishSpeedDkmh/36.f,tuning,stopLeadM()).zones;
         const float zone=independentPrecision()?std::max(zones.brake,PrecisionApproach::ZoneM):zones.brake;
         if(std::min(remaining,boundaryLeft)<=std::max(zone,stopLeadM())) {
           endpoint_.begin(now,count,sign);endpointBalance_.reset();
@@ -833,9 +834,11 @@ class MotorGroup {
   }
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,float speedCapMps) const {
-    const bool slowMode = mode == Mode::Survey || mode == Mode::Park || (side_ && mode == Mode::Jog);
+    const bool manual = mode == Mode::Jog;
+    const bool slowMode = mode == Mode::Survey || mode == Mode::Park;
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
-    if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
+    if (manual) limitMps=min(limitMps,!positionKnown||calibrationJog_||(side_&&!surveyed_)?UnreferencedJogMaxMps:(side_?SharedJogMaxMps:ManualJogMaxMps));
+    else if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     // Short pair corrections may have no feasible cruise zone.
     if(pairCorridor_ && positioning && segmentLength_<=.15f) {
       const float distance=std::min(remaining,boundaryLeft);
@@ -844,17 +847,21 @@ class MotorGroup {
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
-    const MotionZones zones=positioning && !slowMode ?
+    const bool travel=ordinaryPositionCommand()&&!pairCorridor_;
+    const TravelPlan plan=travel?travelPlan(segmentLength_,decelDm/10.f,limitMps,startMps,finishMps,tuning,stopLeadM()):TravelPlan{};
+    const MotionZones zones=travel?plan.zones:positioning && !slowMode ?
         adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,limitMps,startMps,finishMps,stopLeadM()) :
         motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
-    // For known target distances, reserve enough braking room before accelerating.
-    if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
-    const float startEnvelope=tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    if (travel) limitMps=plan.peak;
+    else if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
+    const float startEnvelope=manual?jogStart(limitMps,elapsed):travel?travelStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning):
+        mode==Mode::Timed?responsiveStart(limitMps,startMps,travelled,elapsed/1000.f,tuning):
+        tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
     float targetMps=startEnvelope;
     float distanceLeft = positioning ? remaining : INFINITY;
     if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
     if (isfinite(distanceLeft)) {
-      const float approach=tunedEnd(limitMps,finishMps,distanceLeft,zones,tuning,stopLeadM());
+      const float approach=travel?travelEnd(limitMps,finishMps,distanceLeft,zones,tuning,stopLeadM()):tunedEnd(limitMps,finishMps,distanceLeft,zones,tuning,stopLeadM());
       targetMps=min(targetMps,approach);
     }
     if (mode == Mode::Timed && RampDownMs)
@@ -998,9 +1005,11 @@ class MotorGroup {
         continue;
       }
       const float oldIntegral=integral_[i];
+      const float riseRate=stopping||precision||pairCorridor_||slowShared||runtimeShared_?DriverDutyRisePerSecond:
+          mode==Mode::Jog?ManualJogDutyRisePerSecond:ordinaryPositionCommand()||mode==Mode::Timed?TravelDutyRisePerSecond:DriverDutyRisePerSecond;
       const float integralSeconds=precision?PrecisionApproach::integralSample(controlSeconds,endpoint_.age(i,now)):controlSeconds;
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
-          correction,integralSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,precision?3.f:pairCorridor_?2.0f:slowShared?.6f:1.2f);
+          correction,integralSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],trimFraction,precision?3.f:pairCorridor_?2.0f:slowShared?.6f:1.2f,riseRate);
       if(capScale<1.f)integral_[i]=std::min(integral_[i],oldIntegral);
       const bool assist=endpoint_.active()&&ordinaryPositionCommand()&&!stopping&&
           endpoint_.age(i,now)>=EndpointProgress::WarnMs&&reachable>.025f&&
@@ -1301,8 +1310,9 @@ class MotorGroup {
         directionName(), segmentStartM_, target, segmentLength_);
     if (m == Mode::Target || m == Mode::Program) {
       const float request=presetKmh(speed)/3.6f, startV=startSpeedDkmh/36.f, finishV=finishSpeedDkmh/36.f;
-      const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM());
-      const float cap=plannedCruise(request,startV,finishV,zones,tuning,stopLeadM());
+      const auto plan=travelPlan(segmentLength_,decelDm/10.f,request,startV,finishV,tuning,stopLeadM());
+      const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM()):plan.zones;
+      const float cap=pairCorridor_?plannedCruise(request,startV,finishV,zones,tuning,stopLeadM()):plan.peak;
       log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
     }
     return true;

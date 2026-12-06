@@ -109,7 +109,22 @@ int main(){
  assert(presetCode(1)==-1 && presetCode(2)==-1 && presetCode(25)==-1);
  assert(!speedPreset(1) && !speedPreset(2) && !speedPreset(25));
  assert(presetCode(5)==5 && presetCode(10)==10 && presetCode(15)==15 && presetCode(20)==20);
- assert(DefaultStartSpeedDkmh==25 && DefaultFinishSpeedDkmh==25);
+ assert(DefaultStartSpeedDkmh==35 && DefaultFinishSpeedDkmh==30);
+ assert(std::fabs(jogStart(ManualJogMaxMps,200)-3.f/3.6f)<.0001f);
+ assert(jogStart(UnreferencedJogMaxMps,1000)<=UnreferencedJogMaxMps);
+ assert(jogStart(SharedJogMaxMps,1000)<=SharedJogMaxMps);
+ assert(jogStart(ManualJogMaxMps,0)==0.f);
+ for(float length:{.5f,1.f,2.f,5.f,10.f,20.f}) {
+  const float req=20.f/3.6f;
+  const auto plan=travelPlan(length,1.5f,req,3.5f/3.6f,3.f/3.6f,tune,.015f);
+  assert(plan.peak>=0.f&&plan.peak<=req);
+  assert(travelStart(plan.peak,3.5f/3.6f,0.f,10.f,plan.zones,tune)==plan.peak);
+  for(int n=0;n<=100;++n){const float d=length*n/100.f;const float v=travelEnd(plan.peak,3.f/3.6f,d,plan.zones,tune,.015f);assert(v>=0.f&&v<=plan.peak&&v*v<=2.f*(tune.decelDkmh/36.f)*std::max(0.f,d-.015f)+.0001f);}
+ }
+ float slowIntegral=0.f,fastIntegral=0.f;
+ const float slowDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,slowIntegral);
+ const float fastDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,fastIntegral,.25f,INFINITY,TravelDutyRisePerSecond);
+ assert(fastDuty>slowDuty && fastDuty<=TravelDutyRisePerSecond*.01f+.0001f);
  WheelBalance balance;for(int n=0;n<20;++n)balance.updateLinear(.7f,.4f,.05f,.3f);
  assert(balance.trim(0)>0&&balance.trim(0)<=.3f&&balance.trim(1)==0);
  balance.reset();for(int n=0;n<20;++n)balance.updateLinear(.2f,.7f,.05f,.3f);
