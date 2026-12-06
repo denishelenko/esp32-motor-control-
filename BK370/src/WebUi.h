@@ -274,7 +274,10 @@ main>section.telemetry:not(.fold-alerts){padding:8px 0 0;margin-top:6px;border-t
 #driveFault{font-size:.91rem;padding:9px 11px}
 #targetIcon[hidden],#targetDot[hidden],.nodeMarker[hidden]{display:none!important}
 @media(max-width:520px){#recoveryActions button,#quickCalibration button{font-size:.76rem;min-height:48px}}
-header .syncGroup{display:flex;align-items:center;justify-content:center;gap:8px;grid-column:1/-1;grid-row:2}
+header{grid-template-columns:1fr auto!important}
+header .status{grid-column:2;grid-row:1}
+header .logLink{grid-row:2}
+header .syncGroup{display:flex;align-items:center;justify-content:center;gap:8px;grid-column:1/-1;grid-row:3!important}
 header .syncGroup .sharedModeToggle{margin:0;font-size:.75rem;min-height:34px}
 .fold-shared-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
 .fold-shared-actions #pairProgram{grid-column:1/-1}
@@ -306,7 +309,7 @@ header .syncGroup .sharedModeToggle{margin:0;font-size:.75rem;min-height:34px}
 <label>Гальмівне прискорення, км/год за с<input id="decelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/></label>
 <label>Запас зупинки до цілі, м<input id="stopM" inputmode="decimal" max="0.100" min="0.011" required="" step="0.001" type="number"/></label>
 <button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
-<section class="calibrationPanel"><label class="sharedModeToggle"><input id="servoAutoStrobe" type="checkbox"/>Автоматично вмикати строб при відкритті</label></section><section class="calibrationPanel" style="display:none" id="servoTimingPanel"><p>Час серво в автоматичних режимах · вибрана каретка</p><form id="servoTimingSettings">
+<section class="calibrationPanel" id="servoTimingPanel"><label class="sharedModeToggle" style="font-size:.8rem;margin:0 0 7px;min-height:28px"><input id="servoAutoStrobe" type="checkbox"/>Строб при відкритті</label><p>Час серво в автоматичних режимах · вибрана каретка</p><form id="servoTimingSettings">
 <label>Відкрито, с<input id="servoOpenSeconds" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/></label>
 <label>Закрито, с<input id="servoClosedSeconds" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/></label>
 <button id="applyServoTiming" type="submit">Застосувати</button></form><p id="servoTimingStatus" role="status"></p></section>
@@ -503,10 +506,10 @@ function redraw(){
  const timing=servoTimingDraft[selected-1];
  if(timing&&timing.openMs===c.servoOpenMs&&timing.closedMs===c.servoClosedMs)servoTimingDraft[selected-1]=null;
  const pendingTiming=servoTimingDraft[selected-1];
- $("servoTimingPanel").hidden=true;
+ $("servoTimingPanel").hidden=gan;
   $("servoAutoStrobe").checked=!!c.servoAutoStrobe;
   $("servoAutoStrobe").disabled=!c.online||gan||pairRunning||pairCorridor||!!c.ledPending;
- $("applyServoTiming").disabled=!c.online||gan;
+ $("applyServoTiming").disabled=!c.online||gan||pairRunning||pairCorridor;
  for(const [id,key] of [["servoOpenSeconds","openMs"],["servoClosedSeconds","closedMs"]]){
   const input=$(id),value=(pendingTiming??{openMs:c.servoOpenMs,closedMs:c.servoClosedMs})[key];
   input.disabled=$("applyServoTiming").disabled;
@@ -524,7 +527,7 @@ function redraw(){
  renderDraft("trackLength","metres",Number(currentTrack?.metres??trackLengths[selected-1]));
  $("trackStatus").textContent=!c.online?"Каретка офлайн.":c.moving?"Спочатку зупиніть каретку.":currentTrack?
    (selected===2&&pendingSetting==="track"?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
-   `Стандартна довжина: ${trackLengths[selected-1].toFixed(1)} м. Межі та режими масштабуються автоматично.`;
+   `${shared?"Спільна довжина троса K1/K2":"Довжина троса K"+selected}: ${trackLengths[selected-1].toFixed(1)} м. Межі та режими масштабуються автоматично.`;
  const draftLimit=currentLimitDraft[selected-1];
  if(draftLimit&&Math.abs(draftLimit.amps-Number(c.currentLimitA))<.001&&Number(draftLimit.confirmMs??c.currentConfirmMs)===Number(c.currentConfirmMs))currentLimitDraft[selected-1]=null;
  const pendingLimit=currentLimitDraft[selected-1];
@@ -625,7 +628,7 @@ function redraw(){
  }
  if(shared&&!legacyShared&&!sharedReady&&bothStopped)$("surveyState").textContent="";
  drawTelemetry(c,gan);
- $("lightMute").disabled=!connected||!c.online||mixedGan||!!c.ledPending;
+ $("lightMute").disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending;
  $("lightMute").textContent=c.ledMuted?"Увімкнути LED":"Вимкнути LED";
  $("lightMute").setAttribute("aria-pressed",String(!!c.ledMuted));
  $("lightStatus").hidden=!c.ledSuppressed;
@@ -681,7 +684,7 @@ function redraw(){
   b.disabled=pairRunning||pairCorridor||gan||!c.online||(shared&&Number(b.dataset.speed)>sharedMaxKmh);
   b.setAttribute("aria-pressed",!gan&&Math.min(shared?sharedMaxKmh:20,Number(c.speed))===Number(b.dataset.speed));
  });
- const activeNode=x=>x.online&&(x.moving||x.servoEnabled);
+ const activeNode=x=>x.online&&x.moving;
  const operating=pairRunning||((legacyShared||linked)?state.some(activeNode):activeNode(c))||
    (sharedMotionPending&&(linked||selected===2))||(sharedJogNode!==0&&(linked||sharedJogNode===selected))||surveying||parking||parkWaitMs>0;
  $("stop").textContent=operating?"СТОП":"СТАРТ";
@@ -717,14 +720,14 @@ function redraw(){
   const node=state[i],button=$(i?"servoToggle2":"servoToggle");
   const open=!!node?.servoEnabled&&Number(node.servoPosition)!==Number(node.servoClosed);
   button.hidden=!node;
-  button.disabled=!connected||!node?.online||pairRunning||pairCorridor;
+  button.disabled=!connected||!node?.online||pairRunning||pairCorridor||(linked&&state.some(x=>!x.online));
   button.textContent="K"+(i+1)+" · "+(open?"ВІДКРИТО":"ЗАКРИТО");
   button.setAttribute("aria-pressed",String(open));
  }
- const mode=c.ledMode||"green";
+ const mode=c.ledEffectiveMode||c.ledMode||"green";
  all("[data-led-mode]").forEach(b=>{
   b.setAttribute("aria-pressed",String(b.dataset.ledMode===mode));
-  b.disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||(linked&&state.some(x=>!x.online||x.ledPending));
+  b.disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||!!(c.servoAutoStrobe&&c.servoEnabled)||(linked&&state.some(x=>!x.online||x.ledPending));
  });
  all(".carriage").forEach(b=>{
   const item=state[Number(b.dataset.carriage)-1];

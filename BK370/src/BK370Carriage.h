@@ -2429,7 +2429,7 @@ class Firmware {
     const bool manualJog=!MixedGan && !SharedCable && !strcmp(type,"jog");
     if(manualJog && c.op==Op::Jog)c.value=1;
     const bool synchronized = c.op == Op::Survey || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
-        c.op != Op::Servo && c.op != Op::Speed &&
+        c.op != Op::Speed &&
         c.op != Op::ServoTiming && c.op != Op::ServoAngles && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
@@ -2479,6 +2479,17 @@ class Firmware {
       return;
     }
     auto localCommand = c;
+    if(c.op==Op::Servo && synchronized) {
+      const auto own=local_.status(now);
+      if(!validServoAngles(own.servoClosed,own.servoSelected) ||
+         !validServoAngles(remoteState_.servoClosed,remoteState_.servoSelected)) {
+        notifyClient("Перевірте індивідуальні кути серво.");return;
+      }
+      localCommand.servoClosed=own.servoClosed;
+      localCommand.servoOpen=own.servoSelected;
+      c.servoClosed=remoteState_.servoClosed;
+      c.servoOpen=remoteState_.servoSelected;
+    }
     if(independentProgram) {
       localCommand.metres=local_.trackLength()/std::max(local_.trackLength(),trackLengthM_[1]);
       if(runtimeShared_&&splitCable_) {
