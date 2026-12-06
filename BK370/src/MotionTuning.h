@@ -6,7 +6,7 @@ namespace bk370 {
 struct MotionTuning {
   uint8_t holdDm=1, accelDm=15, finalCm=15;
   uint8_t reserved[2]{35,50}; // Keep radio layout.
-  uint8_t startDs=5, accelDkmh=63, decelDkmh=40, balancePct=50, stopMm=15;
+  uint8_t startDs=3, accelDkmh=100, decelDkmh=40, balancePct=50, stopMm=15;
   uint8_t accelShare=33, brakeShare=33;
   bool valid() const {
     return accelShare>=10 && brakeShare>=10 && accelShare<=70 && brakeShare<=70 && accelShare+brakeShare<=90 && holdDm<=100 && accelDm>=1 && accelDm<=100 && finalCm>=5 && finalCm<=100 &&
