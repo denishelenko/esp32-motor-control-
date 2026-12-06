@@ -601,11 +601,17 @@ class MotorGroup {
     const bool manual = mode == Mode::Jog;
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park;
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
-    if (manual) limitMps = min(limitMps, side_ ? SharedJogMaxMps : ManualJogMaxMps);
+    if (manual) limitMps = min(limitMps, !positionKnown || (side_ && !surveyed_) ? UnreferencedJogMaxMps : (side_ ? SharedJogMaxMps : ManualJogMaxMps));
     else if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
+    if (positioning && !slowMode) {
+      const auto plan=travelPlan(segmentLength_,decelDm/10.f,limitMps,startMps,finishMps,tuning,stopLeadM());
+      const float room=positionKnown ? min(remaining,boundaryLeft) : remaining;
+      return min(travelStart(plan.peak,startMps,travelled,elapsed/1000.f,plan.zones,tuning),
+                 travelEnd(plan.peak,finishMps,room,plan.zones,tuning,stopLeadM()));
+    }
     const MotionZones zones=positioning && !slowMode ?
         adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,limitMps,startMps,finishMps,stopLeadM()) :
         motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
@@ -662,7 +668,8 @@ class MotorGroup {
       const float feedForward = reachable * countsPerMeter_[i] / referenceCountsPerSecond_[i];
       float duty=wheelDuty(reachable,sign*wheelMps(i),wheelTurnMetres_[i],feedForward,ceiling,
           correction,controlSeconds,fabsf(applied[i])/1023.f,updateSeconds,integral_[i],
-           mode == Mode::Jog && !stopping ? ManualJogDutyRisePerSecond : DriverDutyRisePerSecond);
+           !stopping && mode == Mode::Jog ? ManualJogDutyRisePerSecond :
+           !stopping && ordinaryPositionCommand() ? TravelDutyRisePerSecond : DriverDutyRisePerSecond);
       if (stopping) {
         // PWM may decrease faster for PI or safety, but never rise.
         const float envelope=softStartDuty_[i]*softStopRemaining(now);
@@ -832,7 +839,7 @@ class MotorGroup {
   bool start(Mode modeWanted, Direction direction, uint32_t now, uint32_t duration = 0) {
     if (softStopping_) return false;
     if (!refreshEncoders(now)) { stop(now, "encoder read error before start"); return false; }
-    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered)) return false;
+    if (!ready() || !permitted_ || !speedCalibrated() || (!side_ && !centered && modeWanted != Mode::Jog)) return false;
     if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
                           float(count[1] - origin_[1]) * metersPerCount_[1]) > 0.5f) {
       latch(MotorFault::WheelMismatch);
@@ -879,8 +886,9 @@ class MotorGroup {
         directionName(), segmentStartM_, target, segmentLength_);
     if (m == Mode::Target || m == Mode::Program) {
       const float request=presetKmh(speed)/3.6f, startV=startSpeedDkmh/36.f, finishV=finishSpeedDkmh/36.f;
-      const auto zones=adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM());
-      const float cap=plannedCruise(request,startV,finishV,zones,tuning,stopLeadM());
+      const auto plan=travelPlan(segmentLength_,decelDm/10.f,request,startV,finishV,tuning,stopLeadM());
+      const auto &zones=plan.zones;
+      const float cap=plan.peak;
       log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
     }
     return true;
