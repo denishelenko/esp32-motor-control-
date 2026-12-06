@@ -95,7 +95,8 @@ static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
 // Independent manual speed limits; raise only after cable tests.
-constexpr float SharedJogMaxMps = 0.30f;
+constexpr float SharedJogMaxMps = 5.f / 3.6f;
+constexpr float UnreferencedJogMaxMps = 0.30f;
 constexpr float ManualJogMaxMps = 5.f / 3.6f;
 constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
@@ -114,11 +115,12 @@ constexpr uint8_t DriverPwmCeilingPercent = 100;
 constexpr uint8_t UnmonitoredPwmCeilingPercent = 35;
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
 constexpr float DriverDutyRisePerSecond = .50f;
+constexpr float TravelDutyRisePerSecond = 1.0f;
 constexpr float ManualJogDutyRisePerSecond = 1.0f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;
-constexpr uint8_t DefaultStartSpeedDkmh = 25, DefaultFinishSpeedDkmh = 25;
+constexpr uint8_t DefaultStartSpeedDkmh = 35, DefaultFinishSpeedDkmh = 30;
 constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
 constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;
