@@ -419,11 +419,11 @@ class MotorGroup {
   }
   bool startProgram(uint8_t id, uint32_t now, uint32_t syncSeed=0, float syncScale=1.f) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
-    if(syncSeed && (!independentPrecision() || mode!=Mode::Idle ||
+    if(syncSeed && ((!independentPrecision() && !(runtimeShared_&&surveyed_&&!pairCorridor_)) || mode!=Mode::Idle ||
         !std::isfinite(syncScale) || syncScale<=0.f || syncScale>1.f)) return false;
     linkedGate_.reset(syncSeed);
     linkedScale_=syncSeed?syncScale:1.f;
-    linkedNormTarget_=0.f;
+    linkedNormTarget_=runtimeShared_&&syncSeed?-1.f:0.f;
     program = id;
     programSegment_=0;
     ladderCentering_ = false;
@@ -439,7 +439,8 @@ class MotorGroup {
       ladderCentering_ = syncSeed || fabsf(position - ladderCenterM_) > TargetToleranceM;
     }
     // Establish a common logical starting point before subsequent passes.
-    const float first = syncSeed ? (id==1?automaticHigh():(automaticLow()+automaticHigh())*.5f) :
+    const float first = syncSeed ? (runtimeShared_ ? (linkedMirrored()?automaticHigh():automaticLow()) :
+        (id==1?automaticHigh():(automaticLow()+automaticHigh())*.5f)) :
         id == 1 ? (positionForTarget(automaticHigh()) < automaticHigh() - 0.1f ? automaticHigh() : automaticLow()) :
         ladderCentering_ ? ladderCenterM_ : nextTarget();
     if(!beginTarget(first, Mode::Program, now)) {linkedGate_.reset();return false;}
@@ -1094,8 +1095,9 @@ class MotorGroup {
     }
   }
   bool independentPrecision() const { return !side_&&!runtimeShared_&&!pairCorridor_; }
-  float automaticLow() const { return low_+(independentPrecision()?PrecisionApproach::reserve(low_,high_):0.f); }
-  float automaticHigh() const { return high_-(independentPrecision()?PrecisionApproach::reserve(low_,high_):0.f); }
+  bool linkedMirrored() const {return runtimeShared_&&side_<0&&linkedGate_.active()&&(linkedGate_.seed()&0x80000000U);}
+  float automaticLow() const { return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
+  float automaticHigh() const { return high_-((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
   bool lowGoal(float metres) const { return metres==low_||metres==automaticLow(); }
   bool highGoal(float metres) const { return metres==high_||metres==automaticHigh(); }
   bool precisionActive(int sign) const {
@@ -1395,12 +1397,15 @@ class MotorGroup {
     if(program!=2 && linkedGate_.active()) {
       linkedNormTarget_=linkedRandomTarget(program,linkedGate_.seed(),programSegment_,linkedNormTarget_,LimitM);
       const float low=automaticLow(),high=automaticHigh();
-      return (low+high)*.5f+linkedNormTarget_*(high-low)*.5f;
+      return (low+high)*.5f+(linkedMirrored()?-linkedNormTarget_:linkedNormTarget_)*(high-low)*.5f;
     }
     if (program != 2) return nextProgramTarget(program, position, automaticLow(), automaticHigh(), distanceScale());
-    if (ladderCentering_) ladderCentering_ = false;
+    if (ladderCentering_) {
+      ladderCentering_ = false;
+      if(runtimeShared_&&linkedGate_.active())return ladderCenterM_;
+    }
     const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
-    const float mark = ladderCenterM_ + (ladderNextRight_ ? radius : -radius);
+    const float mark = ladderCenterM_ + ((ladderNextRight_!=linkedMirrored()) ? radius : -radius);
     if (ladderNextRight_) {
       if (ladderAscending_) {
         if (ladderLevel_ < ladderMaxLevel_) ++ladderLevel_;

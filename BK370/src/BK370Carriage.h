@@ -909,7 +909,7 @@ class Firmware {
 #endif
         if (p.sequence == appliedSeq_) {
           if constexpr(!MixedGan&&!SharedCable)
-            if(!runtimeShared_&&p.command.op==Op::Idle&&p.status.count[0]>0)
+            if(p.command.op==Op::Idle&&p.status.count[0]>0)
               local_.releaseLinkedPass(uint32_t(p.status.count[0]),now);
           continue;
         }
@@ -922,7 +922,7 @@ class Firmware {
         commandAccepted_ = p.command.op == Op::Idle ||
           ((!pairDrive || (pairPermit_ && now-radioAt_<=SharedFreshMs)) && local_.execute(p.command, now));
         if constexpr(!MixedGan&&!SharedCable)
-          if(commandAccepted_&&!runtimeShared_&&p.command.op==Op::Idle&&p.status.count[0]>0)
+          if(commandAccepted_&&p.command.op==Op::Idle&&p.status.count[0]>0)
             local_.releaseLinkedPass(uint32_t(p.status.count[0]),now);
         if (commandAccepted_ && p.command.op==Op::SharedSetup) runtimeShared_=p.command.value==1;
         if (!commandAccepted_) log("RADIO", "rejected operation=%u", unsigned(p.command.op));
@@ -1844,7 +1844,7 @@ class Firmware {
     if constexpr(Role==1&&!MixedGan&&!SharedCable) {
       if(!linkedProgramActive_)return;
       const auto own=local_.status(now);
-      if(!online||!remoteHandshake_||!linked_||sharedInterlockActive()||
+      if(!online||!remoteHandshake_||!linked_||(sharedInterlockActive()&&(!splitCable_||!runtimePairHealthy(now)))||
           !own.powered||own.fault!=MotorFault::None||own.mode!=Mode::Program) {
         stopBoth(now,"independent sync: K1/link interlock");lease_.release();
         notifyClient("Синхронну програму зупинено: K1 або зв’язок. Перевірте журнал.");
@@ -2114,16 +2114,26 @@ class Firmware {
       else lease_.acquire(client,now,false);
       return;
     }
+    if(!strcmp(type,"mirror_cable")) {
+      if(runtimeShared_&&splitCable_&&linked_&&online&&!motionActive(now)&&pending_.op==Op::Idle)
+        mirrorCable_=d["enabled"]|false;
+      return;
+    }
     if (!strcmp(type,"shared_mode") || (runtimeShared_ && !strcmp(type,"track_length"))) {
       const bool enabled=!strcmp(type,"track_length") || (d["enabled"] | false);
       const float length=d["metres"] | local_.trackLength();
-      if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")))
+      const bool split=!strcmp(type,"track_length")?splitCable_:(d["split"]|false);
+      if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")&&!split))
         notifyClient("Спільний трос: зупиніть обидві каретки, перевірте довжину та зв’язок.");
-      else notifyClient(enabled ? "Спільний трос: координати збережено. Обидві мітки мають відповідати одному фізичному центру." :
+      else {
+        splitCable_=enabled&&split;mirrorCable_=false;
+        notifyClient(enabled ? "Спільний трос: координати збережено. Обидві мітки мають відповідати одному фізичному центру." :
           "Окремий режим: координати збережено.");
+      }
       return;
     }
     if (!strcmp(type,"shared_pair")) {
+      if(splitCable_) {notifyClient("Парний сценарій недоступний у режимі розподілу.");return;}
       if(!beginPair(now))rejectShared("Парна робота",selected,diagReason(pairStartBlock(now)));
       else lease_.acquire(client,now,false);
       return;
@@ -2425,7 +2435,7 @@ class Firmware {
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
     const bool independentProgram=Role==1&&!MixedGan&&!SharedCable&&synchronized&&
-        !sharedInterlockActive()&&(c.op==Op::Start||c.op==Op::Program);
+        (!sharedInterlockActive()||(runtimeShared_&&splitCable_&&!pairCorridorActive()))&&(c.op==Op::Start||c.op==Op::Program);
     if(independentProgram) {
       const auto own=local_.status(now);
       if(!online||pending_.op!=Op::Idle||own.mode!=Mode::Idle||remoteState_.mode!=Mode::Idle||
@@ -2435,7 +2445,8 @@ class Firmware {
         return;
       }
       if(c.op==Op::Start){c.op=Op::Program;c.value=current.program;}
-      c.duration=(now^boot_^sequence_)|1U;
+      c.duration=((now^boot_^sequence_)&0x7fffffffU)|1U;
+      if(runtimeShared_&&splitCable_&&mirrorCable_)c.duration|=0x80000000U;
       const float longest=std::max(local_.trackLength(),trackLengthM_[1]);
       c.metres=trackLengthM_[1]/longest;
     }
@@ -2468,8 +2479,13 @@ class Firmware {
       return;
     }
     auto localCommand = c;
-    if(independentProgram)
+    if(independentProgram) {
       localCommand.metres=local_.trackLength()/std::max(local_.trackLength(),trackLengthM_[1]);
+      if(runtimeShared_&&splitCable_) {
+        localCommand.speed=allowedSharedPreset(local_.status(now).speed)?local_.status(now).speed:SharedMaxPreset;
+        c.speed=allowedSharedPreset(remoteState_.speed)?remoteState_.speed:SharedMaxPreset;
+      }
+    }
     if (sharedInterlockActive() && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
     if (!sharedInterlockActive() && c.op == Op::Target) {
       const float shift = HalfWheelbaseM * min(1.0f, fabsf(c.metres));
@@ -2688,6 +2704,8 @@ class Firmware {
     d["linked"] = linked_;
     d["sharedAvailable"] = Role==1 && !MixedGan && !SharedCable && UseIna226;
     d["sharedMode"] = runtimeShared_;
+    d["splitCable"]=runtimeShared_&&splitCable_;
+    d["mirrorCable"]=runtimeShared_&&splitCable_&&linked_&&mirrorCable_;
     d["sharedModeMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
@@ -2805,6 +2823,7 @@ class Firmware {
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
+  bool splitCable_=false, mirrorCable_=false;
   bool voltageRecoveryPending_=false,pairStopRecoveryPending_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
   PairPhase pairPhase_=PairPhase::Idle;
