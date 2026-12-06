@@ -947,7 +947,7 @@ class Firmware {
           uint32_t lightAck=0;memcpy(&lightAck,&p.command.tuning,sizeof(lightAck));
           uint16_t confirm=0;
           memcpy(&confirm,reinterpret_cast<const uint8_t*>(&p.command.tuning)+4,sizeof(confirm));
-          remoteConfirmMs_=confirm<=OverCurrentConfirmMs?confirm:OverCurrentConfirmMs;
+          remoteConfirmMs_=confirm>=MinOverCurrentConfirmMs&&confirm<=MaxOverCurrentConfirmMs?confirm:OverCurrentConfirmMs;
           if(lightPending_&&p.receiver==boot_&&lightAck==lightRevision_&&lightPreference(uint8_t(p.status.lightTest))==lightDesired_)lightPending_=false;
           remoteRuntimeShared_=(p.command.value&1)!=0;
           remotePairCorridor_=(p.command.value&2)!=0;
@@ -2172,7 +2172,7 @@ class Firmware {
       if(d.containsKey("confirmMs")) {
         if(MixedGan||!d["confirmMs"].is<int>())return;
         const int confirm=d["confirmMs"].as<int>();
-        if(confirm<0||confirm>int(OverCurrentConfirmMs))return;
+        if(confirm<int(MinOverCurrentConfirmMs)||confirm>int(MaxOverCurrentConfirmMs))return;
         c.value=1;c.duration=uint32_t(confirm);
       }
       c.op = Op::CurrentLimit;

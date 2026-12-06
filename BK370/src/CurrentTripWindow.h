@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 namespace bk370 {
-enum class CurrentTripCause : uint8_t { None, Sustained, Clipped };
+enum class CurrentTripCause : uint8_t { None, Sustained, Clipped, HighCurrentGuard };
 
 struct CurrentPeak {
   uint32_t durationMs=0, peakUa=0, lastAt=0;

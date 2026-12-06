@@ -28,7 +28,7 @@ int main() {
   for (uint32_t t = 2000; t < 2500; t += 2) assert(read(t, 8100000U) == none);
   assert(read(2500, 8100000U, true, false, 7900000U) == none);
   // Runtime confirmation choices, including immediate mode.
-  for(uint32_t delay: {0U,50U,100U,250U,500U}) {
+  for(uint32_t delay: {500U,1000U,3000U,5000U,10000U}) {
     CurrentTripWindow configured;
     for(uint32_t dt=0;dt<delay;++dt)
       assert(configured.observe(dt,true,false,8100000U,8000000U,delay,40U)==none);
@@ -37,6 +37,14 @@ int main() {
     CurrentTripWindow saturated;
     assert(saturated.observe(0,true,true,8192000U,8000000U,delay,40U)==clipped);
   }
+  // Independent high-current guard wins over a long configured delay.
+  CurrentTripWindow configured,guard;
+  for(uint32_t dt=0;dt<3000;++dt){
+    assert(configured.observe(dt,true,false,8000000U,8000000U,10000U,40U)==none);
+    assert(guard.observe(dt,true,false,8000000U,6000000U,3000U,40U)==none);
+  }
+  assert(configured.observe(3000,true,false,8000000U,8000000U,10000U,40U)==none);
+  assert(guard.observe(3000,true,false,8000000U,6000000U,3000U,40U)==sustained);
   // Unsigned elapsed time survives millis rollover.
   assert(read(2502, 0) == none);
   constexpr uint32_t start = UINT32_MAX - 200U;

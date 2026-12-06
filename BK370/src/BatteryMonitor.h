@@ -45,7 +45,7 @@ class BatteryMonitor {
   bool setOverCurrentLimit(float amps, uint32_t confirmMs=UINT32_MAX) {
     if (confirmMs==UINT32_MAX) confirmMs=overCurrentConfirmMs();
     if (!isfinite(amps) || amps < MinMotorOverCurrentTripA || amps > MaxMotorOverCurrentTripA ||
-        confirmMs>OverCurrentConfirmMs || locked || overCurrent) return false;
+        confirmMs<MinOverCurrentConfirmMs || confirmMs>MaxOverCurrentConfirmMs || locked || overCurrent) return false;
     const uint16_t milliamps = uint16_t(lroundf(amps * 1000.0f));
     portENTER_CRITICAL(&sampleLock_);
     const bool safe=!currentTrip_.load(std::memory_order_relaxed)&&
@@ -54,6 +54,7 @@ class BatteryMonitor {
       limitMilliamp_.store(milliamps,std::memory_order_release);
       confirmMs_.store(uint16_t(confirmMs),std::memory_order_release);
       tripWindow_=CurrentTripWindow{};
+      highCurrentWindow_=CurrentTripWindow{};
     }
     portEXIT_CRITICAL(&sampleLock_);
     if(!safe)return false;
@@ -118,7 +119,8 @@ class BatteryMonitor {
       const auto at=tripSampleAt_.load(std::memory_order_relaxed);
       // Keep duration and sample timestamp within the remote log payload.
       log("POWER",cause==CurrentTripCause::Clipped?
-          "INA clip %.3fA obs=%lums t=%lu":"INA trip %.3fA dt=%lums t=%lu",
+          "INA clip %.3fA obs=%lums t=%lu":cause==CurrentTripCause::HighCurrentGuard?
+          "INA guard %.3fA dt=%lums t=%lu":"INA trip %.3fA dt=%lums t=%lu",
           tripAmps,(unsigned long)elapsed,(unsigned long)at);
     }
     if (now - readAt_ < 100) return;
@@ -335,9 +337,16 @@ class BatteryMonitor {
     freshness_.observeCurrent(now,sampleValid&&!clipped);
     const uint32_t limitUa = uint32_t(limitMilliamp_.load(std::memory_order_acquire)) * 1000U;
     const uint32_t measuredUa = sampleValid ? uint32_t(lroundf(fabsf(current) * 1000000.f)) : 0U;
-    const bool above = sampleValid && (clipped || measuredUa >= limitUa);
-    const auto cause=tripWindow_.observe(now,sampleValid,clipped,measuredUa,limitUa,
+    const bool above = sampleValid && (clipped || measuredUa >= limitUa || measuredUa >= HighCurrentGuardUa);
+    auto cause=tripWindow_.observe(now,sampleValid,clipped,measuredUa,limitUa,
         overCurrentConfirmMs(),InaFreshness::CurrentMaxAgeMs);
+    const auto guard=highCurrentWindow_.observe(now,sampleValid,clipped,measuredUa,
+        HighCurrentGuardUa,HighCurrentGuardMs,InaFreshness::CurrentMaxAgeMs);
+    uint32_t duration=tripWindow_.durationMs();
+    if(cause==CurrentTripCause::None&&guard==CurrentTripCause::Sustained){
+      cause=CurrentTripCause::HighCurrentGuard;
+      duration=highCurrentWindow_.durationMs();
+    }
     const auto& peak=tripWindow_.completedPeak();
     if(peak.valid&&!currentTrip_.load(std::memory_order_relaxed)){
       ++batch_.shortPeakCount;
@@ -351,7 +360,7 @@ class BatteryMonitor {
       if (cause!=CurrentTripCause::None&&!currentTrip_.load(std::memory_order_relaxed)) {
         tripMilliamp_.store(uint16_t((measuredUa + 500U) / 1000U), std::memory_order_relaxed);
         tripCause_.store(cause,std::memory_order_relaxed);
-        tripDurationMs_.store(tripWindow_.durationMs(),std::memory_order_relaxed);
+        tripDurationMs_.store(duration,std::memory_order_relaxed);
         tripSampleAt_.store(now,std::memory_order_relaxed);
         currentTrip_.store(true, std::memory_order_release);
       }
@@ -399,7 +408,7 @@ class BatteryMonitor {
   std::atomic<bool> reducedSampling_{false};
   uint32_t voltageRecoveryAt_ = 0;
   uint16_t voltageTripMv_=0, minimumBatchMv_=0, maximumBatchMv_=0;
-  CurrentTripWindow tripWindow_;
+  CurrentTripWindow tripWindow_,highCurrentWindow_;
   std::atomic<CurrentTripCause> tripCause_{CurrentTripCause::None};
   std::atomic<uint32_t> tripDurationMs_{0},tripSampleAt_{0};
   std::atomic<bool> currentTrip_{false};

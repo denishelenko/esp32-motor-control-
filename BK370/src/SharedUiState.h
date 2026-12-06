@@ -31,7 +31,7 @@ struct SharedUiState {
       case OpenMs: case ClosedMs: return v >= 100 && v <= 10000 && std::fmod(v, 100) == 0;
       case TrackM: return v >= 1 && v <= 100;
       case CurrentA: return v >= MinMotorOverCurrentTripA && v <= MaxMotorOverCurrentTripA;
-      case CurrentConfirmMs: return v>=0&&v<=OverCurrentConfirmMs&&std::floor(v)==v;
+      case CurrentConfirmMs: return v>=MinOverCurrentConfirmMs&&v<=MaxOverCurrentConfirmMs&&std::floor(v)==v;
       case HoldM: return v>=0 && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelM: return v>=.1f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case FinalM: return v>=.05f && v<=1 && std::fabs(v*100-std::round(v*100))<.001f;
