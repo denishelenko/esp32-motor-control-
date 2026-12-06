@@ -3,6 +3,7 @@
 #include <atomic>
 #include "Hardware.h"
 #include "InaFreshness.h"
+#include "CurrentTripWindow.h"
 
 namespace bk370 {
 enum class InaFailure : uint8_t { None, OverCurrent, LowVoltage, BusInvalid, CurrentInvalid, Stale, Locked };
@@ -101,8 +102,13 @@ class BatteryMonitor {
       overCurrent = locked = true;
       trippedAt_ = now;
       tripAmps = tripMilliamp_.load(std::memory_order_relaxed) / 1000.0f;
-      log("POWER", "INA226 trip %.3f A (limit %.1f A); motors and servo disabled; manual reset required",
-          tripAmps, overCurrentLimit());
+      const auto cause=tripCause_.load(std::memory_order_relaxed);
+      const auto elapsed=tripDurationMs_.load(std::memory_order_relaxed);
+      const auto at=tripSampleAt_.load(std::memory_order_relaxed);
+      // Keep duration and sample timestamp within the remote log payload.
+      log("POWER",cause==CurrentTripCause::Clipped?
+          "INA clip %.3fA obs=%lums t=%lu":"INA trip %.3fA dt=%lums t=%lu",
+          tripAmps,(unsigned long)elapsed,(unsigned long)at);
     }
     if (now - readAt_ < 100) return;
     if (now-readAt_>250) clearVoltageTimers();
@@ -114,6 +120,12 @@ class BatteryMonitor {
     const bool startValid = startValid_;
     const bool startClipped = startClipped_;
     portEXIT_CRITICAL(&sampleLock_);
+    if(batch.shortPeakCount) {
+      const auto& p=batch.longestShortPeak;
+      log("POWER","INA peak %.3fA %lums n=%lu t=%lu",
+          p.peakUa/1000000.0,(unsigned long)p.durationMs,
+          (unsigned long)batch.shortPeakCount,(unsigned long)p.lastAt);
+    }
 
     // The sampling task may publish just after the caller captured now.
     const uint32_t sampleAt = int32_t(batch.lastBusAt-now)>0 ? now : batch.lastBusAt;
@@ -177,6 +189,9 @@ class BatteryMonitor {
       currentTrip_.store(false, std::memory_order_release);
       recoveryStarted_ = false;
       tripMilliamp_.store(0, std::memory_order_relaxed);
+      tripCause_.store(CurrentTripCause::None,std::memory_order_relaxed);
+      tripDurationMs_.store(0,std::memory_order_relaxed);
+      tripSampleAt_.store(0,std::memory_order_relaxed);
     }
     portEXIT_CRITICAL(&sampleLock_);
     if (!safe) return false;
@@ -247,6 +262,8 @@ class BatteryMonitor {
     uint32_t attempts=0,busIoErrors=0,busRangeErrors=0,shuntIoErrors=0;
     uint16_t badBusRaw=0;
     bool busValid = false, clipped = false;
+    uint32_t shortPeakCount=0;
+    CurrentPeak longestShortPeak{};
   };
 
   static void runSampling(void *context) {
@@ -308,11 +325,23 @@ class BatteryMonitor {
     const uint32_t limitUa = uint32_t(limitMilliamp_.load(std::memory_order_acquire)) * 1000U;
     const uint32_t measuredUa = sampleValid ? uint32_t(lroundf(fabsf(current) * 1000000.f)) : 0U;
     const bool above = sampleValid && (clipped || measuredUa >= limitUa);
+    const auto cause=tripWindow_.observe(now,sampleValid,clipped,measuredUa,limitUa,
+        OverCurrentConfirmMs,InaFreshness::CurrentMaxAgeMs);
+    const auto& peak=tripWindow_.completedPeak();
+    if(peak.valid&&!currentTrip_.load(std::memory_order_relaxed)){
+      ++batch_.shortPeakCount;
+      auto& longest=batch_.longestShortPeak;
+      if(!longest.valid||peak.durationMs>longest.durationMs||
+          (peak.durationMs==longest.durationMs&&peak.peakUa>longest.peakUa)) longest=peak;
+    }
     currentOverLimit_.store(!sampleValid || above, std::memory_order_release);
     if (above) {
       recoveryStarted_ = false;
-      if (!currentTrip_.load(std::memory_order_relaxed)) {
+      if (cause!=CurrentTripCause::None&&!currentTrip_.load(std::memory_order_relaxed)) {
         tripMilliamp_.store(uint16_t((measuredUa + 500U) / 1000U), std::memory_order_relaxed);
+        tripCause_.store(cause,std::memory_order_relaxed);
+        tripDurationMs_.store(tripWindow_.durationMs(),std::memory_order_relaxed);
+        tripSampleAt_.store(now,std::memory_order_relaxed);
         currentTrip_.store(true, std::memory_order_release);
       }
     } else if (sampleValid && currentTrip_.load(std::memory_order_relaxed)) {
@@ -359,6 +388,9 @@ class BatteryMonitor {
   std::atomic<bool> reducedSampling_{false};
   uint32_t voltageRecoveryAt_ = 0;
   uint16_t voltageTripMv_=0, minimumBatchMv_=0, maximumBatchMv_=0;
+  CurrentTripWindow tripWindow_;
+  std::atomic<CurrentTripCause> tripCause_{CurrentTripCause::None};
+  std::atomic<uint32_t> tripDurationMs_{0},tripSampleAt_{0};
   std::atomic<bool> currentTrip_{false};
   std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};
