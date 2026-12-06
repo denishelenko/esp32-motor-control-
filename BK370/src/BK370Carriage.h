@@ -63,7 +63,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 96);
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 224);
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -850,6 +850,10 @@ class Firmware {
       p.command.servoOpenTicks=uint8_t(power.tripMv);p.command.servoClosedTicks=uint8_t(power.tripMv>>8);
       // Tuning is unused in status packets; echo the LED revision.
       memcpy(&p.command.tuning,&lightAppliedRevision_,sizeof(lightAppliedRevision_));
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+      const uint16_t confirm=local_.currentConfirmMs();
+      memcpy(reinterpret_cast<uint8_t*>(&p.command.tuning)+4,&confirm,sizeof(confirm));
+#endif
     }
     const char *line = nullptr;
     p.logSequence = eventLog.next(acknowledgedLogSequence_, line);
@@ -941,6 +945,9 @@ class Firmware {
         remoteState_ = p.status;
         if constexpr (!MixedGan) {
           uint32_t lightAck=0;memcpy(&lightAck,&p.command.tuning,sizeof(lightAck));
+          uint16_t confirm=0;
+          memcpy(&confirm,reinterpret_cast<const uint8_t*>(&p.command.tuning)+4,sizeof(confirm));
+          remoteConfirmMs_=confirm<=OverCurrentConfirmMs?confirm:OverCurrentConfirmMs;
           if(lightPending_&&p.receiver==boot_&&lightAck==lightRevision_&&lightPreference(uint8_t(p.status.lightTest))==lightDesired_)lightPending_=false;
           remoteRuntimeShared_=(p.command.value&1)!=0;
           remotePairCorridor_=(p.command.value&2)!=0;
@@ -1901,6 +1908,9 @@ class Firmware {
     ui_.reconcile(index, SharedUiState::ClosedMs, uint16_t(s.servoClosedTicks) * 100);
     ui_.reconcile(index, SharedUiState::TrackM, track);
     ui_.reconcile(index, SharedUiState::CurrentA, s.currentLimitA);
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+    if constexpr(!MixedGan) ui_.reconcile(index,SharedUiState::CurrentConfirmMs,index==1?local_.currentConfirmMs():remoteConfirmMs_);
+#endif
   }
   void receiveUi(uint8_t client, uint8_t *data, size_t length) {
     if (length > 384) return;
@@ -2159,6 +2169,12 @@ class Firmware {
       if (!current.hasIna226 || (!d["amps"].is<float>() && !d["amps"].is<int>())) return;
       c.metres = d["amps"].as<float>();
       if (!isfinite(c.metres) || c.metres < MinMotorOverCurrentTripA || c.metres > MaxMotorOverCurrentTripA) return;
+      if(d.containsKey("confirmMs")) {
+        if(MixedGan||!d["confirmMs"].is<int>())return;
+        const int confirm=d["confirmMs"].as<int>();
+        if(confirm<0||confirm>int(OverCurrentConfirmMs))return;
+        c.value=1;c.duration=uint32_t(confirm);
+      }
       c.op = Op::CurrentLimit;
     }
     else if (!strcmp(type, "target")) {
@@ -2534,7 +2550,12 @@ class Firmware {
     obj["hasIna226"] = s.hasIna226;
     obj["locked"] = s.locked;
     obj["overCurrent"] = s.overCurrent;
-    if (s.hasIna226) obj["currentLimitA"] = s.currentLimitA;
+    if (s.hasIna226) {
+      obj["currentLimitA"] = s.currentLimitA;
+#if !defined(BK_MIXED_GAN) || BK_ROLE != 2
+      if constexpr(!MixedGan) obj["currentConfirmMs"]=carriage2?remoteConfirmMs_:local_.currentConfirmMs();
+#endif
+    }
     if (s.tripAmps > 0) obj["tripAmps"] = s.tripAmps;
     if (s.inaPeaks.flags & InaBatteryLow) obj["batteryLow"] = true;
     if (s.inaPeaks.flags & InaBatteryCritical) obj["batteryCritical"] = true;
@@ -2714,6 +2735,7 @@ class Firmware {
   uint32_t sharedTraceSerial_=0;
   bool traceFaultPending_=false;
   SharedPowerTrace remoteSharedPower_{};
+  uint16_t remoteConfirmMs_=OverCurrentConfirmMs;
   const char* lastSharedFault_="";
   bool remoteHttpSafe_=false,diagWasShared_=false;
   uint32_t diagAt_=0;unsigned diagFlags_=0;

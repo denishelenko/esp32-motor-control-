@@ -7,8 +7,8 @@
 namespace bk370 {
 // Drafts are shared by browsers but never drive hardware until Apply.
 struct SharedUiState {
-  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartTime, AccelRate, DecelRate, StopMm, AccelShare, BrakeShare, FieldCount };
-  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startTime", "accelRate", "decelRate", "stopM", "accelShare", "brakeShare"};
+  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartTime, AccelRate, DecelRate, StopMm, AccelShare, BrakeShare, CurrentConfirmMs, FieldCount };
+  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startTime", "accelRate", "decelRate", "stopM", "accelShare", "brakeShare", "confirmMs"};
   struct Draft {
     float values[FieldCount]{};
     uint32_t mask = 0;
@@ -31,6 +31,7 @@ struct SharedUiState {
       case OpenMs: case ClosedMs: return v >= 100 && v <= 10000 && std::fmod(v, 100) == 0;
       case TrackM: return v >= 1 && v <= 100;
       case CurrentA: return v >= MinMotorOverCurrentTripA && v <= MaxMotorOverCurrentTripA;
+      case CurrentConfirmMs: return v>=0&&v<=OverCurrentConfirmMs&&std::floor(v)==v;
       case HoldM: return v>=0 && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelM: return v>=.1f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case FinalM: return v>=.05f && v<=1 && std::fabs(v*100-std::round(v*100))<.001f;

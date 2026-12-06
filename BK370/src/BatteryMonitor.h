@@ -41,12 +41,23 @@ class BatteryMonitor {
   float amps = 0, tripAmps = 0;
   InaPeaks peaks;
   float overCurrentLimit() const { return limitMilliamp_.load(std::memory_order_acquire) / 1000.0f; }
-  bool setOverCurrentLimit(float amps) {
+  uint16_t overCurrentConfirmMs() const { return confirmMs_.load(std::memory_order_acquire); }
+  bool setOverCurrentLimit(float amps, uint32_t confirmMs=UINT32_MAX) {
+    if (confirmMs==UINT32_MAX) confirmMs=overCurrentConfirmMs();
     if (!isfinite(amps) || amps < MinMotorOverCurrentTripA || amps > MaxMotorOverCurrentTripA ||
-        locked || overCurrent) return false;
+        confirmMs>OverCurrentConfirmMs || locked || overCurrent) return false;
     const uint16_t milliamps = uint16_t(lroundf(amps * 1000.0f));
-    limitMilliamp_.store(milliamps, std::memory_order_release);
-    log("POWER", "INA226 current limit set to %.2f A (until reboot)", milliamps / 1000.0f);
+    portENTER_CRITICAL(&sampleLock_);
+    const bool safe=!currentTrip_.load(std::memory_order_relaxed)&&
+        !currentOverLimit_.load(std::memory_order_relaxed);
+    if(safe){
+      limitMilliamp_.store(milliamps,std::memory_order_release);
+      confirmMs_.store(uint16_t(confirmMs),std::memory_order_release);
+      tripWindow_=CurrentTripWindow{};
+    }
+    portEXIT_CRITICAL(&sampleLock_);
+    if(!safe)return false;
+    log("POWER","INA set %.2fA %lums (RAM)",milliamps/1000.0f,(unsigned long)confirmMs);
     return true;
   }
   void begin() {
@@ -326,7 +337,7 @@ class BatteryMonitor {
     const uint32_t measuredUa = sampleValid ? uint32_t(lroundf(fabsf(current) * 1000000.f)) : 0U;
     const bool above = sampleValid && (clipped || measuredUa >= limitUa);
     const auto cause=tripWindow_.observe(now,sampleValid,clipped,measuredUa,limitUa,
-        OverCurrentConfirmMs,InaFreshness::CurrentMaxAgeMs);
+        overCurrentConfirmMs(),InaFreshness::CurrentMaxAgeMs);
     const auto& peak=tripWindow_.completedPeak();
     if(peak.valid&&!currentTrip_.load(std::memory_order_relaxed)){
       ++batch_.shortPeakCount;
@@ -395,5 +406,6 @@ class BatteryMonitor {
   std::atomic<bool> currentOverLimit_{true};
   std::atomic<uint16_t> tripMilliamp_{0};
   std::atomic<uint16_t> limitMilliamp_{uint16_t(MotorOverCurrentTripA * 1000.0f + 0.5f)};
+  std::atomic<uint16_t> confirmMs_{uint16_t(OverCurrentConfirmMs)};
 };
 }

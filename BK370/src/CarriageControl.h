@@ -145,8 +145,9 @@ class Carriage {
     if (cmd.op == Op::SpeedProfile) return motors.setSpeedProfile(cmd.value, cmd.duration, cmd.metres, cmd.tuning);
     if (cmd.op == Op::TrackLength) return motors.setTrackLength(cmd.metres);
     if (cmd.op == Op::CurrentLimit) {
-      if constexpr (UseIna226) return motors.mode == Mode::Idle && !servo.enabled &&
-          battery.setOverCurrentLimit(cmd.metres);
+      if constexpr (UseIna226) return motors.mode==Mode::Idle && !servo.enabled &&
+          !servo.moving(now)&&motors.pairQuiet(now)&&!motors.pairCorridor()&&powerReady(now)&&
+          cmd.value<=1&&battery.setOverCurrentLimit(cmd.metres,cmd.value==1?cmd.duration:UINT32_MAX);
       return false;
     }
     if (cmd.op == Op::ServoTiming) return servo.setCycleTiming(uint16_t(cmd.servoOpenTicks) * 100,
@@ -203,6 +204,7 @@ class Carriage {
     return p;
   }
   bool pairCorridor() const {return motors.pairCorridor();}
+  uint16_t currentConfirmMs() const {return UseIna226?battery.overCurrentConfirmMs():0;}
   bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
   bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
   void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false,float trackingCapMps=INFINITY) {

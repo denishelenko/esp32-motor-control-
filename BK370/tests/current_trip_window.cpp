@@ -1,5 +1,6 @@
 #include "CurrentTripWindow.h"
 #include <cassert>
+#include <initializer_list>
 using namespace bk370;
 int main() {
   constexpr auto none = CurrentTripCause::None;
@@ -26,6 +27,16 @@ int main() {
   // A new threshold starts a new timing window.
   for (uint32_t t = 2000; t < 2500; t += 2) assert(read(t, 8100000U) == none);
   assert(read(2500, 8100000U, true, false, 7900000U) == none);
+  // Runtime confirmation choices, including immediate mode.
+  for(uint32_t delay: {0U,50U,100U,250U,500U}) {
+    CurrentTripWindow configured;
+    for(uint32_t dt=0;dt<delay;++dt)
+      assert(configured.observe(dt,true,false,8100000U,8000000U,delay,40U)==none);
+    assert(configured.observe(delay,true,false,8100000U,8000000U,delay,40U)==sustained);
+    assert(configured.durationMs()==delay);
+    CurrentTripWindow saturated;
+    assert(saturated.observe(0,true,true,8192000U,8000000U,delay,40U)==clipped);
+  }
   // Unsigned elapsed time survives millis rollover.
   assert(read(2502, 0) == none);
   constexpr uint32_t start = UINT32_MAX - 200U;

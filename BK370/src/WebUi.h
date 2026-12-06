@@ -61,6 +61,8 @@ inline const char WEB_HTML[] PROGMEM = R"HTML(
 #rampSettings label,#servoTimingSettings label,#trackSettings label,#currentLimitSettings label{display:grid;gap:4px;flex:1 1 9rem;color:var(--muted);font-size:.8rem}
 #rampSettings input,#servoTimingSettings input,#trackSettings input,#currentLimitSettings input{min-width:0;width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;font:inherit}
 #rampStatus,#servoTimingStatus,#trackStatus,#currentLimitStatus{margin:.5rem 0 0}
+#currentConfirmPresets[hidden]{display:none!important}
+#currentConfirmPresets button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 @media(max-width:520px){.ticks .wideTickLabel{display:none}}
 @media(min-width:521px){.ticks .narrowTickLabel{display:none}}
 .logLink{color:var(--paper);font-size:.85rem}
@@ -307,7 +309,7 @@ main>section.telemetry:not(.fold-alerts){padding:8px 0 0;margin-top:6px;border-t
 <button id="applyTrackLength" type="submit">Застосувати</button></form><p id="trackStatus" role="status">Стандартна довжина: 19,0 м. Після зміни повторно позначте центр.</p></section>
 <section class="calibrationPanel" hidden="" id="currentLimitPanel"><p>Захист за струмом INA226 · вибрана каретка</p><form id="currentLimitSettings">
 <label>Поріг, А<input id="currentLimit" inputmode="decimal" max="8" min="0.5" required="" step="0.1" type="number" value="8"/></label>
-<button id="applyCurrentLimit" type="submit">Застосувати</button></form><p id="currentLimitStatus" role="status">Стандартний поріг: 8 А. Діє до перезавантаження.</p><p class="muted">R010: межа вимірювання близько 8,19 А. Насичення датчика активує захист незалежно від налаштованого порога.</p></section>
+<label id="currentConfirmLabel">Час перевищення, мс<input id="currentConfirmMs" inputmode="numeric" min="0" max="500" step="1" type="number" value="500" required/></label><div id="currentConfirmPresets" style="display:flex;gap:6px;flex:1 1 100%;flex-wrap:wrap"><button type="button" data-confirm-ms="0">0</button><button type="button" data-confirm-ms="50">50</button><button type="button" data-confirm-ms="100">100</button><button type="button" data-confirm-ms="250">250</button><button type="button" data-confirm-ms="500">500</button></div><button id="applyCurrentLimit" type="submit">Застосувати</button></form><p id="currentLimitStatus" role="status">Стандартно: 8 А / 500 мс.</p><p class="muted">0 мс — негайне спрацювання. R010: насичення приблизно на 8,192 А зупиняє приводи негайно незалежно від таймера. Налаштування діють до перезавантаження.</p></section>
 <section class="calibrationPanel"><button aria-pressed="false" id="lightMute" type="button">Вимкнути LED</button><p hidden="" id="lightStatus" role="status"></p></section></details>
 <section aria-label="Стан каретки" class="telemetry"><details id="telemetryDetails"><summary>Телеметрія</summary><div class="telemetryPanel"><div hidden="" id="sharedTelemetry"><article id="sharedTelemetry1"></article><article id="sharedTelemetry2"></article></div><section class="telemetryBlock" id="battery"><h3>Живлення каретки</h3><div class="powerGrid"><div class="metric"><small>Напруга, В</small><strong id="liveV">—</strong></div><div class="metric"><small>Струм, А</small><strong id="liveA">—</strong></div><div class="metric"><small>Потужність, Вт</small><strong id="liveW">—</strong></div><div class="metric"><small>Заряд, ≈ %</small><strong id="liveCharge">—</strong></div></div></section><section class="telemetryBlock" id="liveMotors"><h3>Приводи · зараз</h3><div class="targetRow"><span>Цільова швидкість</span><strong id="liveTarget">—</strong></div><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm1">—</strong></div></div><div class="pwmBar"><i id="liveBar1"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks1">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm2">—</strong></div></div><div class="pwmBar"><i id="liveBar2"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks2">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate2">—</strong></div></div></article></div></section><section class="telemetryBlock" id="balanceTelemetry"><h3>Балансування коліс</h3><div class="powerGrid"><div class="metric"><small>Різниця швидкості, км/год</small><strong id="balanceSpeedDiff">—</strong></div><div class="metric"><small>Розбіжність позицій, см</small><strong id="balancePositionDiff">—</strong></div></div><p class="runMeta">Різниця позицій — від останньої встановленої мітки, не від початку поїздки.</p></section><div hidden="" id="ganTelemetry"></div><div hidden="" id="odometry"></div><section class="telemetryBlock" hidden="" id="runSummary"><h3 id="runTitle">Останній запуск</h3><div class="powerGrid"><div class="metric"><small>Макс. середня, км/год</small><strong id="runMean">—</strong></div><div class="metric"><small>Ціль у момент піку</small><strong id="runGoal">—</strong></div><div class="metric"><small>Пік струму, А</small><strong id="runCurrent">—</strong></div><div class="metric"><small>Тривалість, с</small><strong id="runTime">—</strong></div></div><p class="runMeta" id="runMeta"></p><h3>Обидва колеса в момент спільного максимуму</h3><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap1">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed1">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm1">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap2">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed2">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm2">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse2">—</strong></div></div></article></div><p class="runMeta">Окремі піки можуть бути в інший момент. Запас — до доступної межі PWM, не до порога струму.</p></section><a class="networkLink" href="/logs#networkLog" rel="noopener" target="_blank">Журнал зв’язку (Wi-Fi / WebSocket)</a></div></details></section></main><div hidden="" id="replaceBattery" role="alert"><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i aria-hidden="true" class="connectionPulse"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button disabled="" id="staleStop" style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800" type="button">Аварійний СТОП</button><a href="/network" rel="noopener" target="_blank">Діагностика мережі</a></div><script>
 (()=>{
@@ -515,15 +517,20 @@ function redraw(){
    (selected===2&&pendingSetting==="track"?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
    `Стандартна довжина: ${trackLengths[selected-1].toFixed(1)} м. Межі та режими масштабуються автоматично.`;
  const draftLimit=currentLimitDraft[selected-1];
- if(draftLimit&&Math.abs(draftLimit.amps-Number(c.currentLimitA))<.001)currentLimitDraft[selected-1]=null;
+ if(draftLimit&&Math.abs(draftLimit.amps-Number(c.currentLimitA))<.001&&Number(draftLimit.confirmMs??c.currentConfirmMs)===Number(c.currentConfirmMs))currentLimitDraft[selected-1]=null;
  const pendingLimit=currentLimitDraft[selected-1];
  $("currentLimitPanel").hidden=!c.hasIna226||gan;
- $("applyCurrentLimit").disabled=!c.online||!c.hasIna226||c.moving||c.servoEnabled||c.locked;
+ const confirmSupported=Number.isInteger(c.currentConfirmMs)&&!mixedGan;
+ $("currentConfirmLabel").hidden=$("currentConfirmPresets").hidden=!confirmSupported;
+ $("applyCurrentLimit").disabled=!connected||!c.online||!c.hasIna226||c.moving||c.servoEnabled||c.locked||pairRunning||pairCorridor||(selected===2&&pendingSetting==="current");
  $("currentLimit").disabled=$("applyCurrentLimit").disabled;
+ $("currentConfirmMs").disabled=!confirmSupported||$("applyCurrentLimit").disabled;
+ renderDraft("currentConfirmMs","confirmMs",Number(pendingLimit?.confirmMs??c.currentConfirmMs??500));
+ all("[data-confirm-ms]").forEach(b=>{b.disabled=$("currentConfirmMs").disabled;b.setAttribute("aria-pressed",String(Number(b.dataset.confirmMs)===$("currentConfirmMs").valueAsNumber))});
  renderDraft("currentLimit","amps",Number(pendingLimit?.amps??c.currentLimitA??8));
  $("currentLimitStatus").textContent=!c.online?"Каретка офлайн.":c.moving||c.servoEnabled?"Спочатку зупиніть мотори й серво.":c.locked?"Скиньте блокування після перевірки.":pendingLimit?
    (selected===2&&pendingSetting==="current"?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
-   "Поріг для вибраної каретки діє до перезавантаження.";
+   "Підтверджено: "+Number(c.currentLimitA??8).toFixed(1)+" А"+(confirmSupported?" / "+c.currentConfirmMs+" мс":"")+". До перезавантаження.";
  selectTrackGeometry();
  const ganLimit=Number(c.estimatedTravelLimit)||0;
  drawRail();
@@ -618,7 +625,7 @@ function redraw(){
     (item.referenceFault?(shared?(legacyShared?". Зупиніть обидві каретки та перевірте зовнішню мітку.":". Перевірте енкодери й відновіть фізичний центр.") :
       item.canZero?". Перевірте причину, поставте каретку у фізичний центр і натисніть «Позначити поточне місце як центр».":". Дочекайтеся зупинки обох коліс (350 мс без відліків).") : ""));
   if(item.recenterRequired)alerts.push(prefix+"Координата недостовірна. Підготуйте ручне калібрування, підведіть каретку до фізичного центра й позначте його.");
-  if(item.overCurrent)alerts.push(prefix+"Двигуни та сервопривід зупинено: INA226 зафіксував "+Number(item.tripAmps).toFixed(2)+" А (поріг "+Number(item.currentLimitA||8).toFixed(1)+" А). Програма завершена. Перевірте навантаження та скиньте помилку вручну.");
+  if(item.overCurrent)alerts.push(prefix+"Двигуни та сервопривід зупинено: INA226 зафіксував "+Number(item.tripAmps).toFixed(3)+" А (поріг "+Number(item.currentLimitA||8).toFixed(1)+" А"+(Number.isInteger(item.currentConfirmMs)?" / "+item.currentConfirmMs+" мс":"")+"). Насичення датчика зупиняє негайно. Перевірте навантаження та скиньте помилку вручну.");
   if(item.batteryCritical)alerts.push(prefix+"Критична напруга. Очікування автоматичного відновлення після 10,2 В."+(item.voltageTripMv?" Напруга спрацювання: "+(item.voltageTripMv/1000).toFixed(3)+" В.":""));
   else if(item.powerReason==="low_voltage")alerts.push(prefix+"Просідання напруги. Очікування стабільного відновлення живлення.");
   else if(item.powerReason&&item.powerReason!=="none"&&!item.overCurrent)alerts.push(prefix+"INA226: "+item.powerReason+".");
@@ -747,7 +754,7 @@ function setState(s){
    rampDraft[i]=rampFields.some(key=>Number.isFinite(d[key]))?Object.fromEntries(rampFields.map(key=>[key,d[key]??c[key]])):null;
    servoTimingDraft[i]=Number.isFinite(d.openMs)||Number.isFinite(d.closedMs)?{openMs:d.openMs??c.servoOpenMs,closedMs:d.closedMs??c.servoClosedMs}:null;
    trackDraft[i]=Number.isFinite(d.metres)?{metres:d.metres}:null;
-   currentLimitDraft[i]=Number.isFinite(d.amps)?{amps:d.amps}:null;
+   currentLimitDraft[i]=Number.isFinite(d.amps)||Number.isFinite(d.confirmMs)?{amps:d.amps??c.currentLimitA,confirmMs:d.confirmMs??c.currentConfirmMs}:null;
    if(!servoDragging||i!==selected-1){servoDraft[i]=Number(c.servoClosed)||0;servoOpenDraft[i]=Number(c.servoAngle??90);}
   });
  }
@@ -862,11 +869,18 @@ $("trackSettings").onsubmit=event=>{
  send({type:"track_length",metres});
 };
 $("currentLimit").oninput=()=>{if($("currentLimit").validity.valid)shareDraft("amps",$("currentLimit").valueAsNumber)};
+$("currentConfirmMs").oninput=()=>{if($("currentConfirmMs").validity.valid)shareDraft("confirmMs",$("currentConfirmMs").valueAsNumber)};
+all("[data-confirm-ms]").forEach(b=>b.onclick=()=>{
+ if(b.disabled)return;
+ $("currentConfirmMs").value=b.dataset.confirmMs;
+ shareDraft("confirmMs",Number(b.dataset.confirmMs));
+});
 $("currentLimitSettings").onsubmit=event=>{
  event.preventDefault();
- if(!event.currentTarget.checkValidity())return;
+ if($("applyCurrentLimit").disabled||!event.currentTarget.checkValidity())return;
  const amps=$("currentLimit").valueAsNumber;
- send({type:"current_limit",amps});
+ const confirmMs=$("currentConfirmMs").valueAsNumber;
+ send($("currentConfirmMs").disabled?{type:"current_limit",amps}:{type:"current_limit",amps,confirmMs});
 };
 let sharedTargetPointer=null;
 function sharedPointerMetres(e){
