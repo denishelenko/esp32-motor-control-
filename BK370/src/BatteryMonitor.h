@@ -166,7 +166,8 @@ class BatteryMonitor {
       freshAt_ = sampleAt;
       if constexpr (InaMeasuresBatteryFeed) {
         maximumBatchMv_ = uint32_t(batch.maxBusRaw) * 5 / 4;
-        updateBatteryVoltage(now, millivolts, minimumBatchMv_, maximumBatchMv_);
+        if constexpr (EnableBatteryVoltageProtection)
+          updateBatteryVoltage(now, millivolts, minimumBatchMv_, maximumBatchMv_);
       }
     } else {
       clearVoltageTimers();

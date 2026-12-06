@@ -549,6 +549,7 @@ class Firmware {
     d["role"]=Role;d["boot"]=boot_;d["uptimeMs"]=now;
     d["build"]=__DATE__ " " __TIME__;
     d["resetReason"]=int(esp_reset_reason());
+    d["voltageProtectionEnabled"]=EnableBatteryVoltageProtection;
     d["cutoffMv"]=CutoffMv;d["shutdownMv"]=ShutdownMv;d["recoveryMv"]=RecoveryMv;
     d["cutoffConfirmMs"]=BatteryCutoffConfirmMs;d["shutdownConfirmMs"]=BatteryShutdownConfirmMs;
     d["voltageMv"]=s.mv;d["voltageBasis"]="mean of valid samples per 100ms";d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
