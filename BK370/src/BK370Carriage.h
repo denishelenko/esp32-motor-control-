@@ -1995,11 +1995,12 @@ class Firmware {
       return;
     }
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
-    if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")) {
+    if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")||!strcmp(type,"servo_auto_strobe")) {
+      if(pairActive(pairPhase_)) {notifyClient("Парний сценарій активний.");return;}
       if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
       return;
     }
-    if(linkedProgramActive_ && strcmp(type,"servo")) {
+    if(linkedProgramActive_ && strcmp(type,"servo") && strcmp(type,"speed")) {
       if(!strcmp(type,"stop")||!strcmp(type,"brake")) {
         stopBoth(now,"independent synchronized stop");lease_.release();
       } else notifyClient("Триває синхронна програма двох тросів. Для зміни параметрів натисніть СТОП.");
@@ -2348,7 +2349,7 @@ class Firmware {
     }
     if (runtimeShared_) {
       const bool moves=c.op==Op::Start || c.op==Op::Program || c.op==Op::Target ||
-        (c.op==Op::Servo && c.direction);
+        false;
       if (c.op==Op::Timed||c.op==Op::Survey) {
         rejectShared("Рух",selected,"SHARED_UNSUPPORTED");return;
       }
@@ -2418,6 +2419,7 @@ class Firmware {
     const bool manualJog=!MixedGan && !SharedCable && !strcmp(type,"jog");
     if(manualJog && c.op==Op::Jog)c.value=1;
     const bool synchronized = c.op == Op::Survey || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
+        c.op != Op::Servo && c.op != Op::Speed &&
         c.op != Op::ServoTiming && c.op != Op::ServoAngles && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
@@ -2451,7 +2453,7 @@ class Firmware {
       notifyClient("Дочекайтеся підтвердження налаштування від другої каретки.");
       return;
     }
-    if(linkedProgramActive_ && c.op==Op::Servo && pending_.op!=Op::Idle) {
+    if(remote && (c.op==Op::Servo||c.op==Op::Speed) && pending_.op!=Op::Idle) {
       notifyClient("Дочекайтеся підтвердження попередньої команди.");
       return;
     }
@@ -2522,15 +2524,18 @@ class Firmware {
   }
   void handleLight(const JsonDocument &d,const char* type,int selected,bool online,uint32_t now) {
     const bool mute=!strcmp(type,"light_mute");
+    const bool autoStrobe=!strcmp(type,"servo_auto_strobe");
+    if(autoStrobe&&!d["enabled"].is<bool>())return;
     if(mute&&!d["muted"].is<bool>())return;
     const char* mode=d["mode"]|"";
     const uint8_t value=!strcmp(mode,"red")?LightRed:!strcmp(mode,"green")?LightGreen:!strcmp(mode,"strobe")?LightStrobe:0;
-    if(!mute&&!value)return;
-    const bool both=!mute&&Role==1&&linked_;
+    if(!mute&&!autoStrobe&&!value)return;
+    const bool both=!mute&&!autoStrobe&&Role==1&&linked_;
     const bool own=selected==1||both, remote=Role==1&&(selected==2||both);
     if(remote&&(!online||lightPending_)){notifyClient("K2: очікуйте зв’язку або підтвердження LED");return;}
     auto desired=[&](uint8_t old) {
       if(!validLight(old))old=DefaultLight;
+      if(autoStrobe)return uint8_t(d["enabled"].as<bool>()?old|LightServoAuto:old&~LightServoAuto);
       return mute?muteLight(old,d["muted"].as<bool>()):selectLight(old,value);
     };
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
@@ -2597,6 +2602,7 @@ class Firmware {
     obj["ledMode"]=ledMode;
     obj["ledEffectiveMode"]=(lighting&LightAuto)?"strobe":ledMode;
     obj["ledMuted"]=bool(lighting&LightMuted);
+    obj["servoAutoStrobe"]=bool(lighting&LightServoAuto);
     obj["ledSuppressed"]=bool(lighting&LightSuppressed);
     obj["ledPending"]=carriage2&&lightPending_;
     obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";

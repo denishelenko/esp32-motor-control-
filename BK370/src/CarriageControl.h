@@ -267,7 +267,7 @@ class Carriage {
     return false;
   }
   bool autoLight() const {
-    return pairLight_&&motors.pairCorridor()&&servo.enabled&&servo.angle!=servo.closedAngle;
+    return ((pairLight_&&motors.pairCorridor())||bool(light_&LightServoAuto))&&servo.enabled&&servo.angle!=servo.closedAngle;
   }
   void updateLights(uint32_t now) {
     const auto out=lightOutputs(light_,lightBlocked(),autoLight(),now-lightAt_);
