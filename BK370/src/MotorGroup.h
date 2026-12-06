@@ -955,11 +955,11 @@ class MotorGroup {
     targetMps*=speedCapGuard_.targetScale();
     if(speedCapGuard_.held())targetMps=rampedTargetMps_=0.f;
     // Ramp increases continuously, including held jog commands.
-    const float acceleration=pairCorridor_?.45f:slowShared?.30f:std::max(.15f,tuning.accelDkmh/36.f);
+    const float acceleration=std::max(.15f,tuning.accelDkmh/36.f);
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+acceleration*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
-    const float trimFraction=runtimeShared_||slowShared?.50f:.25f;
+    const float trimFraction=.25f;
     progressDifference = 0;
     if (!centered && calibrated()) progressDifference = segmentLead(sign);
     if (centered && calibrated()) {
@@ -1034,9 +1034,9 @@ class MotorGroup {
       const float correction=wheelBalance_.controlTrim(i);
       // Do not reduce available torque just because the speed setpoint is low.
       float ceiling = pwmCeiling(i)*capScale;
-      if(runtimeShared_&&centered)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
+      if(runtimeShared_&&centered&&sign*measured[i]>.025f)ceiling=leadingDutyCeiling(progressDifference,i,previousDuty[1-i],
           DriverDutyRisePerSecond*updateSeconds,ceiling);
-      if(oneSuspect&&i!=suspected)ceiling=std::min(ceiling,
+      if(oneSuspect&&i!=suspected&&(!runtimeShared_||sign*measured[i]>.025f))ceiling=std::min(ceiling,
           std::max(0.f,previousDuty[i]-1.0f*updateSeconds));
       float reachable=wheelBalance_.reachableTarget(i,targetMps);
       if(finalDrive&&faster==i+1)
@@ -1052,7 +1052,7 @@ class MotorGroup {
         continue;
       }
       const float oldIntegral=integral_[i];
-      const float riseRate=stopping||precision||pairCorridor_||slowShared||runtimeShared_?DriverDutyRisePerSecond:
+      const float riseRate=stopping||precision?DriverDutyRisePerSecond:
           mode==Mode::Jog?ManualJogDutyRisePerSecond:ordinaryPositionCommand()||mode==Mode::Timed?TravelDutyRisePerSecond:DriverDutyRisePerSecond;
       const float integralSeconds=precision?PrecisionApproach::integralSample(controlSeconds,endpoint_.age(i,now)):controlSeconds;
       float duty=wheelDuty(reachable,sign*measured[i],wheelTurnMetres_[i],feedForward,ceiling,
