@@ -2216,7 +2216,7 @@ class Firmware {
       if (!current.hasIna226 || (!d["amps"].is<float>() && !d["amps"].is<int>())) return;
       c.metres = d["amps"].as<float>();
       if (!isfinite(c.metres) || c.metres < MinMotorOverCurrentTripA || c.metres > MaxMotorOverCurrentTripA) return;
-      if(d.containsKey("confirmMs")) {
+      if(!d["confirmMs"].isNull()) {
         if(MixedGan||!d["confirmMs"].is<int>())return;
         const int confirm=d["confirmMs"].as<int>();
         if(confirm<int(MinOverCurrentConfirmMs)||confirm>int(MaxOverCurrentConfirmMs))return;

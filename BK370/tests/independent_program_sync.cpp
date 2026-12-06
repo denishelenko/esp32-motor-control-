@@ -1,4 +1,5 @@
 #include "../src/IndependentProgramSync.h"
+#include "../src/SpeedProfile.h"
 #include <cassert>
 #include <cmath>
 using namespace bk370;
@@ -21,7 +22,13 @@ int main() {
     assert(x==y&&x>=-1.f&&x<=1.f);
   }
   assert(linkedFineSpeed(.0279f,1.f,1.f)>0.f);
-  assert(linkedFineSpeed(.0279f,1.f,1.f)<=.10f);
+  assert(std::fabs(linkedFineSpeed(.0279f,1.f,1.f)-1.f/3.6f)<.00001f);
+  MotionTuning tuning;
+  assert(tuning.accelDm==20 && tuning.finalCm==10 && tuning.valid());
+  auto plan=travelPlan(10.f,1.5f,5.f/3.6f,2.f/3.6f,1.f/3.6f,tuning,.015f);
+  assert(travelStart(plan.peak,2.f/3.6f,.1f,5.f,plan.zones,tuning)<=2.f/3.6f+.0001f);
+  assert(travelStart(plan.peak,2.f/3.6f,1.f,5.f,plan.zones,tuning)<plan.peak);
+  assert(std::fabs(linkedTravelEnd(plan.peak,1.f/3.6f,.05f,plan.zones,tuning)-1.f/3.6f)<.00001f);
   assert(linkedFineSpeed(.0279f,1.f,0.f)==0.f);
   assert(!linkedFineBrake(.0279f,0.f,.002f,0.f));
   assert(linkedFineBrake(.001f,0.f,.002f,0.f));

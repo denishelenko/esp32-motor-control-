@@ -759,14 +759,14 @@ class MotorGroup {
       if(endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
       const bool precision=precisionActive(sign);
       const float toward=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
-      const bool fine=linkedFineApproach();
-      const bool boundaryBrake=(precision||fine)&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
-      if(boundaryBrake&&(finalPhase_==FinalPhase::Drive||fine)&&remaining>positionSettleTolerance()) {
+      const bool linked=linkedFineApproach();
+      const bool boundaryBrake=(precision||linked)&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
+      if(boundaryBrake&&finalPhase_==FinalPhase::Drive&&remaining>positionSettleTolerance()) {
         log("ENDPOINT","predictive boundary brake room=%.3f speed=%.2f",boundaryLeft,toward*3.6f);
         failEndpoint(now,0,"target not reached: braking reserve");return;
       }
-      const bool earlyBrake=boundaryBrake || (fine?
-          linkedFineBrake(remaining,toward,positionSettleTolerance(),PrecisionApproach::stoppingDistance(toward)):
+      const bool earlyBrake=boundaryBrake || (linked?
+          controlRemaining<=stopLeadM():
           precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
       if (serviceFinalApproach(remaining, controlRemaining, now,earlyBrake)) return;
       if (positionKnown && boundaryLeft <= 0) {
@@ -782,7 +782,7 @@ class MotorGroup {
         log("ENDPOINT","no progress mask=%u",unsigned(missing));
         // No commanded drive is a positioning failure, not lost encoder feedback.
         const uint8_t feedbackMissing=linkedGate_.active()&&missing==3&&
-            !endpoint_.powered(0)&&!endpoint_.powered(1)?0:missing;
+            !endpoint_.strong(0)&&!endpoint_.strong(1)?0:missing;
         failEndpoint(now,feedbackMissing==1?1:feedbackMissing==2?2:0,
             "target not reached: final progress timeout",feedbackMissing);
         return;
@@ -874,7 +874,7 @@ class MotorGroup {
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
     if(mode==Mode::Program && linkedGate_.active()) {
       limitMps=std::min(limitMps,presetKmh(speed)/3.6f*linkedScale_);
-      if(linkedFineApproach()) return linkedFineSpeed(remaining,limitMps,
+      if(segmentLength_<=.15f) return linkedFineSpeed(remaining,limitMps,
           PrecisionApproach::boundarySpeed(boundaryLeft,stopLeadM()));
     }
     if (manual) limitMps=min(limitMps,!positionKnown||calibrationJog_||(side_&&!surveyed_)?UnreferencedJogMaxMps:(side_?SharedJogMaxMps:ManualJogMaxMps));
@@ -892,11 +892,18 @@ class MotorGroup {
     const MotionZones zones=travel?plan.zones:positioning && !slowMode ?
         adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,limitMps,startMps,finishMps,stopLeadM()) :
         motionZones(positioning ? segmentLength_ : INFINITY,decelDm/10.f,tuning);
-    if (travel) limitMps=plan.peak;
+    if (travel) limitMps=linkedFineApproach()?std::min(limitMps,std::max(plan.peak,1.f/3.6f)):plan.peak;
     else if (positioning) limitMps=plannedCruise(limitMps,startMps,finishMps,zones,tuning,stopLeadM());
     const float startEnvelope=manual?jogStart(limitMps,elapsed):travel?travelStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning):
         mode==Mode::Timed?responsiveStart(limitMps,startMps,travelled,elapsed/1000.f,tuning):
         tunedStart(limitMps,startMps,travelled,elapsed/1000.f,zones,tuning);
+    if(linkedFineApproach()) {
+      // Preserve the final speed until the single stop command.
+      const float approach=linkedTravelEnd(limitMps,finishMps,remaining,zones,tuning);
+      const float end=std::min(limitMps,std::max(1.f/3.6f,finishMps));
+      const float demand=remaining<=zones.final?end:std::min(startEnvelope,approach);
+      return std::min(demand,PrecisionApproach::boundarySpeed(boundaryLeft,stopLeadM()));
+    }
     float targetMps=startEnvelope;
     float distanceLeft = positioning ? remaining : INFINITY;
     if (positionKnown) distanceLeft = min(distanceLeft, boundaryLeft);
@@ -1119,8 +1126,7 @@ class MotorGroup {
     return mode==Mode::Program && linkedGate_.active()?LinkedPositionToleranceM:PositionSettleToleranceM;
   }
   bool linkedFineApproach() const {
-    return mode==Mode::Program && linkedGate_.active() &&
-        (segmentLength_<=.15f || finalPhase_==FinalPhase::Creep);
+    return mode==Mode::Program && linkedGate_.active();
   }
   float stopLeadM() const { return tuning.stopMm/1000.f; }
   float pwmCeiling(unsigned i) const {
@@ -1194,16 +1200,6 @@ class MotorGroup {
     }
     if (finalPhase_ == FinalPhase::Creep) return false;
     if (now - brakeAt_ < BrakeQuietMs || now - lastEncoderChange_ < BrakeQuietMs) return true;
-    if(mode==Mode::Program && linkedGate_.active() && remaining>tolerance) {
-      // Continue only toward the target; never reverse automatically after overshoot.
-      finalPhase_=FinalPhase::Creep;
-      rampedTargetMps_=0.f;
-      lastUpdate_=now;
-      endpoint_.begin(now,count,int8_t(direction_));
-      endpointBalance_.reset();
-      log("SYNC","short approach remain=%.3f m",remaining);
-      return true;
-    }
     if (mode == Mode::Park && fabsf(remaining) > tolerance) {
       if (parkCorrections_ >= ParkCorrectionLimit) {
         stop(now, "park correction limit");
@@ -1230,9 +1226,12 @@ class MotorGroup {
       // Only reserved program endpoints accept the same tolerance on either side.
       const bool reservedEnd=mode==Mode::Program&&independentPrecision()&&
           (target==automaticLow()||target==automaticHigh());
-      const float overshootTolerance=linkedGate_.active()||reservedEnd?tolerance:PositionNumericToleranceM;
-      if (remaining < -overshootTolerance || remaining > tolerance || mode == Mode::Target) {
-        if(remaining>tolerance)failEndpoint(now,0,"target not reached: stopped short");
+      const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:tolerance;
+      const float overshootTolerance=linkedFineApproach()?settledTolerance:reservedEnd?tolerance:PositionNumericToleranceM;
+      if(linkedFineApproach() && fabsf(remaining)>tolerance && fabsf(remaining)<=settledTolerance)
+        log("SYNC","settled offset=%+.3f m (outside 2 mm target)",remaining);
+      if (remaining < -overshootTolerance || remaining > settledTolerance || mode == Mode::Target) {
+        if(remaining>settledTolerance)failEndpoint(now,0,"target not reached: stopped short");
         else stop(now, remaining < -overshootTolerance ? "target overshot" : "at target, wheels stopped");
         return true;
       }

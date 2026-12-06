@@ -4,7 +4,7 @@
 namespace bk370 {
 // Units: dm, cm, percent, deciseconds, tenths km/h/s.
 struct MotionTuning {
-  uint8_t holdDm=1, accelDm=15, finalCm=15;
+  uint8_t holdDm=1, accelDm=20, finalCm=10;
   uint8_t reserved[2]{35,50}; // Keep radio layout.
   uint8_t startDs=3, accelDkmh=100, decelDkmh=40, balancePct=50, stopMm=15;
   uint8_t accelShare=33, brakeShare=33;

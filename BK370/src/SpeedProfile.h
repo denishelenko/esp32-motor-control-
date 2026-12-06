@@ -92,8 +92,20 @@ inline float responsiveStart(float cruise,float start,float travelled,float seco
   const float spatial=std::clamp((travelled-t.holdDm/10.f)/std::max(.1f,t.accelDm/10.f),0.f,1.f);
   return std::min(cruise,initial+(t.accelDkmh/36.f)*(.85f+.15f*spatial)*std::max(0.f,seconds-ramp));
 }
-inline float travelStart(float peak,float start,float travelled,float seconds,const MotionZones&,const MotionTuning& t) {
-  return responsiveStart(peak,start,travelled,seconds,t);
+inline float travelStart(float peak,float start,float travelled,float seconds,const MotionZones& z,const MotionTuning& t) {
+  const float v=responsiveStart(peak,start,travelled,seconds,t);
+  start=std::min(start,peak);
+  const float blend=speedEase((travelled-z.hold)/std::max(.001f,z.accel));
+  const float spatial=std::sqrt(start*start+(peak*peak-start*start)*blend);
+  return std::min(v,spatial);
+}
+// Cruise through the final zone; the caller owns the stop and boundary guard.
+inline float linkedTravelEnd(float peak,float finish,float remaining,const MotionZones& z,const MotionTuning& t) {
+  const float end=std::min(peak,std::max(1.f/3.6f,finish));
+  if(remaining<=z.final)return end;
+  const float blend=speedEase((remaining-z.final)/std::max(.001f,z.brake-z.final));
+  const float spatial=std::sqrt(end*end+(peak*peak-end*end)*blend);
+  return std::min(spatial,std::sqrt(end*end+2.f*(t.decelDkmh/36.f)*std::max(0.f,remaining-z.final)));
 }
 inline float travelEnd(float peak,float finish,float remaining,const MotionZones& z,const MotionTuning& t,float stopDistance) {
   const float b=t.decelDkmh/36.f;
