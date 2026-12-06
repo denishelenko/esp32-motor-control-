@@ -57,12 +57,33 @@ inline uint32_t segmentTimeoutMs(float length,float requestedMps) {
 }
 // Manual jog: time-based startup, independent of automatic distance settings.
 inline float jogStart(float cruise,uint32_t elapsedMs) {
-  constexpr float startMps=2.5f/3.6f, accelMps2=1.75f;
+  constexpr float startMps=3.f/3.6f, accelMps2=1.75f;
   constexpr uint32_t rampMs=200;
   cruise=std::max(0.f,cruise);
   const float initial=std::min(startMps,cruise);
   if (elapsedMs<=rampMs) return initial*float(elapsedMs)/float(rampMs);
   return std::min(cruise,initial+accelMps2*float(elapsedMs-rampMs)/1000.f);
+}
+// Time-limited startup; distance does not cap cruise speed.
+inline float responsiveStart(float cruise,float start,float travelled,float seconds,const MotionTuning& t) {
+  cruise=std::max(0.f,cruise);
+  start=std::min(start,cruise);
+  const float ramp=std::max(.1f,t.startDs/10.f);
+  const float phase=std::clamp(seconds/ramp,0.f,1.f);
+  const float initial=start*(1.f-std::exp(-2.f*phase))/(1.f-std::exp(-2.f));
+  const float spatial=std::clamp((travelled-t.holdDm/10.f)/std::max(.1f,t.accelDm/10.f),0.f,1.f);
+  return std::min(cruise,initial+(t.accelDkmh/36.f)*(.85f+.15f*spatial)*std::max(0.f,seconds-ramp));
+}
+// Twenty percent is nominal; the stopping envelope takes priority.
+inline float responsiveEnd(float cruise,float finish,float remaining,float length,float baseBrake,const MotionTuning& t,float stopDistance) {
+  const float b=std::min(t.decelDkmh/36.f,4.f/3.6f);
+  const float budget=std::max(0.f,length*.20f);
+  const float nominal=std::min(budget,std::max(baseBrake,cruise*cruise/(2.f*b)+stopDistance));
+  const float final=std::min(t.finalCm/100.f,nominal*.8f);
+  finish=std::min(std::min(finish,cruise),std::sqrt(2.f*b*std::max(0.f,final-stopDistance)));
+  const float blend=std::clamp((remaining-final)/std::max(.001f,nominal-final),0.f,1.f);
+  const float spatial=std::sqrt(finish*finish+(cruise*cruise-finish*finish)*blend);
+  return std::min(spatial,std::sqrt(2.f*b*std::max(0.f,remaining-stopDistance)));
 }
 inline float tunedStart(float cruise,float start,float travelled,float seconds,const MotionZones& z,const MotionTuning& t) {
   start=std::min(start,cruise);
