@@ -63,7 +63,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 224);
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 192);
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -410,6 +410,7 @@ class Firmware {
             stopBoth(now,"endpoint warning; synchronized stop");lease_.release();
           }
         }
+        if constexpr(!MixedGan&&!SharedCable) serviceLinkedProgram(now,online);
         if (linked_ && (!localState.powered || !remoteState_.powered)) {
           stopBoth(now, "linked interlock");
           linked_ = false;
@@ -823,6 +824,8 @@ class Firmware {
           (!calJogSettling_ && (calJogNode_ ? calJogNode_==2 && sharedJogPermit(now,2,calJogDir_,true) : runtimePairHealthy(now))));
     if constexpr (!MixedGan) {
       p.status.maxMps=sharedMotionCap(1,now);
+      // Command packets carry the granted independent-program barrier.
+      p.status.count[0]=linkedProgramActive_?int32_t(linkedProgramGrant_):0;
       // Command packets reuse target for the soft tracking cap in m/s.
       p.status.target=sharedTrackingCap(1,now);
       // Command packets use this spare flag to allow stationary remote HTTP.
@@ -903,7 +906,12 @@ class Firmware {
           }
         }
 #endif
-        if (p.sequence == appliedSeq_) continue;
+        if (p.sequence == appliedSeq_) {
+          if constexpr(!MixedGan&&!SharedCable)
+            if(!runtimeShared_&&p.command.op==Op::Idle&&p.status.count[0]>0)
+              local_.releaseLinkedPass(uint32_t(p.status.count[0]),now);
+          continue;
+        }
         appliedSeq_ = p.sequence;
         if constexpr (!HomeWifi && !MixedGan) {
           if (p.command.op != Op::Idle) wakeApStandby(now);
@@ -912,6 +920,9 @@ class Firmware {
             (runtimeShared_ && p.command.op==Op::Jog);
         commandAccepted_ = p.command.op == Op::Idle ||
           ((!pairDrive || (pairPermit_ && now-radioAt_<=SharedFreshMs)) && local_.execute(p.command, now));
+        if constexpr(!MixedGan&&!SharedCable)
+          if(commandAccepted_&&!runtimeShared_&&p.command.op==Op::Idle&&p.status.count[0]>0)
+            local_.releaseLinkedPass(uint32_t(p.status.count[0]),now);
         if (commandAccepted_ && p.command.op==Op::SharedSetup) runtimeShared_=p.command.value==1;
         if (!commandAccepted_) log("RADIO", "rejected operation=%u", unsigned(p.command.op));
       } else {
@@ -1828,7 +1839,37 @@ class Firmware {
     sendCommand(now);
     log("PARK", "returning both carriages to outer marks");
   }
+  void serviceLinkedProgram(uint32_t now,bool online) {
+    if constexpr(Role==1&&!MixedGan&&!SharedCable) {
+      if(!linkedProgramActive_)return;
+      const auto own=local_.status(now);
+      if(!online||!remoteHandshake_||!linked_||sharedInterlockActive()||
+          !own.powered||own.fault!=MotorFault::None||own.mode!=Mode::Program) {
+        stopBoth(now,"independent sync: K1/link interlock");lease_.release();return;
+      }
+      if(pending_.op==Op::Program)return; // Wait for START acknowledgement.
+      if(remoteState_.fault!=MotorFault::None||!remoteState_.powered||
+          remoteState_.mode!=Mode::Program||remoteState_.program!=own.program) {
+        stopBoth(now,"independent sync: K2 program interrupted");lease_.release();return;
+      }
+      if(pending_.op!=Op::Idle)return;
+      const uint32_t a=own.remainingMs,b=remoteState_.remainingMs;
+      if(a>linkedProgramGrant_&&a==b) {
+        linkedProgramGrant_=a;
+        linkedBarrierSince_=0;
+        log("SYNC","independent pass release=%lu",(unsigned long)a);
+        sendCommand(now);
+        local_.releaseLinkedPass(a,now);
+      } else if(a>linkedProgramGrant_||b>linkedProgramGrant_) {
+        if(!linkedBarrierSince_)linkedBarrierSince_=now;
+        if(now-linkedBarrierSince_>=120000U) {
+          stopBoth(now,"independent sync: pass barrier timeout");lease_.release();
+        }
+      } else linkedBarrierSince_=0;
+    }
+  }
   void stopBoth(uint32_t now, const char *reason, Op op = Op::Abort) {
+    linkedProgramActive_=false;linkedProgramGrant_=linkedBarrierSince_=0;
     log("STOP", "%s", reason);
     alignAfterSetup_=false;
     lastSystemStop_ = reason; lastSystemStopAt_ = now;
@@ -1950,6 +1991,12 @@ class Firmware {
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
     if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")) {
       if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
+      return;
+    }
+    if(linkedProgramActive_) {
+      if(!strcmp(type,"stop")||!strcmp(type,"brake")) {
+        stopBoth(now,"independent synchronized stop");lease_.release();
+      } else notifyClient("Триває синхронна програма двох тросів. Для зміни параметрів натисніть СТОП.");
       return;
     }
     if(pairActive(pairPhase_)) {
@@ -2369,6 +2416,21 @@ class Firmware {
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
+    const bool independentProgram=Role==1&&!MixedGan&&!SharedCable&&synchronized&&
+        !sharedInterlockActive()&&(c.op==Op::Start||c.op==Op::Program);
+    if(independentProgram) {
+      const auto own=local_.status(now);
+      if(!online||pending_.op!=Op::Idle||own.mode!=Mode::Idle||remoteState_.mode!=Mode::Idle||
+          !own.centered||!remoteState_.centered||!own.ready||!remoteState_.ready||
+          own.servo||remoteState_.servo||!local_.pairQuiet(now)||!remotePairQuiet_) {
+        notifyClient("Синхронний START: обидві каретки мають бути відкалібровані, готові та повністю зупинені.");
+        return;
+      }
+      if(c.op==Op::Start){c.op=Op::Program;c.value=current.program;}
+      c.duration=(now^boot_^sequence_)|1U;
+      const float longest=std::max(local_.trackLength(),trackLengthM_[1]);
+      c.metres=trackLengthM_[1]/longest;
+    }
     if ((remote || sharedInterlockActive()) && (pending_.op == Op::Zero || pending_.op == Op::ClearReference) &&
         c.op != Op::Stop && c.op != Op::MotorStop) {
       notifyClient("Дочекайтеся підтвердження зміни мітки другої каретки.");
@@ -2394,6 +2456,8 @@ class Firmware {
       return;
     }
     auto localCommand = c;
+    if(independentProgram)
+      localCommand.metres=local_.trackLength()/std::max(local_.trackLength(),trackLengthM_[1]);
     if (sharedInterlockActive() && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
     if (!sharedInterlockActive() && c.op == Op::Target) {
       const float shift = HalfWheelbaseM * min(1.0f, fabsf(c.metres));
@@ -2411,6 +2475,12 @@ class Firmware {
           "Команду відхилено. Перевірте живлення, калібрування та стан приводів.");
       if (synchronized) stopBoth(now, "local rejected command");
       return;
+    }
+    if(independentProgram) {
+      linkedProgramActive_=true;
+      linkedProgramGrant_=linkedBarrierSince_=0;
+      log("SYNC","independent START program=%u K1=%.3f K2=%.3f",unsigned(c.value),
+          double(localCommand.metres),double(c.metres));
     }
     notice_ = "";
     if (local && c.op == Op::Speed && speedPreset(c.speed)) ui_.metricPreset[0] = c.speed;
@@ -2756,6 +2826,8 @@ class Firmware {
   bool lightPending_=false;
   uint32_t endpointSeen_[2]{};
   bool remoteHandshake_ = false;
+  bool linkedProgramActive_=false;
+  uint32_t linkedProgramGrant_=0,linkedBarrierSince_=0;
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
   bool identityOk_=true;
   String deviceName_;

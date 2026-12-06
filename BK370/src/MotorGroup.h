@@ -12,6 +12,7 @@
 #include "EndpointProgress.h"
 #include "RecoveryPolicy.h"
 #include "PrecisionApproach.h"
+#include "IndependentProgramSync.h"
 
 namespace bk370 {
 class MotorGroup {
@@ -416,24 +417,33 @@ class MotorGroup {
   bool moveTo(float metres, uint32_t now) {
     return beginTarget(metres, Mode::Target, now);
   }
-  bool startProgram(uint8_t id, uint32_t now) {
+  bool startProgram(uint8_t id, uint32_t now, uint32_t syncSeed=0, float syncScale=1.f) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
+    if(syncSeed && (!independentPrecision() || mode!=Mode::Idle ||
+        !std::isfinite(syncScale) || syncScale<=0.f || syncScale>1.f)) return false;
+    linkedGate_.reset(syncSeed);
+    linkedScale_=syncSeed?syncScale:1.f;
+    linkedNormTarget_=0.f;
     program = id;
     programSegment_=0;
     ladderCentering_ = false;
     if (id == 2) {
       ladderCenterM_ = (automaticLow() + automaticHigh()) * 0.5f;
       ladderMaxRadiusM_ = min(ladderCenterM_ - automaticLow(), automaticHigh() - ladderCenterM_);
-      ladderStepM_ = 2.0f * distanceScale();
-      ladderMaxLevel_ = uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
+      ladderStepM_ = syncSeed ? ladderMaxRadiusM_*(2.f/LimitM) : 2.0f * distanceScale();
+      ladderMaxLevel_ = syncSeed ? uint16_t(max(0.f,ceilf(LimitM/2.f)-1.f)) :
+          uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
       ladderLevel_ = 0;
       ladderAscending_ = true;
       ladderNextRight_ = false;
-      ladderCentering_ = fabsf(position - ladderCenterM_) > TargetToleranceM;
+      ladderCentering_ = syncSeed || fabsf(position - ladderCenterM_) > TargetToleranceM;
     }
-    const float first = id == 1 ? (positionForTarget(automaticHigh()) < automaticHigh() - 0.1f ? automaticHigh() : automaticLow()) :
+    // Establish a common logical starting point before subsequent passes.
+    const float first = syncSeed ? (id==1?automaticHigh():(automaticLow()+automaticHigh())*.5f) :
+        id == 1 ? (positionForTarget(automaticHigh()) < automaticHigh() - 0.1f ? automaticHigh() : automaticLow()) :
         ladderCentering_ ? ladderCenterM_ : nextTarget();
-    return beginTarget(first, Mode::Program, now);
+    if(!beginTarget(first, Mode::Program, now)) {linkedGate_.reset();return false;}
+    return true;
   }
   bool jog(Direction direction, uint32_t now, bool calibration=false) {
     if (!validDirection(direction) || pairCorridor_) return false;
@@ -450,7 +460,17 @@ class MotorGroup {
     jogAt_ = now;
     return true;
   }
+  uint32_t linkedWaitToken(uint32_t now) const {
+    if(mode!=Mode::Program || !linkedGate_.active() || softStopping_ || faulted() ||
+        applied[0] || applied[1] || !wheelsQuiet(now,ReferenceQuietMs)) return 0;
+    const uint32_t pause=program==2?350U:program==3?150U:500U;
+    return linkedGate_.waitToken(programSegment_,waiting_ && now-waitAt_>=pause);
+  }
+  void releaseLinkedPass(uint32_t token,uint32_t now) {
+    linkedGate_.grant(token,linkedWaitToken(now));
+  }
   uint32_t remainingMs(uint32_t now) const {
+    if(mode==Mode::Program) return linkedWaitToken(now);
     return mode == Mode::Timed && now - started_ < duration_ ? duration_ - (now - started_) : 0;
   }
   bool wheelTestReady(uint32_t now) const {
@@ -533,6 +553,7 @@ class MotorGroup {
     mode = Mode::Idle;
     targetCentiKmh = 0;
     waiting_ = false;
+    linkedGate_.reset();
     reversalWaiting_ = false;
     diagnostics_.reset();
     feedbackSuspectMask_=0;endpoint_.reset();
@@ -609,6 +630,13 @@ class MotorGroup {
     }
     if (!permit || faulted()) { stop(now, "interlock"); return; }
     if (mode == Mode::Idle) return;
+    if(mode==Mode::Program && linkedGate_.initialHold() && !softStopping_) {
+      if(!linkedGate_.consumeInitial()) return;
+      started_=lastUpdate_=now;
+      if(waiting_)waitAt_=now;
+      resetSync();
+      log("SYNC","linked initial pass released");
+    }
     if (softStopping_) {
       const int sign=int8_t(direction_);
       const float room=sign>0 ? high_-rightAxleCentre : leftAxleCentre-low_;
@@ -721,6 +749,7 @@ class MotorGroup {
       }
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
+          if(linkedGate_.active() && !linkedGate_.released(programSegment_+1U)) return;
           const float next = program == 1 ? (target == automaticHigh() ? automaticLow() : automaticHigh()) : nextTarget();
           if (!beginTarget(next, Mode::Program, now)) stop(now, "program ended");
         }
@@ -730,13 +759,15 @@ class MotorGroup {
       if(endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
       const bool precision=precisionActive(sign);
       const float toward=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
-      const bool boundaryBrake=precision&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
-      if(boundaryBrake&&finalPhase_==FinalPhase::Drive&&remaining>PositionSettleToleranceM) {
+      const bool fine=linkedFineApproach();
+      const bool boundaryBrake=(precision||fine)&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
+      if(boundaryBrake&&(finalPhase_==FinalPhase::Drive||fine)&&remaining>positionSettleTolerance()) {
         log("ENDPOINT","predictive boundary brake room=%.3f speed=%.2f",boundaryLeft,toward*3.6f);
         failEndpoint(now,0,"target not reached: braking reserve");return;
       }
-      const bool earlyBrake=precision&&(boundaryBrake||
-          PrecisionApproach::targetBrake(remaining,toward,PositionSettleToleranceM,stopLeadM()));
+      const bool earlyBrake=boundaryBrake || (fine?
+          linkedFineBrake(remaining,toward,positionSettleTolerance(),PrecisionApproach::stoppingDistance(toward)):
+          precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
       if (serviceFinalApproach(remaining, controlRemaining, now,earlyBrake)) return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
@@ -749,7 +780,11 @@ class MotorGroup {
       if(missing) {
         // Read both channels before classifying a final-approach timeout.
         log("ENDPOINT","no progress mask=%u",unsigned(missing));
-        failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout",missing);
+        // No commanded drive is a positioning failure, not lost encoder feedback.
+        const uint8_t feedbackMissing=linkedGate_.active()&&missing==3&&
+            !endpoint_.powered(0)&&!endpoint_.powered(1)?0:missing;
+        failEndpoint(now,feedbackMissing==1?1:feedbackMissing==2?2:0,
+            "target not reached: final progress timeout",feedbackMissing);
         return;
       }
     }
@@ -837,6 +872,11 @@ class MotorGroup {
     const bool manual = mode == Mode::Jog;
     const bool slowMode = mode == Mode::Survey || mode == Mode::Park;
     float limitMps = min(presetKmh(speed) / 3.6f, speedCapMps);
+    if(mode==Mode::Program && linkedGate_.active()) {
+      limitMps=std::min(limitMps,presetKmh(speed)/3.6f*linkedScale_);
+      if(linkedFineApproach()) return linkedFineSpeed(remaining,limitMps,
+          PrecisionApproach::boundarySpeed(boundaryLeft,stopLeadM()));
+    }
     if (manual) limitMps=min(limitMps,!positionKnown||calibrationJog_||(side_&&!surveyed_)?UnreferencedJogMaxMps:(side_?SharedJogMaxMps:ManualJogMaxMps));
     else if (slowMode) limitMps = min(limitMps, SharedSurveyMps);
     // Short pair corrections may have no feasible cruise zone.
@@ -875,7 +915,7 @@ class MotorGroup {
     // Avoid creeping below a sustainable speed outside the final stop band.
     if(independentPrecision()&&ordinaryPositionCommand()&&endpoint_.active()) {
       if(precisionActive(sign)) {
-        targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,PositionSettleToleranceM));
+        targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,positionSettleTolerance()));
       }
       targetMps=std::min(targetMps,PrecisionApproach::approachSpeed(distanceLeft));
       // Plan against the same physical boundary envelope as the emergency guard.
@@ -1075,6 +1115,13 @@ class MotorGroup {
   // Accept a quiet short stop, not an overshoot or a stall away from the target.
   static constexpr float PositionSettleToleranceM = .025f;
   static constexpr float PositionNumericToleranceM = .000001f;
+  float positionSettleTolerance() const {
+    return mode==Mode::Program && linkedGate_.active()?LinkedPositionToleranceM:PositionSettleToleranceM;
+  }
+  bool linkedFineApproach() const {
+    return mode==Mode::Program && linkedGate_.active() &&
+        (segmentLength_<=.15f || finalPhase_==FinalPhase::Creep);
+  }
   float stopLeadM() const { return tuning.stopMm/1000.f; }
   float pwmCeiling(unsigned i) const {
     const float requestedCeiling = maxPwm / 100.0f;
@@ -1120,21 +1167,25 @@ class MotorGroup {
   enum class FinalPhase : uint8_t { Drive, Brake, Creep };
   bool serviceFinalApproach(float remaining, float controlRemaining, uint32_t now,bool earlyBrake=false) {
     const bool ordinary = ordinaryPositionCommand();
+    const bool fine=linkedFineApproach();
+    const float tolerance = ordinary ? positionSettleTolerance() : mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
     const bool quietNearTarget = ordinary && remaining >= 0 &&
-        remaining <= PositionSettleToleranceM && now - started_ >= 100U &&
+        remaining <= tolerance && now - started_ >= 100U &&
         now - lastEncoderChange_ >= 100U &&
         fabsf(wheelMps(0)) <= .02f && fabsf(wheelMps(1)) <= .02f;
-    if (finalPhase_ == FinalPhase::Drive && controlRemaining > stopLeadM() && !quietNearTarget && !earlyBrake) return false;
+    if (finalPhase_ == FinalPhase::Drive && (fine || controlRemaining > stopLeadM()) &&
+        !quietNearTarget && !earlyBrake) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
     if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
       if(ordinary)failEndpoint(now,0,"target not reached: braking timeout");
       else stop(now, "braking or creep timed out");
       return true;
     }
-    const float tolerance = ordinary ? PositionSettleToleranceM : mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
-    if (finalPhase_ == FinalPhase::Drive || (finalPhase_ == FinalPhase::Creep && remaining <= tolerance)) {
+    if (finalPhase_ == FinalPhase::Drive ||
+        (finalPhase_ == FinalPhase::Creep && (remaining <= tolerance || (fine&&earlyBrake)))) {
       targetCentiKmh = 0;
       finalPhase_ = FinalPhase::Brake;
+      if(linkedGate_.active())rampedTargetMps_=0.f;
       lastPowered_ = brakeAt_ = now;
       for (unsigned i = 0; i < 2; ++i) { integral_[i] = 0; effectiveTargetKmh_[i]=0; write(i, 0, now); }
       log("BRAKE", "LOW/LOW remaining=%.3f m", remaining);
@@ -1143,6 +1194,16 @@ class MotorGroup {
     }
     if (finalPhase_ == FinalPhase::Creep) return false;
     if (now - brakeAt_ < BrakeQuietMs || now - lastEncoderChange_ < BrakeQuietMs) return true;
+    if(mode==Mode::Program && linkedGate_.active() && remaining>tolerance) {
+      // Continue only toward the target; never reverse automatically after overshoot.
+      finalPhase_=FinalPhase::Creep;
+      rampedTargetMps_=0.f;
+      lastUpdate_=now;
+      endpoint_.begin(now,count,int8_t(direction_));
+      endpointBalance_.reset();
+      log("SYNC","short approach remain=%.3f m",remaining);
+      return true;
+    }
     if (mode == Mode::Park && fabsf(remaining) > tolerance) {
       if (parkCorrections_ >= ParkCorrectionLimit) {
         stop(now, "park correction limit");
@@ -1169,7 +1230,7 @@ class MotorGroup {
       // Only reserved program endpoints accept the same tolerance on either side.
       const bool reservedEnd=mode==Mode::Program&&independentPrecision()&&
           (target==automaticLow()||target==automaticHigh());
-      const float overshootTolerance=reservedEnd?tolerance:PositionNumericToleranceM;
+      const float overshootTolerance=linkedGate_.active()||reservedEnd?tolerance:PositionNumericToleranceM;
       if (remaining < -overshootTolerance || remaining > tolerance || mode == Mode::Target) {
         if(remaining>tolerance)failEndpoint(now,0,"target not reached: stopped short");
         else stop(now, remaining < -overshootTolerance ? "target overshot" : "at target, wheels stopped");
@@ -1297,7 +1358,15 @@ class MotorGroup {
       metres=safe;
     }
     const float current = positionForTarget(metres);
-    if (fabsf(metres - current) <= (m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
+    const bool linked=m==Mode::Program&&linkedGate_.active();
+    if (fabsf(metres - current) <= (linked?LinkedPositionToleranceM:m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
+      if(linked) {
+        if(!start(m,metres>=current?Direction::Right:Direction::Left,now))return false;
+        target=metres;segmentLength_=0.f;waiting_=true;waitAt_=now;
+        ++programSegment_;
+        log("SYNC","pass=%lu already at target",(unsigned long)programSegment_);
+        return true;
+      }
       stop(now, "already at target");
       return true;
     }
@@ -1318,6 +1387,11 @@ class MotorGroup {
     return true;
   }
   float nextTarget() {
+    if(program!=2 && linkedGate_.active()) {
+      linkedNormTarget_=linkedRandomTarget(program,linkedGate_.seed(),programSegment_,linkedNormTarget_,LimitM);
+      const float low=automaticLow(),high=automaticHigh();
+      return (low+high)*.5f+linkedNormTarget_*(high-low)*.5f;
+    }
     if (program != 2) return nextProgramTarget(program, position, automaticLow(), automaticHigh(), distanceScale());
     if (ladderCentering_) ladderCentering_ = false;
     const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
@@ -1413,6 +1487,8 @@ class MotorGroup {
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
   uint32_t programSegment_=0;
+  IndependentProgramGate linkedGate_;
+  float linkedScale_=1.f,linkedNormTarget_=0.f;
   uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;
   uint32_t lastPowered_ = 0, lastUpdate_ = 0, waitAt_ = 0, telemetryAt_ = 0;
   uint32_t sampledAt_ = 0;

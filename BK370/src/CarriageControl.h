@@ -49,7 +49,9 @@ class Carriage {
       const float cpt[2]={motors.traceTicksPerTurn(0),motors.traceTicksPerTurn(1)};
       const float ref[2]={motors.traceReferenceCps(0),motors.traceReferenceCps(1)};
       traceStopSequence_=motors.stopSequence;
-      trace_->begin(now,cmd,tracePoint(now),motors.trackLength(),cpm,cpt,ref);
+      Command traceCommand=cmd;
+      if(cmd.op==Op::Program && cmd.duration) {traceCommand.duration=0;traceCommand.metres=0.f;}
+      trace_->begin(now,traceCommand,tracePoint(now),motors.trackLength(),cpm,cpt,ref);
     }
     traceService(now);
     return ok;
@@ -190,7 +192,7 @@ class Carriage {
         servo.close(now);
         return true;
       case Op::Start: motors.setSpeed(cmd.speed); return startProgram(motors.program, now);
-      case Op::Program: motors.setSpeed(cmd.speed); return startProgram(cmd.value, now);
+      case Op::Program: motors.setSpeed(cmd.speed); return motors.startProgram(cmd.value,now,cmd.duration,cmd.duration?cmd.metres:1.f);
       default: return false;
     }
   }
@@ -203,6 +205,7 @@ class Carriage {
     }
     return p;
   }
+  void releaseLinkedPass(uint32_t token,uint32_t now) {motors.releaseLinkedPass(token,now);}
   bool pairCorridor() const {return motors.pairCorridor();}
   uint16_t currentConfirmMs() const {return UseIna226?battery.overCurrentConfirmMs():0;}
   bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
