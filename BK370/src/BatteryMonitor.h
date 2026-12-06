@@ -155,6 +155,16 @@ class BatteryMonitor {
     if (batteryLow_) peaks.flags |= InaBatteryLow;
     if (voltageLocked_) peaks.flags |= InaBatteryCritical;
   }
+  bool resetReady(uint32_t now) const {
+    if (!valid || now-freshAt_>750 || !currentValid || !freshness_.currentFresh(now) || !freshness_.busFresh(now,false) ||
+        (overCurrent && now-trippedAt_<OverCurrentHoldMs) || voltageLocked_) return false;
+    portENTER_CRITICAL(&sampleLock_);
+    const bool tripped=currentTrip_.load(std::memory_order_relaxed);
+    const bool safe=!currentOverLimit_.load(std::memory_order_relaxed)&&
+      (!tripped||(overCurrent&&recoveryStarted_&&int32_t(now-belowSince_)>=int32_t(OverCurrentRecoveryMs)));
+    portEXIT_CRITICAL(&sampleLock_);
+    return safe;
+  }
   bool reset(uint32_t now) {
     if (!valid || now - freshAt_ > 750 || !currentValid || !freshness_.currentFresh(now) || !freshness_.busFresh(now,false) ||
         (overCurrent && now - trippedAt_ < OverCurrentHoldMs) ||
@@ -330,7 +340,7 @@ class BatteryMonitor {
     value = (uint16_t(high) << 8) | uint8_t(low);
     return true;
   }
-  portMUX_TYPE sampleLock_ = portMUX_INITIALIZER_UNLOCKED;
+  mutable portMUX_TYPE sampleLock_ = portMUX_INITIALIZER_UNLOCKED;
   Batch batch_;
   InaFreshness freshness_;
   float startPeak_ = 0;

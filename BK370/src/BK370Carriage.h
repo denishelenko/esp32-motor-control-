@@ -13,6 +13,7 @@
 #include <driver/gpio.h>
 #include "Motion.h"
 #include "LightControl.h"
+#include "RecoveryPolicy.h"
 #include "WebUi.h"
 #include "LogPage.h"
 #include "PwmHistory.h"
@@ -62,7 +63,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 32);
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 96);
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -394,6 +395,21 @@ class Firmware {
       }
       if constexpr (Role == 1) {
         const auto localState = local_.status(now);
+        if constexpr(!MixedGan){
+          const Status states[2]={localState,remoteState_};
+          bool freshWarning=false;
+          for(unsigned i=0;i<2;++i){
+            if(i==1&&(!online||!remoteHandshake_))continue;
+            const auto v=states[i].remainingMs;
+            if(states[i].mode==Mode::Idle&&(v&RecoveryWarning)){
+              const auto serial=v&RecoverySerialMask;
+              if(serial&&serial!=endpointSeen_[i]){endpointSeen_[i]=serial;freshWarning=true;}
+            }
+          }
+          if(freshWarning&&(linked_||sharedInterlockActive())&&!pairActive(pairPhase_)){
+            stopBoth(now,"endpoint warning; synchronized stop");lease_.release();
+          }
+        }
         if (linked_ && (!localState.powered || !remoteState_.powered)) {
           stopBoth(now, "linked interlock");
           linked_ = false;
@@ -905,6 +921,7 @@ class Firmware {
           armParking(false);
           linked_ = false;
           remoteBoot_ = p.sender;
+          endpointSeen_[1]=0;
           lightPending_=false;
           trackLengthM_[1] = 2 * TrackHalfLengthM;
           ui_.metricPreset[1] = 5;
@@ -974,6 +991,10 @@ class Firmware {
               linked_ = false;
               continue;
             }
+          }
+          if(p.accepted&&pending_.op==Op::Reset&&pending_.value==0){
+            if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
+            notifyClient("K2: захист перевірено. Координати не обнулено; нова команда потрібна.");
           }
           if (p.accepted && pending_.op == Op::TrackLength)
             trackLengthM_[1] = pending_.metres;
@@ -1927,6 +1948,27 @@ class Firmware {
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
       return;
     }
+    if(!strcmp(type,"recovery_reset")) {
+      if constexpr(!MixedGan&&!SharedCable){
+        const auto own=local_.status(now);
+        const auto& current=selected==1?own:remoteState_;
+        const bool shared=runtimeShared_||remoteRuntimeShared_;
+        if(pending_.op!=Op::Idle||calJogNode_||calJogSettling_||pairCorridorActive()||
+            current.mode!=Mode::Idle||!(current.remainingMs&RecoveryReset)||!(current.remainingMs&RecoveryReady)||
+            (selected==2&&(!online||now-radioAt_>SharedFreshMs))||
+            ((linked_||shared)&&(!online||!statusStill(own)||!statusStill(remoteState_)||
+              !local_.pairQuiet(now)||!remotePairQuiet_||local_.pairServoMoving(now)||remotePairServoMoving_))) {
+          notifyClient("Скидання недоступне: перевірте причину, живлення, зв’язок і нерухомість.");return;
+        }
+        Command reset;reset.op=Op::Reset;
+        if(selected==1){
+          if(!local_.execute(reset,now)){notifyClient("K1: скидання відхилено; захист залишається активним.");return;}
+          if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
+          notifyClient("K1: захист перевірено. Координати не обнулено; нова команда потрібна.");
+        }else{pending_=reset;pendingAt_=now;++sequence_;sendCommand(now);}
+        return;
+      }
+    }
     if(!strcmp(type,"calibration_prepare")) {
       if constexpr(!MixedGan&&!SharedCable) {
         if(!(d["verified"]|false)||pending_.op!=Op::Idle||calJogNode_||calJogSettling_) {
@@ -2463,7 +2505,14 @@ class Firmware {
     obj["ledSuppressed"]=bool(lighting&LightSuppressed);
     obj["ledPending"]=carriage2&&lightPending_;
     obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";
-    obj["testRemainingMs"] = s.remainingMs;
+    obj["testRemainingMs"] = s.mode==Mode::Timed?s.remainingMs:0;
+    const uint32_t recovery=!MixedGan&&s.mode==Mode::Idle?s.remainingMs:0;
+    obj["endpointWarning"]=bool(recovery&RecoveryWarning);
+    obj["recoveryResetAllowed"]=bool(recovery&RecoveryReset);
+    obj["recoveryCenterAllowed"]=bool(recovery&RecoveryCentre);
+    obj["recoveryReady"]=bool(recovery&RecoveryReady);
+    obj["recoveryPrepare"]=bool(recovery&RecoveryPrepare);
+    obj["recoveryPower"]=bool(recovery&RecoveryPower);
     obj["surveyed"] = s.surveyed;
     obj["atOuterMark"] = s.atOuterMark;
     obj["parked"] = s.parked;
@@ -2475,7 +2524,8 @@ class Firmware {
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
     obj["recenterRequired"] = !SharedCable&&!MixedGan&&(s.fault==MotorFault::WheelMismatch||
-      s.fault==MotorFault::NoFeedback||(s.fault==MotorFault::TargetNotReached&&s.faultMotor));
+      s.fault==MotorFault::NoFeedback||(s.fault==MotorFault::TargetNotReached&&s.faultMotor)||
+      (!s.centered&&(s.fault==MotorFault::EncoderRead||s.fault==MotorFault::Reversed)));
     obj["calibrationFault"] = s.fault==MotorFault::WheelMismatch||s.fault==MotorFault::TrackOverrun||
       s.fault==MotorFault::NoFeedback||s.fault==MotorFault::TargetNotReached;
     obj["targetNotReached"] = s.fault==MotorFault::TargetNotReached;
@@ -2683,6 +2733,7 @@ class Firmware {
   uint8_t lightDesired_=DefaultLight;
   uint32_t lightRevision_=0,lightAppliedRevision_=0,lightRequestedAt_=0;
   bool lightPending_=false;
+  uint32_t endpointSeen_[2]{};
   bool remoteHandshake_ = false;
   bool linked_ = false, wasOnline_ = false, radioReady_ = false, remoteArmed_ = false, commandAccepted_ = false;
   bool identityOk_=true;

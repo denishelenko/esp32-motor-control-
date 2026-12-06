@@ -10,6 +10,7 @@
 #include "PositionTicks.h"
 #include "SharedPairSequence.h"
 #include "EndpointProgress.h"
+#include "RecoveryPolicy.h"
 #include "PrecisionApproach.h"
 
 namespace bk370 {
@@ -45,6 +46,7 @@ class MotorGroup {
   uint32_t stopSequence=0;
   DriveTracePoint stopPoint{};
   const EndpointReport& endpointReport() const{return endpointReport_;}
+  uint32_t endpointWarning() const{return endpointWarnActive_?endpointWarnSerial_:0;}
   float traceCountsPerM(unsigned i) const {return countsPerMeter_[i];}
   float traceTicksPerTurn(unsigned i) const {return wheelTurnMetres_[i]*countsPerMeter_[i];}
   float traceReferenceCps(unsigned i) const {return referenceCountsPerSecond_[i];}
@@ -237,6 +239,21 @@ class MotorGroup {
     return encodersReady && now - lastEncoderChange_ >= duration;
   }
   static constexpr uint32_t ReferenceQuietMs = 350;
+  bool referenceInsideLimits() const {
+    const float l=leftCentreEstimate(),r=rightCentreEstimate();
+    return centered&&calibrated()&&encodersReady&&std::isfinite(l)&&std::isfinite(r)&&
+        r-l<wheelMismatchLimit()&&l>=low_&&r<=high_;
+  }
+  bool resetEligible() const {
+    if(!faulted()||!hardwareReady_||requiresRecenter())return false;
+    if(fault==MotorFault::TrackOverrun)return referenceInsideLimits();
+    if(fault==MotorFault::EncoderRead||fault==MotorFault::Reversed)return encodersReady;
+    return !centered||referenceInsideLimits();
+  }
+  bool resetReady(uint32_t now) const {
+    return resetEligible()&&mode==Mode::Idle&&!applied[0]&&!applied[1]&&!pairCorridor_&&
+      now-faultAt_>=500U&&now-lastPowered_>=ReferenceQuietMs&&wheelsQuiet(now,ReferenceQuietMs);
+  }
   bool requiresRecenter() const {
     if(side_&&!runtimeShared_)return false; // Legacy outer-mark profile.
     return fault==MotorFault::WheelMismatch || fault==MotorFault::NoFeedback ||
@@ -314,6 +331,7 @@ class MotorGroup {
     waiting_ = false;
     wheelBalance_.reset();
     centered = true;
+    endpointWarnActive_=false;
     surveyed_ = false;
     if(runtimeShared_) {const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};low_=-g.outer();high_=g.outer();}
     referenceM_ = runtimeShared_ ? 0.f : side_ * SharedOuterM;
@@ -348,7 +366,7 @@ class MotorGroup {
     if (!faulted()) return true;
     if (mode != Mode::Idle || applied[0] || applied[1] || now - faultAt_ < 500 || !hardwareReady_ ||
         !refreshEncoders(now) || !wheelsQuiet(now, ReferenceQuietMs) || now - lastPowered_ < ReferenceQuietMs) return false;
-    if (requiresRecenter() || (referenceFault() && !centered)) return false;
+    if (!resetReady(now)) return false;
     if (fault == MotorFault::WheelMismatch && centered &&
         fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
               float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) return false;
@@ -370,6 +388,8 @@ class MotorGroup {
     log("FAULT", "cleared %s after motor outputs and encoders became quiet", motorFaultMessage(fault));
     fault = MotorFault::None;
     faultMotor = 0;
+    for(auto& check:feedback_)check.reset();
+    feedbackSuspectMask_=0;
     wheelBalance_.reset();
     return true;
   }
@@ -520,7 +540,7 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
     }
-    if(requiresRecenter()&&centered&&(!side_||runtimeShared_)) {
+    if((requiresRecenter()||fault==MotorFault::EncoderRead||fault==MotorFault::Reversed)&&centered&&(!side_||runtimeShared_)) {
       centered=surveyed_=false;stopPending_=false;
       log("ENCODER","position untrusted; establish physical centre before automatic motion");
     }
@@ -563,6 +583,10 @@ class MotorGroup {
     }
     if (runtimeShared_ && !surveyed_) updateRuntimeZone(now);
     const float overrunM = side_ && !runtimeShared_ ? SharedOverrunM : 0.0f;
+    if(positionKnown&&endpointWarnActive_&&!faulted()&&!referenceInsideLimits()) {
+      latch((rightCentreEstimate()-leftCentreEstimate()>=wheelMismatchLimit())?MotorFault::WheelMismatch:MotorFault::TrackOverrun);
+      endpointWarnActive_=false;stop(now,"endpoint position outside safe geometry");return;
+    }
     if (positionKnown && !faulted() && !manualCalibration &&
         (mode!=Mode::Idle || (side_&&!runtimeShared_)) &&
         (leftAxleCentre < low_ - overrunM || rightAxleCentre > high_ + overrunM)) {
@@ -724,7 +748,7 @@ class MotorGroup {
       if(missing) {
         // Read both channels before classifying a final-approach timeout.
         log("ENDPOINT","no progress mask=%u",unsigned(missing));
-        failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout");
+        failEndpoint(now,missing==1?1:missing==2?2:0,"target not reached: final progress timeout",missing);
         return;
       }
     }
@@ -1068,8 +1092,20 @@ class MotorGroup {
     log("ENDPOINT","front=M%u fasterMask=%u gap=%.2fkm/h",r.frontMotor,r.fasterMask,r.peakSpeedGapKmh);
     (void)why; // STOP/MOVE stores the full result.
   }
-  void failEndpoint(uint32_t now,uint8_t motor,const char* reason) {
-    latch(MotorFault::TargetNotReached,motor);
+  void failEndpoint(uint32_t now,uint8_t motor,const char* reason,uint8_t missing=0) {
+    const bool known=centered&&calibrated()&&encodersReady&&hardwareReady_&&!faulted();
+    const float l=leftCentreEstimate(),r=rightCentreEstimate();
+    const bool bounds=std::isfinite(l)&&std::isfinite(r)&&l>=low_&&r<=high_;
+    const bool agree=std::isfinite(l)&&std::isfinite(r)&&r-l<wheelMismatchLimit();
+    const bool bothMoved=endpoint_.active()&&int8_t(direction_)*endpoint_.travel(0,count[0])>0&&
+        int8_t(direction_)*endpoint_.travel(1,count[1])>0;
+    // Never turn a pair corridor failure or unilateral feedback loss into a warning.
+    if(!pairCorridor_&&endpointCanWarn(missing,known,bounds,agree,bothMoved)){
+      endpointWarnSerial_=nextRecoverySerial(endpointWarnSerial_);endpointWarnActive_=true;
+      log("WARN","endpoint stopped short; reference retained; new command required");
+    } else if(!agree&&known)latch(MotorFault::WheelMismatch,motor);
+    else if(missing)latch(MotorFault::NoFeedback,motor);
+    else latch(MotorFault::TargetNotReached,motor);
     stop(now,reason);
   }
   enum class FinalPhase : uint8_t { Drive, Brake, Creep };
@@ -1234,7 +1270,7 @@ class MotorGroup {
     finalPhase_ = FinalPhase::Drive;
     wheelBalance_.reset();
     diagnostics_.reset();
-    feedbackSuspectMask_=0;endpoint_.reset();endpointReport_=EndpointReport{};
+    feedbackSuspectMask_=0;endpoint_.reset();endpointReport_=EndpointReport{};endpointWarnActive_=false;
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
       feedback_[i].reset();
@@ -1351,6 +1387,8 @@ class MotorGroup {
   EndpointProgress endpoint_;
   EndpointSpeedBalance endpointBalance_;
   EndpointReport endpointReport_;
+  uint32_t endpointWarnSerial_=0;
+  bool endpointWarnActive_=false;
   uint8_t feedbackSuspectMask_=0;
   WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;

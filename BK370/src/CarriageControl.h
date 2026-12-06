@@ -131,9 +131,14 @@ class Carriage {
       if(cmd.value==1) {
         return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.resetFeedbackFault(now);
       }
+      if(servo.enabled||servo.moving(now)||!motors.pairQuiet(now)||motors.pairCorridor())return false;
       if constexpr (UseIna226) {
-        if ((battery.locked || battery.overCurrent) && !battery.reset(now)) return false;
+        if (battery.locked || battery.overCurrent) {
+          // Power recovery must not erase a separate position fault.
+          return battery.reset(now);
+        }
       }
+      if(!powerReady(now))return false;
       return motors.resetFault(now);
     }
     if (cmd.op == Op::PwmLimit) return false; // Reserved radio command.
@@ -317,6 +322,31 @@ class Carriage {
     }
     s.mode = motors.mode; s.speed = motors.speed; s.program = motors.program;
     s.remainingMs = motors.remainingMs(now);
+    if(motors.mode==Mode::Idle){
+      const bool quiet=!servo.enabled&&!servo.moving(now)&&motors.pairQuiet(now)&&!motors.pairCorridor();
+      uint32_t flags=0;
+      const auto warning=motors.endpointWarning();
+      if(warning&&!motors.faulted())flags|=RecoveryWarning|warning;
+      bool powerFault=false;
+      if constexpr(UseIna226){
+        powerFault=battery.locked||battery.overCurrent;
+        if(powerFault&&!battery.batteryCritical()&&!battery.batteryShutdown()){
+          flags|=RecoveryReset|RecoveryPower;
+          if(quiet&&battery.resetReady(now))flags|=RecoveryReady;
+        }
+      }
+      if(!powerFault&&motors.faulted()){
+        if(motors.resetEligible()){
+          flags|=RecoveryReset;
+          if(quiet&&powerReady(now)&&motors.resetReady(now))flags|=RecoveryReady;
+        }
+        if(motors.calibrationResettable()){
+          flags|=RecoveryCentre;
+          if(quiet&&powerReady(now)&&referenceResetReady(now))flags|=RecoveryPrepare;
+        }
+      }
+      s.remainingMs=flags;
+    }
     s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
     s.servoClosed = servo.closedAngle;
     s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
