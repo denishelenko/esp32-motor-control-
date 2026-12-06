@@ -54,8 +54,8 @@ constexpr uint16_t ServoClosedDwellMs = 2000;
 constexpr uint16_t MinServoDwellMs = 100, MaxServoDwellMs = 10000;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
-constexpr float MotorOverCurrentTripA = 8.0f; // Total current through this INA226, not per motor.
-constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f;
+constexpr float MotorOverCurrentTripA = 8.192f; // Total current through this INA226, not per motor.
+constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.192f;
 constexpr uint32_t OverCurrentConfirmMs = 500;
 constexpr uint32_t MinOverCurrentConfirmMs = 500, MaxOverCurrentConfirmMs = 10000;
 constexpr uint32_t HighCurrentGuardUa = 6000000U, HighCurrentGuardMs = 3000U;
