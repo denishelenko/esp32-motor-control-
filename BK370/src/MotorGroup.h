@@ -752,7 +752,12 @@ class MotorGroup {
         const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM()):travelPlan(segmentLength_,decelDm/10.f,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,tuning,stopLeadM()).zones;
-        const float plannedBrake=adaptiveOrdinaryTravel()?adaptivePlan(request).brakeZone:zones.brake;
+        float plannedBrake=zones.brake;
+        if(adaptiveOrdinaryTravel()) {
+          const auto plan=adaptivePlan(request);
+          const float actual=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
+          plannedBrake=std::max(plan.brakeZone,plan.stoppingRoom(actual));
+        }
         const float zone=independentPrecision()?std::max(plannedBrake,PrecisionApproach::ZoneM):plannedBrake;
         if(std::min(remaining,boundaryLeft)<=std::max(zone,stopLeadM())) {
           endpoint_.begin(now,count,sign);endpointBalance_.reset();
@@ -1423,10 +1428,9 @@ class MotorGroup {
       log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
       if(adaptiveOrdinaryTravel()) {
         const auto adaptive=adaptivePlan(request);
-        log("MOVE","ADAPTIVE req=%.1f peak=%.2f brake=%.2f m (%.1f%% desired=%u%%) b=%.2f reaction=%.2f",
-            request*3.6f,adaptive.peak*3.6f,adaptive.brakeZone,
-            100.f*adaptive.brakeZone/std::max(.001f,segmentLength_),unsigned(tuning.brakeShare),
-            adaptive.deceleration,adaptive.reaction);
+        log("MOVE","ADAPTIVE req=%.1f nominal=%.2f estimate=%.2f brake=%.2f m (%u%%) guard=%.2f m",
+            request*3.6f,adaptive.nominalPeak*3.6f,adaptive.peak*3.6f,
+            adaptive.desiredBrakeZone,unsigned(tuning.brakeShare),adaptive.brakeZone);
       }
     }
     return true;

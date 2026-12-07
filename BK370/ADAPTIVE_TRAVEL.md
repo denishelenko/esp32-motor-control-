@@ -9,3 +9,7 @@ The physical boundary envelope, endpoint settling checks, motor feedback, power,
 The preceding length-edit commit allows a stationary K1 length change with K2 offline; shared travel waits for geometry acknowledgement after reconnect.
 
 Host math test covers 0.5–19 m and all five presets with three speed factors. It validates the modeled distance budget, monotonic speed envelope and zero target at the end; it is not a physical motor model. Hardware braking must be measured in both directions under expected load, battery and slope before increasing the deceleration estimate or speed factor. An actual 15% brake zone is not guaranteed. Full ESP32 build and hardware tests are required before flashing. No autonomous hardware testing performed.
+
+## Percentage profile revision
+
+The nominal braking zone is exactly segment length times the configured share. The controller no longer applies the estimated feasible peak as a second fixed cap: the commanded speed is the minimum of the time ramp, percentage profile, and live remaining-distance safety envelope. Short segments retain a nominal acceleration-distance cap. The estimated peak and expanded guard zone remain diagnostic and are used for early endpoint supervision, with the current wheel speed also checked. The configured physical braking model and separate track boundary cap remain unchanged. Consequently 15% is a nominal zone, not a promise of stopping at full preset speed. Do not change physical parameters without measured stopping tests. No radio protocol changes.
