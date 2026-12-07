@@ -2,6 +2,20 @@
 #include <cstdint>
 
 namespace bk370 {
+#ifdef BK370_DEDICATED_MAIN
+constexpr bool DedicatedMain = true;
+#else
+constexpr bool DedicatedMain = false;
+#endif
+#ifdef BK370_CARRIAGE_NODE
+constexpr uint8_t DedicatedNode = BK370_CARRIAGE_NODE;
+static_assert(DedicatedNode==1 || DedicatedNode==2,"Dedicated node must be K1 or K2");
+#else
+constexpr uint8_t DedicatedNode = 0;
+#endif
+constexpr bool DedicatedNetwork = DedicatedMain || DedicatedNode!=0;
+static_assert(!(DedicatedMain && DedicatedNode),"MAIN cannot also be a carriage");
+
 #ifdef BK370_SWAP_ROLES
 constexpr bool SwapCarriageRoles = true;
 #else

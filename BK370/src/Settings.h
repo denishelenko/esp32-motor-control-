@@ -43,7 +43,8 @@ constexpr uint8_t ServoPin = 21, StrobePin = 16;
 #if defined(BK370_SWAP_ROLES) && (defined(BK_MIXED_GAN) || defined(BK_SHARED_CABLE) || (BK_ROLE != 1 && BK_ROLE != 2))
 #error Swapped roles require the normal two-BK370 firmware
 #endif
-#if (BK_ROLE == 2 && !defined(BK370_SWAP_ROLES)) || (BK_ROLE == 1 && defined(BK370_SWAP_ROLES))
+#if (defined(BK370_CARRIAGE_NODE) && BK370_CARRIAGE_NODE == 2) || \
+    (!defined(BK370_CARRIAGE_NODE) && ((BK_ROLE == 2 && !defined(BK370_SWAP_ROLES)) || (BK_ROLE == 1 && defined(BK370_SWAP_ROLES))))
 constexpr uint8_t GreenPin = 18, RedPin = 17;
 #else
 constexpr uint8_t GreenPin = 17, RedPin = 18;
