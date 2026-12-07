@@ -2884,7 +2884,7 @@ class Firmware {
     if (pending_.op == Op::SpeedProfile) ui["pendingSetting"] = "ramp";
     else if (pending_.op == Op::ServoTiming) ui["pendingSetting"] = "timing";
     else if (pending_.op == Op::ServoAngles) ui["pendingSetting"] = "servo_angles";
-    else if (pending_.op == Op::TrackLength || (trackSyncNeeded_&&pending_.op==Op::SharedSetup)) ui["pendingSetting"] = "track";
+    else if (pending_.op == Op::TrackLength || ((trackSyncNeeded_||!trackConfirmed_)&&pending_.op==Op::SharedSetup)) ui["pendingSetting"] = "track";
     else if (pending_.op == Op::CurrentLimit) ui["pendingSetting"] = "current";
     reconcileUi(1, local_.status(now), local_.trackLength());
     if constexpr (Role == 1) {
