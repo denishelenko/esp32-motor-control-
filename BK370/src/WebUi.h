@@ -432,16 +432,16 @@ let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,compiledLimit=8.858
 $("sharedSetup").hidden=!shared;
 if(shared)$("manualCalibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
-let pathRecording=false,pathPlaying=false,pathPoints=[],pathPending=null,pathIndex=0,pathBoot=0,pathSignature="",pathSentAt=0,pathWait=null,pathHint="";
+let pathRecording=false,pathPlaying=false,pathPoints=[],pathPending=null,pathIndex=0,pathSignature="",pathSentAt=0,pathWait=null,pathHint="";
 const sendRaw=x=>{if(!ws||ws.readyState!==1||(!connected&&!["stop","brake","emergency_stop"].includes(x.type)&&!(x.type==="jog"&&x.direction==="stop")))return false;ws.send(JSON.stringify({carriage:selected,...x}));return true};
 function resetPath(){pathRecording=pathPlaying=false;pathPoints=[];pathPending=pathWait=null;pathIndex=0;pathHint=""}
 function globalStop(){pathPlaying=false;pathRecording=false;pathWait=pathPending=null;stopJog();sendRaw({type:"emergency_stop"});}
-const pathContext=()=>JSON.stringify([lastBoot,shared,splitCable,rail,linked,state.map(x=>[x.centered,x.calibrated])]);
+const pathContext=()=>JSON.stringify([lastBoot,shared,splitCable,rail,linked,state.map(x=>[x.centered,x.calibrated,x.online])]);
 const pathHealthy=()=>connected&&!linked&&!pairRunning&&!pairCorridor&&!sharedMotionPending&&(!shared||sharedTargetBlock==="OK")&&state.length>0&&state.every(x=>x.online&&x.ready&&x.centered&&x.calibrated&&!x.fault&&!x.recenterRequired&&!x.locked&&!x.overCurrent&&!x.batteryCritical&&!x.servoEnabled&&!x.endpointWarning);
 const pathQuiet=()=>state.every(x=>!x.moving&&!(Number(x.outputPwm)||0)&&Math.abs(Number(x.wheelSpeed1)||0)<.02&&Math.abs(Number(x.wheelSpeed2)||0)<.02);
 const send=x=>{
  if(pathPlaying){globalStop();$("notice").textContent="Відтворення зупинено: нова команда";return}
- if(pathRecording&&["zero","clear_reference","shared_mode","track_length","link","calibration_prepare","battery_reset","recovery_reset","feedback_reset","shared_recover","survey"].includes(x.type))resetPath();
+ if(["zero","clear_reference","shared_mode","track_length","link","calibration_prepare","battery_reset","recovery_reset","feedback_reset","shared_recover","survey"].includes(x.type))resetPath();
  const msg={carriage:selected,...x};
  if(pathRecording&&x.type==="target"&&pathHealthy()&&pathQuiet()&&pathPoints.length<128&&Number.isFinite(msg.position)){
    pathPending={carriage:msg.carriage,position:msg.position,at:performance.now(),seen:false};
@@ -455,8 +455,13 @@ function pathUi(){
  a.disabled=pathPlaying||(!pathRecording&&(!pathHealthy()||!pathQuiet()));
  b.disabled=pathRecording||(!pathPlaying&&(!pathPoints.length||!pathHealthy()||!pathQuiet()||pathSignature!==pathContext()));
 }
+function showNotice(message){
+ const info=/^(Спільний трос: координати збережено|Каретка [12]: мітку встановлено|Каретка [12]: край позначено|Вирівнювання завершено|Одночасне вирівнювання|Вирівнювання K1 \/ K2 біля|Парна робота: (одночасна підготовка|обидві каретки готові|одиночний цикл|синхронний прохід|підготовка стартових позицій)|Парна робота завершена|СТОП: обидві каретки\.)/u;
+ $("notice").textContent=info.test(String(message))?"":String(message??"");
+}
 function servicePath(){
  const now=performance.now();
+ if(pathRecording&&pathContext()!==pathSignature)resetPath();
  if(pathRecording&&pathPending){
    const q=pathPending,x=state[q.carriage-1];
    if(!x||!x.online||x.fault||x.endpointWarning||x.targetNotReached||now-q.at>120000)pathPending=null;
@@ -861,6 +866,7 @@ function redraw(){
  $("quickCalibrationTitle").textContent=prepare?"K"+selected+" · натисніть напрямок для підготовки, потім утримуйте для руху":unknown.length===2?"K1 і K2 · центр не позначено · вибрано K"+selected:"K"+selected+" · центр не позначено";
  $("quickLeft").disabled=prepare?(!recoverySafe||!c.recoveryPrepare):$("left").disabled||!connected;
  $("quickRight").disabled=prepare?(!recoverySafe||!c.recoveryPrepare):$("right").disabled||!connected;
+ if(prepare){$("left").disabled=$("quickLeft").disabled;$("right").disabled=$("quickRight").disabled;}
  $("quickZero").disabled=$("zero").disabled||!connected||!!c.locked||!!c.overCurrent;
  const phase=visual.angle<targetAngle-1?"відкривається":visual.angle>targetAngle+1?"закривається":targetAngle?"відкрито":"закрито";
  $("servoState").textContent=c.servoEnabled?phase+" · "+Math.round(visual.angle)+"°":"вимкнено · 0°";
@@ -929,7 +935,7 @@ function setState(s){
    if(!servoDragging||i!==selected-1){servoDraft[i]=Number(c.servoClosed)||0;servoOpenDraft[i]=Number(c.servoAngle??90);}
   });
  }
- if(typeof s.notice==="string")$("notice").textContent=s.notice;
+ if(typeof s.notice==="string")showNotice(s.notice);
  if(s.boot&&lastBoot&&s.boot!==lastBoot){pendingDrafts.clear();resetPath();}
  if(s.boot)lastBoot=s.boot;
  $("mainUptime").textContent=Number.isFinite(s.uptimeMs)?Math.floor(s.uptimeMs/1000)+" с":"— с";
@@ -970,7 +976,7 @@ function connect(){
  let receivedState=false;
  socket.onmessage=e=>{
   if(socket!==ws)return;
-  try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;setState(s);receivedState=true;if(first&&socket.readyState===1){socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));if(new URLSearchParams(location.search||"").get("carriage")==="2"&&!single)send({type:"ui_select",carriage:2});}}if(s.type==="notice")$("notice").textContent=s.message}catch(error){
+  try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;setState(s);receivedState=true;if(first&&socket.readyState===1){socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));if(new URLSearchParams(location.search||"").get("carriage")==="2"&&!single)send({type:"ui_select",carriage:2});}}if(s.type==="notice")showNotice(s.message)}catch(error){
    console.error("BK370 telemetry/UI",error);
    receivedState=false;hasState=false;
    $("connectionReason").textContent="Помилка інтерфейсу: "+String(error.message||error);

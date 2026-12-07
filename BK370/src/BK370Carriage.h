@@ -1637,7 +1637,9 @@ class Firmware {
     }
     // Preserve the closing envelope during the final approach as well.
     const int closingDirection=direction[i]?direction[i]:(i==0?1:-1);
-    return pairDirectionalCap(i,closingDirection,gap,other);
+    const float cap=pairDirectionalCap(i,closingDirection,gap,other);
+    // Alignment is deliberately slower than the paired passage.
+    return pairAligning(pairPhase_)?std::min(cap,.50f):cap;
   }
   float sharedTrackingCap(unsigned i,uint32_t now) const {
     const float hard=sharedMotionCap(i,now);
@@ -1985,7 +1987,7 @@ class Firmware {
     if (criticalStandby_) return;
     if (!strcmp(type, "emergency_stop")) {
       stopBoth(now,"emergency stop from browser"); lease_.release();
-      notifyClient("Аварійна зупинка з браузера."); return;
+      notifyClient("СТОП: обидві каретки."); return;
     }
     if (expireOperator(now)) return;
     if (!strcmp(type, "heartbeat")) {
