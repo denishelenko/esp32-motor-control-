@@ -10,13 +10,14 @@
 
 // Local Wi-Fi and OTA settings. See secrets.example.h in repository root.
 
-// First boot only; keep empty to retain the role's legacy default.
-#ifndef BK370_DEVICE_NAME
+// Explicit provisioning overrides a local default; normal OTA retains NVS.
 #ifdef BK370_DEVICE_NAME_TOKEN
+#ifdef BK370_DEVICE_NAME
+#undef BK370_DEVICE_NAME
+#endif
 #define BK370_STRINGIFY_IMPL(x) #x
 #define BK370_STRINGIFY(x) BK370_STRINGIFY_IMPL(x)
 #define BK370_DEVICE_NAME BK370_STRINGIFY(BK370_DEVICE_NAME_TOKEN)
-#else
+#elif !defined(BK370_DEVICE_NAME)
 #define BK370_DEVICE_NAME ""
-#endif
 #endif

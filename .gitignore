@@ -30,3 +30,5 @@ BK370/src/ota_settings.local.h
 # Preserve the shared VS Code task configuration
 !/BK370/.vscode/
 !/BK370/.vscode/tasks.json
+
+**/.bk370_ota_*.ini
