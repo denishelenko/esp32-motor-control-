@@ -298,22 +298,102 @@ header .syncGroup .sharedModeToggle{margin:0;font-size:.75rem;min-height:34px}
 #rampSettings .profileField:last-child{border-bottom:0;padding-bottom:0}
 .profileNote,#applyRamp{grid-column:1/-1}
 @media(max-width:520px){#rampSettings{grid-template-columns:1fr}}
+
+/* Fold compact V6: taller touch targets and identical rail markers. */
+:root{--topHeight:85px;--speedSide:58px;--speedGap:21px;--controlHeight:396px}
+body{padding:0!important;display:block!important;background:var(--ink)}
+main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:12px!important;border-radius:0!important;box-shadow:none!important}
+.foldTop{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:stretch;margin:0 0 8px}
+.foldTopActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:stretch}
+.foldTopActions>button,#link.chain.syncButton{min-width:0!important;width:100%!important;height:var(--topHeight)!important;min-height:var(--topHeight)!important;padding:4px!important;border:1px solid var(--line);border-radius:10px;background:var(--ink);color:var(--paper);font:750 clamp(10px,1.4vw,14px) system-ui;cursor:pointer;display:flex!important;flex-direction:column;justify-content:center;align-items:center;gap:7px!important}
+.foldTopActions .syncGroup{display:contents}.foldTopActions #link svg{width:20px!important;height:16px!important;flex:none}
+.foldTopActions #link.active,#recordPath.active,#playPath.active{border-color:var(--accent);color:var(--accent)}
+.foldTop .carriages{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-columns:auto!important;grid-auto-flow:row!important;gap:6px!important;margin:0!important;overflow:visible!important}
+.foldTop .carriage{height:var(--topHeight)!important;min-height:0!important;padding:4px!important;border-radius:10px!important;overflow:hidden}
+.foldTop .carriage .cart{height:57px!important;width:100%!important;max-width:164px!important;margin:20px auto 0!important;transform:none!important}
+.foldTop .speedIndicators{top:5px!important;left:5px!important;gap:3px!important}.foldTop .speedBadge{padding:2px 3px!important;font-size:10px!important;line-height:1!important}.foldTop .speedBadge svg{width:10px!important;height:10px!important}
+.foldTop .carriage .state{left:auto!important;right:5px!important;top:5px!important;font-size:10px!important;gap:4px!important}
+.foldTop .stateLabel{display:none!important}.foldTop .carriage:after{content:"K" attr(data-carriage);position:absolute;bottom:4px;left:6px;font-size:11px;font-weight:800}
+.foldTop .carriage.active{border-color:var(--accent)}
+#manualCalibration{margin:7px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--ink)}
+#manualCalibration summary{min-height:52px;padding:15px 12px!important;font-size:1rem;font-weight:800;cursor:pointer;list-style-position:inside}
+#manualCalibration .manual{display:grid!important;grid-template-columns:1fr 1.65fr 1fr!important;gap:6px;margin:0!important;padding:2px 10px 10px}
+#manualCalibration .manual button{min-height:60px!important;grid-column:auto!important;border-radius:8px;font-size:.9rem!important;padding:4px;touch-action:none}
+#manualCalibration #zero{border-color:var(--accent)}
+.railWrap{margin-inline:22px!important;padding-left:0!important;padding-right:0!important}
+.railWrap.sharedRail{padding-top:54px!important}
+.railWrap.sharedRail .nodeMarker{top:0!important;grid-template-rows:13px 48px!important;height:61px!important;align-items:start;gap:0;min-width:16px;overflow:visible}
+.railWrap.sharedRail .nodeMarker strong{line-height:13px;white-space:nowrap;font-size:10px!important}
+.railWrap.sharedRail .nodeMarker svg{width:100%!important;height:48px!important;overflow:visible!important;stroke:none;filter:none}
+.markerBody{fill:#73866d;stroke:#172019;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.markerPanel{fill:#485849;stroke:#a4b39b;stroke-width:.7;vector-effect:non-scaling-stroke}
+.markerWheel{fill:#202923;stroke:#bec7b8;stroke-width:1.1;vector-effect:non-scaling-stroke}
+.markerHub{fill:#aeb9a8;stroke:none}.markerStem{fill:#536153;stroke:#172019;stroke-width:1;vector-effect:non-scaling-stroke}
+.markerPointer{fill:none;stroke:var(--paper);stroke-width:1.3;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.nodeMarker.selected .markerBody{stroke:var(--accent);stroke-width:1.5}.nodeMarker.selected .markerPointer{stroke:var(--accent)}
+.railWrap.sharedRail .centre{top:48px!important;height:26px!important;background:var(--muted)!important;width:1px!important;opacity:.7}
+.railWrap.sharedRail .targetDot{top:56px!important;z-index:3;pointer-events:none}
+.railWrap.sharedRail input[type=range].target{top:35px!important;height:53px!important;z-index:4}
+.railWrap.calibrationRail #target,.railWrap.calibrationRail #targetDot,#targetIcon{display:none!important}
+.ticks .tick:first-child span,.ticks .tick:last-child span{left:50%!important;transform:translateX(-50%)!important}
+.fold-automation{grid-template-columns:var(--speedSide) minmax(0,1fr) minmax(0,.64fr)!important;align-items:stretch!important;gap:12px!important;min-height:var(--controlHeight);margin-bottom:8px!important}
+#speedControls{grid-column:1;grid-row:1;margin:0!important;padding:0!important;align-self:start;min-width:0}
+#speedLabel{text-align:center!important;font-size:11px!important;white-space:nowrap;margin:0 0 7px!important}
+#speedPresets{display:grid!important;grid-template-columns:1fr!important;gap:var(--speedGap)!important;margin:0!important}
+#speedPresets button{width:100%!important;aspect-ratio:1!important;min-height:0!important;padding:0!important;font-size:1rem!important;border-radius:9px!important}
+#speedPresets button:disabled{background:#353b36!important;color:#788078!important;border-color:#485047!important;opacity:.65!important;cursor:not-allowed!important}
+.fold-left{grid-column:2;grid-row:1;height:var(--controlHeight);min-height:0!important}.fold-right{grid-column:3;grid-row:1;height:var(--controlHeight);min-height:0!important}
+.fold-column{gap:5px!important}.fold-left .servoPanel{flex:1;min-height:0!important;display:flex!important;flex-direction:column;border:0!important;background:transparent!important;box-shadow:none!important;padding:0!important;width:100%!important}
+.fold-left .servoButtons button,.fold-left #servoToggle{min-height:60px!important;height:60px!important;padding:3px!important}
+.fold-left .fold-led-buttons button{min-height:54px!important;padding-block:8px!important}
+.fold-left .servoArc{flex:1;min-height:0;width:100%!important;max-width:none!important;margin:4px 0 0!important;display:flex;align-items:flex-end;justify-content:center}
+.fold-left .servoArc svg{width:100%!important;height:100%!important;max-height:none!important;max-width:100%!important;min-height:0!important}
+.fold-right .programs{flex:1;min-height:0!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:repeat(2,minmax(0,1fr));align-content:stretch;gap:6px!important}
+.fold-right .programs button{height:100%!important;min-height:0!important;aspect-ratio:auto!important;font-size:.83rem!important;text-align:center!important;padding:4px!important}
+.fold-right .programs small{font-size:.64rem!important}
+.fold-right .fold-shared-actions{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:4px!important}
+.fold-shared-actions .sharedModeToggle{min-height:33px!important;padding:4px!important}
+#sharedToggleLabel:not([hidden]){grid-column:1/-1}
+.fold-right .fold-motion-actions #stop{min-height:62px!important;max-width:100%}
+.fold-right .fold-shared-actions #pairProgram{min-height:64px!important;padding-block:8px!important;font-size:.76rem!important}
+.splitLayout .fold-right .programs{flex:0 1 auto;grid-template-rows:repeat(2,56px)}
+#hardStop,#manualJogHint{display:none!important}
+#referenceDialog{width:min(94vw,940px)!important;max-width:94vw!important;padding:16px!important;text-align:center}
+#referenceDialog .manual{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:8px!important}
+#referenceDialog .manual button{margin:0!important;min-height:54px!important;grid-column:auto!important;background:var(--ink);color:var(--paper);border:1px solid var(--accent);border-radius:10px;font-weight:750}
+#referenceDialog #cancelMark{background:transparent;color:var(--muted);border:0}
+.foldLogs{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 0!important;padding:5px 2px!important;color:var(--muted);font-size:.76rem}
+.foldLogs .logLink{color:var(--paper);text-decoration:none}.foldLogs .status{margin-left:auto;font-size:.7rem}.foldLogs button{min-width:34px;min-height:32px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px}
+#calibration>summary,#telemetryDetails>summary{min-height:62px;padding:19px 0!important;font-size:1.04rem;font-weight:800;color:var(--paper)}
+.fold-alerts #interlock:not(:empty){border:1px solid #a87b39;border-radius:8px;padding:7px 9px;color:#ffd78a;background:#443b25;margin:5px 0}
+#notice:not(:empty){border:1px solid var(--accent);color:var(--paper);background:var(--ink);border-radius:8px;padding:8px}
+@media(max-width:620px){
+ :root{--controlHeight:290px;--speedSide:40px;--speedGap:17.5px}
+ .foldTop{gap:5px}.foldTopActions{gap:3px}.foldTopActions>button,#link.chain.syncButton{font-size:9px!important;overflow-wrap:anywhere}
+ .foldTopActions #link svg{display:none}.foldTop .carriage .state{top:22px!important;font-size:8px!important}.foldTop .carriage .cart{height:40px!important;margin-top:38px!important}
+ .foldTop .speedBadge svg{display:none}.foldTop .signal{display:none}.foldTop .batteryIcon{min-width:28px;height:13px!important}.foldTop .speedBadge{font-size:8px!important}
+ .fold-automation{gap:6px!important}#speedLabel{font-size:9px!important}#speedPresets button{font-size:.8rem!important}
+ .fold-right .programs button{font-size:.66rem!important}.fold-right .programs small{font-size:.54rem!important}.splitLayout .fold-right .programs{grid-template-rows:repeat(2,43px)}
+ .fold-left .fold-led-buttons button{min-height:44px!important}.fold-left .servoButtons button,.fold-left #servoToggle{min-height:48px!important;height:48px!important}
+ .fold-right .fold-motion-actions #stop{min-height:52px!important}.fold-right .fold-shared-actions #pairProgram{min-height:52px!important}.fold-right #pairProgram small{display:none}
+ #manualCalibration summary{min-height:48px;padding:12px!important;font-size:.9rem}#manualCalibration .manual button{min-height:54px!important;font-size:.78rem!important}
+ #calibration>summary,#telemetryDetails>summary{min-height:54px;padding:15px 0!important}.foldLogs{gap:7px}.railWrap{margin-inline:17px!important}
+}
 </style></head><body><main>
-<header><h1>Дві каретки</h1><div class="syncGroup"><button aria-pressed="false" class="chain syncButton" id="link" title="Окремі команди для кожної каретки"><svg aria-hidden="true" viewbox="0 0 24 24"><g class="linkedIcon"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></g><g class="brokenIcon"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><path d="M8 2v3M2 8h3m11 11v3m3-6h3"></path></g></svg><span id="syncLabel">ОКРЕМО</span></button><label class="sharedModeToggle" id="mirrorLabel" hidden><input id="mirrorCable" type="checkbox"/>Віддзеркалення</label></div><div class="status"><i class="dot" id="dot"></i><span id="status">підключення…</span><strong id="mainUptime" title="Час роботи головної ESP32">— с</strong></div><a class="logLink" href="/logs" rel="noopener" target="_blank">Журнал</a><a class="logLink" href="/logs2" rel="noopener" target="_blank">Останній запуск</a></header>
-<section class="carriages"><button class="carriage active" data-carriage="1"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed1">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax1">—</strong></span></span><span class="state online level-4" id="state1"><span class="batteryIcon unknown" id="batteryIcon1" title="Заряд невідомий"><i id="batteryFill1"></i><span id="batteryPct1">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">онлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button><button class="carriage" data-carriage="2"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed2">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax2">—</strong></span></span><span class="state off level-0" id="state2"><span class="batteryIcon unknown" id="batteryIcon2" title="Заряд невідомий"><i id="batteryFill2"></i><span id="batteryPct2">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">офлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button></section><section aria-label="Помилки та стан кареток" class="telemetry fold-alerts"><div hidden="" id="parkingStatus" role="status"></div><p hidden="" id="lowBattery" role="status">Низький заряд. Замініть батарею. Максимальна швидкість — 5 км/год.</p><div id="interlock" role="status"></div><div id="notice" role="status"></div><div class="driveFault" hidden="" id="driveFault" role="alert"></div><div id="endpointWarning" role="status" hidden></div><div id="recoveryActions" hidden><button id="recoveryReset" type="button" hidden>Скинути помилку</button><button id="recoveryCenter" type="button" hidden>Позначити поточне місце</button></div><button hidden="" id="feedbackReset" type="button">Відновити приводи без обнулення центра</button><button hidden="" id="batteryReset" type="button">Скинути блокування після заряджання</button><p class="runMeta" hidden="" id="sharedBlockHint" role="status"><span id="sharedBlockText"></span> · <a href="/logs/shared" rel="noopener" target="_blank">Спільні логи K1 / K2</a></p><button hidden="" id="sharedRecover" type="button">Скинути парний захист</button></section>
+<div class="foldTop"><div class="foldTopActions"><button id="recordPath" type="button" title="Запис підтверджених точок позиціонування">● Запис</button><button id="playPath" type="button" title="Відтворення записаних точок по черзі">▶ Відтворити</button><div class="syncGroup"><button aria-pressed="false" class="chain syncButton" id="link" title="Окремі команди для кожної каретки"><svg aria-hidden="true" viewbox="0 0 24 24"><g class="linkedIcon"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></g><g class="brokenIcon"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><path d="M8 2v3M2 8h3m11 11v3m3-6h3"></path></g></svg><span id="syncLabel">ОКРЕМО</span></button></div></div><section class="carriages"><button class="carriage active" data-carriage="1"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed1">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax1">—</strong></span></span><span class="state online level-4" id="state1"><span class="batteryIcon unknown" id="batteryIcon1" title="Заряд невідомий"><i id="batteryFill1"></i><span id="batteryPct1">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">онлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button><button class="carriage" data-carriage="2"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed2">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax2">—</strong></span></span><span class="state off level-0" id="state2"><span class="batteryIcon unknown" id="batteryIcon2" title="Заряд невідомий"><i id="batteryFill2"></i><span id="batteryPct2">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">офлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button></section></div><details id="manualCalibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце</button><button id="right">Вправо</button></div></details><section aria-label="Помилки та стан кареток" class="telemetry fold-alerts"><div hidden="" id="parkingStatus" role="status"></div><p hidden="" id="lowBattery" role="status">Низький заряд. Замініть батарею. Максимальна швидкість — 5 км/год.</p><div id="interlock" role="status"></div><div id="notice" role="status"></div><div class="driveFault" hidden="" id="driveFault" role="alert"></div><div id="endpointWarning" role="status" hidden></div><div id="recoveryActions" hidden><button id="recoveryReset" type="button" hidden>Скинути помилку</button><button id="recoveryCenter" type="button" hidden>Позначити поточне місце</button></div><button hidden="" id="feedbackReset" type="button">Відновити приводи без обнулення центра</button><button hidden="" id="batteryReset" type="button">Скинути блокування після заряджання</button><p class="runMeta" hidden="" id="sharedBlockHint" role="status"><span id="sharedBlockText"></span> · <a href="/logs/shared" rel="noopener" target="_blank">Спільні логи K1 / K2</a></p><button hidden="" id="sharedRecover" type="button">Скинути парний захист</button></section>
 <div aria-hidden="true" class="readout fold-hidden-readout"><strong id="pos">0.00</strong><strong> м</strong> <span>від центру · <b id="which">каретка 1</b></span></div>
-<div id="quickCalibration" hidden><p id="quickCalibrationTitle">Центр не позначено</p><div class="manual"><button id="quickLeft" type="button">Вліво</button><button id="quickZero" type="button">Позначити поточне місце</button><button id="quickRight" type="button">Вправо</button></div></div><div class="railWrap"><div class="rail" id="rail"></div><span class="nodeMarker" hidden="" id="node1"><strong>K1</strong><svg aria-hidden="true" viewbox="0 0 400 520"><path d="M154 90H246L335 204V292L246 430H154L65 292V204Z"></path><path d="M154 94H246L292 204V289L246 396H154L108 289V204Z" fill="none"></path></svg></span><span class="nodeMarker" hidden="" id="node2"><strong>K2</strong><svg aria-hidden="true" viewbox="0 0 400 520"><path d="M154 90H246L335 204V292L246 430H154L65 292V204Z"></path><path d="M154 94H246L292 204V289L246 396H154L108 289V204Z" fill="none"></path></svg></span><div class="centre"></div><svg aria-label="IPSC мішень" class="ipsc" id="targetIcon" style="left:50%" viewbox="0 0 400 520"><path class="target-outline" d="M154 90H246L335 204V292L246 430H154L65 292V204Z"></path><path class="target-rim" d="M156 94H244L331 206V290L244 426H156L69 290V206Z"></path><path class="target-zone" d="M154 94H246L292 204V289L226 361H174L108 289V204Z"></path><path class="target-zone" d="M186 106H214L244 204V257L214 304H186L156 257V204Z"></path><text x="200" y="218">A</text><text x="138" y="218">C</text><text x="262" y="218">C</text><text x="92" y="218">D</text><text x="308" y="218">D</text></svg><i aria-label="вибрана точка" class="targetDot" id="targetDot" style="left:50%"></i><input class="target" id="target" step="any" type="range" value="0"/><div class="ticks"></div></div><div class="automation fold-automation"><section class="fold-column fold-left"><section aria-label="Керування LED" class="fold-led-panel"><h2 class="sectionTitle">Керування LED</h2><div aria-label="Режим LED" class="fold-led-buttons" role="group"><button aria-pressed="false" data-led-mode="green" type="button">Зелений</button><button aria-pressed="true" data-led-mode="red" type="button">Червоний</button><button aria-pressed="false" data-led-mode="strobe" type="button">Строб</button></div></section><h2 class="sectionTitle fold-servo-title">Керування сервоприводом</h2><section class="servoPanel"><div class="servoButtons"><button aria-pressed="false" id="servoToggle" type="button">K1 · ЗАКРИТО</button><button aria-pressed="false" id="servoToggle2" type="button">K2 · ЗАКРИТО</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 240 150" role="group" aria-label="Налаштування кутів сервопривода">
+<div id="quickCalibration" hidden><p id="quickCalibrationTitle">Центр не позначено</p><div class="manual"><button id="quickLeft" type="button">Вліво</button><button id="quickZero" type="button">Позначити поточне місце</button><button id="quickRight" type="button">Вправо</button></div></div><div class="railWrap"><div class="rail" id="rail"></div><span class="nodeMarker" hidden="" id="node1"><strong>K1</strong><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><span class="nodeMarker" hidden="" id="node2"><strong>K2</strong><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><div class="centre"></div><span id="targetIcon" hidden></span><i aria-label="вибрана точка" class="targetDot" id="targetDot" style="left:50%"></i><input class="target" id="target" step="any" type="range" value="0"/><div class="ticks"></div></div><div class="automation fold-automation"><div id="speedControls">
+<p class="sectionTitle" id="speedLabel">км/год</p>
+<div aria-labelledby="speedLabel" class="speed" id="speedPresets" role="group"><button data-speed="5" type="button">5</button><button data-speed="7.5" type="button">7,5</button><button data-speed="10" type="button">10</button><button data-speed="15" type="button">15</button><button data-speed="20" type="button">20</button></div>
+</div><section class="fold-column fold-left"><section aria-label="Керування LED" class="fold-led-panel"><h2 class="sectionTitle">Керування LED</h2><div aria-label="Режим LED" class="fold-led-buttons" role="group"><button aria-pressed="false" data-led-mode="green" type="button">Зелений</button><button aria-pressed="true" data-led-mode="red" type="button">Червоний</button><button aria-pressed="false" data-led-mode="strobe" type="button">Строб</button></div></section><h2 class="sectionTitle fold-servo-title">Керування сервоприводом</h2><section class="servoPanel"><div class="servoButtons"><button aria-pressed="false" id="servoToggle" type="button">K1 · ЗАКРИТО</button><button aria-pressed="false" id="servoToggle2" type="button">K2 · ЗАКРИТО</button></div><div class="servoArc"><svg id="servoArc" viewBox="0 0 240 150" role="group" aria-label="Налаштування кутів сервопривода">
 <path class="servoArcTrack" d="M 20 124 A 100 100 0 0 1 220 124"/>
 <path class="servoArcRange" id="servoArcRange" d="M 20 124 A 100 100 0 0 1 120 24"/>
 <circle id="servoCloseMarker" cx="20" cy="124" r="9" tabindex="0" role="slider" aria-label="Кут закриття" aria-valuemin="0" aria-valuemax="179" aria-valuenow="0"/>
 <circle id="servoOpenMarker" cx="120" cy="24" r="9" tabindex="0" role="slider" aria-label="Кут відкриття" aria-valuemin="1" aria-valuemax="180" aria-valuenow="90"/>
 <text x="12" y="143">0°</text><text x="28" y="45">45°</text><text x="120" y="11" text-anchor="middle">90°</text><text x="212" y="45" text-anchor="end">135°</text><text x="228" y="143" text-anchor="end">180°</text>
 <text class="servoValue" x="120" y="94" text-anchor="middle">Нуль: <tspan id="servoClosedValue">0°</tspan></text>
-<text class="servoValue secondary" x="120" y="111" text-anchor="middle">Відкриття: <tspan id="servoOpen">90°</tspan></text></svg></div><div aria-hidden="true" class="servoVisual"><div class="servoDial"><i class="servoArm" id="servoArm"></i></div></div><div id="servoState" hidden></div></section></section><section class="fold-column fold-right"><div aria-label="Керування рухом" class="fold-motion-actions" role="group"><button class="stop" id="stop">СТАРТ</button><button class="stop" disabled="" id="hardStop" style="margin-top:8px;min-height:44px;background:#78382e;border-color:#a23f36" type="button">АВАРІЙНИЙ СТОП</button></div><div class="fold-shared-actions"><label class="sharedModeToggle" hidden="" id="sharedToggleLabel"><input id="sharedModeToggle" type="checkbox"/>Спільна робота на одному тросі</label><label class="sharedModeToggle" id="splitToggleLabel" hidden><input id="splitCable" type="checkbox"/>Розподіл троса</label><button aria-pressed="false" hidden="" id="pairProgram" type="button">Парна робота<small>Підготовка → синхронний прохід → розведення</small></button></div><h2 class="sectionTitle">Режими роботи</h2><div class="programs"><button class="active" data-program="1">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div></section></div><div id="speedControls">
-<p class="sectionTitle" id="speedLabel">Максимальна швидкість, км/год</p>
-<div aria-labelledby="speedLabel" class="speed" id="speedPresets" role="group"><button data-speed="5" type="button">5</button><button data-speed="7.5" type="button">7,5</button><button data-speed="10" type="button">10</button><button data-speed="15" type="button">15</button><button data-speed="20" type="button">20</button></div>
-</div>
-<details id="calibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце</button><button id="right">Вправо</button></div><p class="runMeta" hidden="" id="manualJogHint" role="status"></p><section class="calibrationPanel" id="wheelTestPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button disabled="" id="wheelTest1" type="button">Поворот колеса M1</button><button disabled="" id="wheelTest2" type="button">Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section hidden="" id="sharedSetup"><p id="sharedInstructions"></p><button id="survey" type="button">Відкалібрувати обидві до центра</button> <button id="clearReference" type="button">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section class="calibrationPanel" id="rampPanel"><p><strong>Профіль швидкості</strong> · вибрана каретка</p><p class="muted">Максимальна швидкість задається вище. Гальмівний запас має пріоритет.</p><form id="rampSettings"><fieldset class="profileGroup"><legend>Старт і розгін</legend><div class="profileFields"><label class="profileField"><span>Стартова швидкість, км/год</span><input id="startKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/><small>Початкова швидкість після стартової рампи.</small></label><label class="profileField"><span>Час набору стартової швидкості, с</span><input id="startTime" inputmode="decimal" max="3" min="0.1" required="" step="0.1" type="number"/><small>Час набору стартової швидкості.</small></label><label class="profileField"><span>Прискорення, км/год за с</span><input id="accelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Темп збільшення цільової швидкості.</small></label><label class="profileField"><span>Бажана зона розгону, %</span><input id="accelShare" min="10" max="70" step="1" type="number" required/><small>Бажана частка дистанції для розгону.</small></label><label class="profileField"><span>Стартова ділянка, м</span><input id="holdM" inputmode="decimal" max="10" min="0" required="" step="0.1" type="number"/><small>Довжина початкової ділянки профілю.</small></label><label class="profileField"><span>Базова ділянка розгону, м</span><input id="accelM" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/><small>Базовий орієнтир довжини розгону.</small></label></div></fieldset><fieldset class="profileGroup"><legend>Гальмування і зупинка</legend><div class="profileFields"><label class="profileField profileCoefficient"><span>Розрахункове сповільнення, м/с²</span><input id="brakeEstimate" type="number" min="0.5" max="2" step="0.1" required/><small>Оцінка фізичного сповільнення за виміряним гальмівним шляхом.</small></label><label class="profileField profileCoefficient"><span>Час реакції, мс</span><input id="reactionMs" type="number" min="160" max="460" step="20" required/><small>Затримка приводу в моделі гальмування.</small></label><label class="profileField profileCoefficient"><span>Коефіцієнт запасу швидкості</span><input id="boundaryFactor" type="number" min="0.5" max="0.95" step="0.05" required/><small>Частка розрахованої безпечної швидкості.</small></label><label class="profileField profileCoefficient"><span>Коефіцієнт наближення</span><input id="approachGain" type="number" min="0.5" max="2" step="0.1" required/><small>Обмеження швидкості за залишком дистанції.</small></label><label class="profileField"><span>Гальмівне прискорення, км/год за с</span><input id="decelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Темп сповільнення основного профілю.</small></label><label class="profileField"><span>Бажана зона гальмування, %</span><input id="brakeShare" min="10" max="70" step="1" type="number" required/><small>Бажана частка дистанції для гальмування.</small></label><label class="profileField"><span>Кінцева швидкість, км/год</span><input id="finishKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/><small>Бажана швидкість фінального наближення.</small></label><label class="profileField"><span>Фінальна ділянка, м</span><input id="finalM" inputmode="decimal" max="1" min="0.05" required="" step="0.01" type="number"/><small>Довжина фінальної ділянки.</small></label><label class="profileField"><span>Базова зона гальмування, м</span><input id="decelM" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Базовий орієнтир зони гальмування.</small></label><label class="profileField"><span>Запас зупинки до цілі, м</span><input id="stopM" inputmode="decimal" max="0.100" min="0.011" required="" step="0.001" type="number"/><small>Резерв до точки зупинки.</small></label></div></fieldset><p class="profileNote muted">Коефіцієнти моделі діють в одиночному русі. Підвищуйте їх лише за виміряним гальмівним шляхом.</p><button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
+<text class="servoValue secondary" x="120" y="111" text-anchor="middle">Відкриття: <tspan id="servoOpen">90°</tspan></text></svg></div><div aria-hidden="true" class="servoVisual"><div class="servoDial"><i class="servoArm" id="servoArm"></i></div></div><div id="servoState" hidden></div></section></section><section class="fold-column fold-right"><div aria-label="Керування рухом" class="fold-motion-actions" role="group"><button class="stop" id="stop">СТАРТ</button><button id="hardStop" type="button" hidden aria-hidden="true" tabindex="-1"></button></div><div class="fold-shared-actions"><label class="sharedModeToggle" hidden="" id="sharedToggleLabel"><input id="sharedModeToggle" type="checkbox"/>Спільна робота на одному тросі</label><label class="sharedModeToggle" id="splitToggleLabel" hidden><input id="splitCable" type="checkbox"/>Розподіл троса</label><label class="sharedModeToggle" id="mirrorLabel" hidden><input id="mirrorCable" type="checkbox"/>Віддзеркалення</label><button aria-pressed="false" hidden="" id="pairProgram" type="button">Парна робота<small>Підготовка → синхронний прохід → розведення</small></button></div><h2 class="sectionTitle">Режими роботи</h2><div class="programs"><button class="active" data-program="1">Маятник<small>від краю до краю</small></button><button data-program="2">Драбинка<small>від центра, розмах 2–4–6 м і назад</small></button><button data-program="3">Маневр<small>переходи 6–14 м у межах троса</small></button><button data-program="4">Рандом<small>довгі переходи від 4 м</small></button></div></section></div>
+<div class="foldLogs"><a class="logLink" href="/logs" rel="noopener" target="_blank">Журнал</a><a class="logLink" href="/logs2" rel="noopener" target="_blank">Останній запуск</a><div class="status"><i class="dot" id="dot"></i><span id="status">підключення…</span><strong id="mainUptime" title="Час роботи головної ESP32">— с</strong></div><button id="fullscreen" title="На весь екран" type="button">⛶</button></div><details id="calibration"><summary>Налаштування</summary><p class="runMeta" hidden="" id="manualJogHint" role="status"></p><section class="calibrationPanel" id="wheelTestPanel"><p><strong>Перевірка коліс</strong> · один оберт уперед і повернення до початкового відліку. Закріпіть каретку й підніміть колеса.</p><div class="testRow"><button disabled="" id="wheelTest1" type="button">Поворот колеса M1</button><button disabled="" id="wheelTest2" type="button">Поворот колеса M2</button></div><p id="wheelTestStatus" role="status"></p></section><section hidden="" id="sharedSetup"><p id="sharedInstructions"></p><button id="survey" type="button">Відкалібрувати обидві до центра</button> <button id="clearReference" type="button">Скинути мітку вибраної</button><p id="surveyState" role="status"></p></section><section class="calibrationPanel" id="rampPanel"><p><strong>Профіль швидкості</strong> · вибрана каретка</p><p class="muted">Максимальна швидкість задається вище. Гальмівний запас має пріоритет.</p><form id="rampSettings"><fieldset class="profileGroup"><legend>Старт і розгін</legend><div class="profileFields"><label class="profileField"><span>Стартова швидкість, км/год</span><input id="startKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/><small>Початкова швидкість після стартової рампи.</small></label><label class="profileField"><span>Час набору стартової швидкості, с</span><input id="startTime" inputmode="decimal" max="3" min="0.1" required="" step="0.1" type="number"/><small>Час набору стартової швидкості.</small></label><label class="profileField"><span>Прискорення, км/год за с</span><input id="accelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Темп збільшення цільової швидкості.</small></label><label class="profileField"><span>Бажана зона розгону, %</span><input id="accelShare" min="10" max="70" step="1" type="number" required/><small>Бажана частка дистанції для розгону.</small></label><label class="profileField"><span>Стартова ділянка, м</span><input id="holdM" inputmode="decimal" max="10" min="0" required="" step="0.1" type="number"/><small>Довжина початкової ділянки профілю.</small></label><label class="profileField"><span>Базова ділянка розгону, м</span><input id="accelM" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/><small>Базовий орієнтир довжини розгону.</small></label></div></fieldset><fieldset class="profileGroup"><legend>Гальмування і зупинка</legend><div class="profileFields"><label class="profileField profileCoefficient"><span>Розрахункове сповільнення, м/с²</span><input id="brakeEstimate" type="number" min="0.5" max="2" step="0.1" required/><small>Оцінка фізичного сповільнення за виміряним гальмівним шляхом.</small></label><label class="profileField profileCoefficient"><span>Час реакції, мс</span><input id="reactionMs" type="number" min="160" max="460" step="20" required/><small>Затримка приводу в моделі гальмування.</small></label><label class="profileField profileCoefficient"><span>Коефіцієнт запасу швидкості</span><input id="boundaryFactor" type="number" min="0.5" max="0.95" step="0.05" required/><small>Частка розрахованої безпечної швидкості.</small></label><label class="profileField profileCoefficient"><span>Коефіцієнт наближення</span><input id="approachGain" type="number" min="0.5" max="2" step="0.1" required/><small>Обмеження швидкості за залишком дистанції.</small></label><label class="profileField"><span>Гальмівне прискорення, км/год за с</span><input id="decelRate" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Темп сповільнення основного профілю.</small></label><label class="profileField"><span>Бажана зона гальмування, %</span><input id="brakeShare" min="10" max="70" step="1" type="number" required/><small>Бажана частка дистанції для гальмування.</small></label><label class="profileField"><span>Кінцева швидкість, км/год</span><input id="finishKmh" inputmode="decimal" max="5" min="0.5" required="" step="0.1" type="number"/><small>Бажана швидкість фінального наближення.</small></label><label class="profileField"><span>Фінальна ділянка, м</span><input id="finalM" inputmode="decimal" max="1" min="0.05" required="" step="0.01" type="number"/><small>Довжина фінальної ділянки.</small></label><label class="profileField"><span>Базова зона гальмування, м</span><input id="decelM" inputmode="decimal" max="10" min="0.5" required="" step="0.1" type="number"/><small>Базовий орієнтир зони гальмування.</small></label><label class="profileField"><span>Запас зупинки до цілі, м</span><input id="stopM" inputmode="decimal" max="0.100" min="0.011" required="" step="0.001" type="number"/><small>Резерв до точки зупинки.</small></label></div></fieldset><p class="profileNote muted">Коефіцієнти моделі діють в одиночному русі. Підвищуйте їх лише за виміряним гальмівним шляхом.</p><button id="applyRamp" type="submit">Застосувати</button></form><p id="rampStatus" role="status"></p></section>
 <section class="calibrationPanel" id="servoTimingPanel"><label class="sharedModeToggle" style="font-size:.8rem;margin:0 0 7px;min-height:28px"><input id="servoAutoStrobe" type="checkbox"/>Строб при відкритті</label><label class="sharedModeToggle" style="font-size:.8rem;margin:0 0 7px;min-height:28px"><input id="servoAutoCycle" type="checkbox"/>Автоматична робота серво</label><p>Час серво в автоматичних режимах · K1 / K2</p><form id="servoTimingSettings">
 <label>Відкрито, с<input id="servoOpenSeconds" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/></label>
 <label>Закрито, с<input id="servoClosedSeconds" inputmode="decimal" max="10" min="0.1" required="" step="0.1" type="number"/></label>
@@ -325,7 +405,7 @@ header .syncGroup .sharedModeToggle{margin:0;font-size:.75rem;min-height:34px}
 <label>Поріг, А<input id="currentLimit" inputmode="decimal" max="8.192" min="0.5" required="" step="0.001" type="number" value="8.192"/></label>
 <label id="currentConfirmLabel">Час перевищення, мс<input id="currentConfirmMs" inputmode="numeric" min="500" max="10000" step="1" type="number" value="500" required/></label><button id="applyCurrentLimit" type="submit">Застосувати</button></form><p id="currentLimitStatus" role="status">Стандартно: 8,192 А / 500 мс.</p><p class="muted">Введіть 500–10000 мс вручну. Зупинка лише після безперервного перевищення заданого порога протягом заданого часу. R010: межа вимірювання 8,192 А. Налаштування діють до перезавантаження.</p></section>
 <section class="calibrationPanel"><button aria-pressed="false" id="lightMute" type="button">Вимкнути LED</button><p hidden="" id="lightStatus" role="status"></p></section></details>
-<section aria-label="Стан каретки" class="telemetry"><details id="telemetryDetails"><summary>Телеметрія</summary><div class="telemetryPanel"><div hidden="" id="sharedTelemetry"><article id="sharedTelemetry1"></article><article id="sharedTelemetry2"></article></div><section class="telemetryBlock" id="battery"><h3>Живлення каретки</h3><div class="powerGrid"><div class="metric"><small>Напруга, В</small><strong id="liveV">—</strong></div><div class="metric"><small>Струм, А</small><strong id="liveA">—</strong></div><div class="metric"><small>Потужність, Вт</small><strong id="liveW">—</strong></div><div class="metric"><small>Заряд, ≈ %</small><strong id="liveCharge">—</strong></div></div></section><section class="telemetryBlock" id="liveMotors"><h3>Приводи · зараз</h3><div class="targetRow"><span>Цільова швидкість</span><strong id="liveTarget">—</strong></div><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm1">—</strong></div></div><div class="pwmBar"><i id="liveBar1"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks1">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm2">—</strong></div></div><div class="pwmBar"><i id="liveBar2"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks2">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate2">—</strong></div></div></article></div></section><section class="telemetryBlock" id="balanceTelemetry"><h3>Балансування коліс</h3><div class="powerGrid"><div class="metric"><small>Різниця швидкості, км/год</small><strong id="balanceSpeedDiff">—</strong></div><div class="metric"><small>Розбіжність позицій, см</small><strong id="balancePositionDiff">—</strong></div></div><p class="runMeta">Різниця позицій — від останньої встановленої мітки, не від початку поїздки.</p></section><div hidden="" id="ganTelemetry"></div><div hidden="" id="odometry"></div><section class="telemetryBlock" hidden="" id="runSummary"><h3 id="runTitle">Останній запуск</h3><div class="powerGrid"><div class="metric"><small>Макс. середня, км/год</small><strong id="runMean">—</strong></div><div class="metric"><small>Ціль у момент піку</small><strong id="runGoal">—</strong></div><div class="metric"><small>Пік струму, А</small><strong id="runCurrent">—</strong></div><div class="metric"><small>Тривалість, с</small><strong id="runTime">—</strong></div></div><p class="runMeta" id="runMeta"></p><h3>Обидва колеса в момент спільного максимуму</h3><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap1">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed1">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm1">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap2">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed2">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm2">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse2">—</strong></div></div></article></div><p class="runMeta">Окремі піки можуть бути в інший момент. Запас — до доступної межі PWM, не до порога струму.</p></section><a class="networkLink" href="/logs#networkLog" rel="noopener" target="_blank">Журнал зв’язку (Wi-Fi / WebSocket)</a></div></details></section></main><dialog id="referenceDialog"><p>Позначити поточне місце як</p><div class="manual"><button type="button" data-mark="-1">Лівий край</button><button type="button" data-mark="0">Центр</button><button type="button" data-mark="1">Правий край</button></div><button id="cancelMark" type="button">Скасувати</button></dialog><div hidden="" id="replaceBattery" role="alert"><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i aria-hidden="true" class="connectionPulse"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button disabled="" id="staleStop" style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800" type="button">Аварійний СТОП</button><a href="/network" rel="noopener" target="_blank">Діагностика мережі</a></div><script>
+<section aria-label="Стан каретки" class="telemetry"><details id="telemetryDetails"><summary>Телеметрія</summary><div class="telemetryPanel"><div hidden="" id="sharedTelemetry"><article id="sharedTelemetry1"></article><article id="sharedTelemetry2"></article></div><section class="telemetryBlock" id="battery"><h3>Живлення каретки</h3><div class="powerGrid"><div class="metric"><small>Напруга, В</small><strong id="liveV">—</strong></div><div class="metric"><small>Струм, А</small><strong id="liveA">—</strong></div><div class="metric"><small>Потужність, Вт</small><strong id="liveW">—</strong></div><div class="metric"><small>Заряд, ≈ %</small><strong id="liveCharge">—</strong></div></div></section><section class="telemetryBlock" id="liveMotors"><h3>Приводи · зараз</h3><div class="targetRow"><span>Цільова швидкість</span><strong id="liveTarget">—</strong></div><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm1">—</strong></div></div><div class="pwmBar"><i id="liveBar1"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks1">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="liveSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="liveRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="livePwm2">—</strong></div></div><div class="pwmBar"><i id="liveBar2"></i></div><div class="metricRow"><div class="metric"><small>Відліки</small><strong id="liveTicks2">—</strong></div><div class="metric"><small>Відл./с</small><strong id="liveRate2">—</strong></div></div></article></div></section><section class="telemetryBlock" id="balanceTelemetry"><h3>Балансування коліс</h3><div class="powerGrid"><div class="metric"><small>Різниця швидкості, км/год</small><strong id="balanceSpeedDiff">—</strong></div><div class="metric"><small>Розбіжність позицій, см</small><strong id="balancePositionDiff">—</strong></div></div><p class="runMeta">Різниця позицій — від останньої встановленої мітки, не від початку поїздки.</p></section><div hidden="" id="ganTelemetry"></div><div hidden="" id="odometry"></div><section class="telemetryBlock" hidden="" id="runSummary"><h3 id="runTitle">Останній запуск</h3><div class="powerGrid"><div class="metric"><small>Макс. середня, км/год</small><strong id="runMean">—</strong></div><div class="metric"><small>Ціль у момент піку</small><strong id="runGoal">—</strong></div><div class="metric"><small>Пік струму, А</small><strong id="runCurrent">—</strong></div><div class="metric"><small>Тривалість, с</small><strong id="runTime">—</strong></div></div><p class="runMeta" id="runMeta"></p><h3>Обидва колеса в момент спільного максимуму</h3><div class="motorGrid"><article class="motorCard"><h4>M1 · праве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed1">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm1">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap1">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed1">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm1">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm1">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse1">—</strong></div></div></article><article class="motorCard"><h4>M2 · ліве</h4><div class="metric hero"><small>Швидкість, км/год</small><strong id="runSpeed2">—</strong></div><div class="metricRow"><div class="metric"><small>RPM</small><strong id="runRpm2">—</strong></div><div class="metric"><small>ШІМ, %</small><strong id="runPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Діапазон ШІМ, %</small><strong id="runCap2">—</strong></div><div class="metric"><small>Запас, п.п.</small><strong id="runReserve2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік км/год</small><strong id="runPeakSpeed2">—</strong></div><div class="metric"><small>Пік ШІМ, %</small><strong id="runPeakPwm2">—</strong></div></div><div class="metricRow"><div class="metric"><small>Пік RPM</small><strong id="runPeakRpm2">—</strong></div><div class="metric"><small>Використання діапазону, %</small><strong id="runPeakUse2">—</strong></div></div></article></div><p class="runMeta">Окремі піки можуть бути в інший момент. Запас — до доступної межі PWM, не до порога струму.</p></section><a class="networkLink" href="/logs#networkLog" rel="noopener" target="_blank">Журнал зв’язку (Wi-Fi / WebSocket)</a></div></details></section></main><dialog id="referenceDialog"><p>Позначити поточне місце як</p><div class="manual"><button type="button" data-mark="-1">Лівий край</button><button type="button" data-mark="0">Центр</button><button type="button" data-mark="1">Правий край</button></div><button id="cancelMark" type="button">Скасувати</button></dialog><div hidden="" id="replaceBattery" role="alert"><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i aria-hidden="true" class="connectionPulse"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button disabled="" id="staleStop" style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800" type="button">СТОП</button><a href="/network" rel="noopener" target="_blank">Діагностика мережі</a></div><script>
 (()=>{
 const single=__SINGLE__,legacyShared=__SHARED__,mixedGan=__MIXED_GAN__;
 let splitCable=false,mirrorCable=false;
@@ -336,7 +416,7 @@ const blockNames={PHYSICAL_END:"межа фізичного троса",OK:"до
 const explainBlock=code=>(blockNames[code]||code)+(code&&code!=="OK"?" ["+code+"]":"");
 let sharedBlock="—",sharedLeftBlock=["—","—"],sharedRightBlock=["—","—"],sharedRecoveryAvailable=false,lastSharedFault="";
 document.title="Керування каретками";
-document.querySelector("h1").textContent=single?"Каретка":"Каретки";
+document.title=single?"Каретка BK370":"BK370 · керування каретками";
 if(single){document.getElementById("link").hidden=true;document.querySelector('[data-carriage="2"]').hidden=true;}
 const $=id=>document.getElementById(id),all=q=>[...document.querySelectorAll(q)];
 const carriageScroller=document.querySelector(".carriages");
@@ -350,9 +430,65 @@ const rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null
 const rampFields=["startKmh","finishKmh","decelM","holdM","accelM","finalM","startTime","accelRate","decelRate","stopM","accelShare","brakeShare","brakeEstimate","reactionMs","boundaryFactor","approachGain"];
 let outer=8.8584195,inner=0.6415805,rail=9.5,limit=8.8584195,compiledLimit=8.8584195,wheelbase=0.283161,surveying=false,parking=false,parkWaitMs=0,geometry="",wheelTestReady=false;
 $("sharedSetup").hidden=!shared;
-if(shared)$("calibration").open=true;
+if(shared)$("manualCalibration").open=true;
 const servoVisual=[{angle:0,last:performance.now()},{angle:0,last:performance.now()}];
-const send=x=>{if(ws&&ws.readyState===1&&(connected||x.type==="stop"||x.type==="brake"||(x.type==="jog"&&x.direction==="stop")))ws.send(JSON.stringify({carriage:selected,...x}))};
+let pathRecording=false,pathPlaying=false,pathPoints=[],pathPending=null,pathIndex=0,pathBoot=0,pathSignature="",pathSentAt=0,pathWait=null,pathHint="";
+const sendRaw=x=>{if(!ws||ws.readyState!==1||(!connected&&!["stop","brake","emergency_stop"].includes(x.type)&&!(x.type==="jog"&&x.direction==="stop")))return false;ws.send(JSON.stringify({carriage:selected,...x}));return true};
+function resetPath(){pathRecording=pathPlaying=false;pathPoints=[];pathPending=pathWait=null;pathIndex=0;pathHint=""}
+function globalStop(){pathPlaying=false;pathRecording=false;pathWait=pathPending=null;stopJog();sendRaw({type:"emergency_stop"});}
+const pathContext=()=>JSON.stringify([lastBoot,shared,splitCable,rail,linked,state.map(x=>[x.centered,x.calibrated])]);
+const pathHealthy=()=>connected&&!linked&&!pairRunning&&!pairCorridor&&!sharedMotionPending&&(!shared||sharedTargetBlock==="OK")&&state.length>0&&state.every(x=>x.online&&x.ready&&x.centered&&x.calibrated&&!x.fault&&!x.recenterRequired&&!x.locked&&!x.overCurrent&&!x.batteryCritical&&!x.servoEnabled&&!x.endpointWarning);
+const pathQuiet=()=>state.every(x=>!x.moving&&!(Number(x.outputPwm)||0)&&Math.abs(Number(x.wheelSpeed1)||0)<.02&&Math.abs(Number(x.wheelSpeed2)||0)<.02);
+const send=x=>{
+ if(pathPlaying){globalStop();$("notice").textContent="Відтворення зупинено: нова команда";return}
+ if(pathRecording&&["zero","clear_reference","shared_mode","track_length","link","calibration_prepare","battery_reset","recovery_reset","feedback_reset","shared_recover","survey"].includes(x.type))resetPath();
+ const msg={carriage:selected,...x};
+ if(pathRecording&&x.type==="target"&&pathHealthy()&&pathQuiet()&&pathPoints.length<128&&Number.isFinite(msg.position)){
+   pathPending={carriage:msg.carriage,position:msg.position,at:performance.now(),seen:false};
+ }else if(pathRecording&&["start","program","shared_pair","jog","servo","wheel_test"].includes(x.type))pathPending=null;
+ return sendRaw(msg);
+};
+function pathUi(){
+ const a=$("recordPath"),b=$("playPath");
+ a.textContent=pathRecording?"■ Стоп запис":"● Запис";b.textContent=pathPlaying?"■ Стоп відтв.":"▶ Відтворити";
+ a.classList.toggle("active",pathRecording);b.classList.toggle("active",pathPlaying);
+ a.disabled=pathPlaying||(!pathRecording&&(!pathHealthy()||!pathQuiet()));
+ b.disabled=pathRecording||(!pathPlaying&&(!pathPoints.length||!pathHealthy()||!pathQuiet()||pathSignature!==pathContext()));
+}
+function servicePath(){
+ const now=performance.now();
+ if(pathRecording&&pathPending){
+   const q=pathPending,x=state[q.carriage-1];
+   if(!x||!x.online||x.fault||x.endpointWarning||x.targetNotReached||now-q.at>120000)pathPending=null;
+   else if(x.moving)q.seen=true;
+   else if(pathQuiet()&&q.seen){
+     const wanted=shared?q.position:q.position-Math.sign(q.position)*wheelbase/2*Math.min(1,Math.abs(q.position));
+     if(Math.abs(x.position-wanted)<=.04){pathPoints.push({carriage:q.carriage,position:q.position});}
+     pathPending=null;
+   }
+ }
+ if(pathPlaying){
+   if(pathContext()!==pathSignature||!connected||state.some(x=>!x.online||!x.ready||x.fault||x.endpointWarning||x.targetNotReached||x.locked||x.overCurrent||x.recenterRequired)||linked||pairRunning||pairCorridor){globalStop();pathHint="Відтворення зупинено: захист або зміна конфігурації";}
+   else if(pathWait){
+     const x=state[pathWait.carriage-1];
+     if(x?.moving)pathWait.seen=true;
+     if(!x||now-pathSentAt>120000){globalStop();pathHint="Відтворення: немає підтвердження точки";}
+     else if(pathQuiet()&&!sharedMotionPending&&now-pathSentAt>500){
+       const wanted=shared?pathWait.position:pathWait.position-Math.sign(pathWait.position)*wheelbase/2*Math.min(1,Math.abs(pathWait.position));
+       if(Math.abs(x.position-wanted)<=.04){pathWait=null;pathIndex++}
+       else if(now-pathSentAt>3000&&!pathWait.seen){globalStop();pathHint="Відтворення: точку відхилено";}
+       else if(pathWait.seen){globalStop();pathHint="Відтворення: точку не досягнуто";}
+     }
+   }else if(pathIndex>=pathPoints.length){pathPlaying=false;}
+   else if(pathHealthy()&&pathQuiet()){
+     pathWait={...pathPoints[pathIndex],seen:false};pathSentAt=now;
+     if(!sendRaw({type:"target",carriage:pathWait.carriage,position:pathWait.position})){globalStop();}
+   }
+ }
+ if(pathHint)$("notice").textContent=pathHint;
+ pathUi();
+}
+
 const active=()=>state[selected-1]||{position:0,target:0,speed:5,program:1,mode:"стоп",servoAngle:90,servoClosed:0,servoPosition:0,servoEnabled:false,servoTravel90Ms:350};
 function arcPoint(degrees){const radians=Math.PI*(1-degrees/180);return {x:120+100*Math.cos(radians),y:124-100*Math.sin(radians)}}
 const servoOpenDraft=[null,null];
@@ -399,7 +535,7 @@ function drawRail(){
  geometry=key;
  $("rail").classList.toggle("shared",shared);
  $("rail").replaceChildren();
- const edge=outer+wheelbase/2, middle=Math.max(0,inner-wheelbase/2);
+ const edge=outer+wheelbase/2, middle=Math.max(0,inner-wheelbase/2); // Display actual protected zones.
  for(const [lo,hi] of shared?(full?[[-edge,edge]]:[[-edge,-middle],[middle,edge]]):[]){
   const zone=document.createElement("span");
   zone.style.left=pct(lo);zone.style.right=pct(-hi);
@@ -407,7 +543,7 @@ function drawRail(){
  }
  const ticks=document.querySelector(".ticks");
  ticks.replaceChildren();
- const stop=Number(((shared?outer:limit)+wheelbase/2).toFixed(2));
+ const stop=Number(rail.toFixed(2));
  const marks=new Set([-stop,0,stop]);
  for(let n=Math.ceil(-2*stop);n<=Math.floor(2*stop);n++)marks.add(n/2);
  for(const v of [...marks].sort((a,b)=>a-b)){
@@ -433,6 +569,7 @@ function updateBatteryOverlay(){
 }
 function setConnected(value){
  connected=value;
+ if(!value&&(pathPlaying||pathRecording)){resetPath();globalStop();}
  $("noConnection").hidden=value;
  $("staleStop").disabled=!(ws&&ws.readyState===1);
  $("hardStop").disabled=!(ws&&ws.readyState===1);
@@ -577,7 +714,7 @@ function redraw(){
  }
  const positionKnown=c.online&&c.centered&&c.calibrated&&!c.recenterRequired;
  const unknownReference=!positionKnown||(shared&&!legacyShared&&state.some(x=>!x.centered));
- $("manualJogHint").hidden=gan||legacyShared;
+ $("manualJogHint").hidden=true;
  $("manualJogHint").textContent=unknownReference?
    "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Центр ще невідомий: контролюйте трос і відстань візуально.":
    "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Зелені зони обмежують автоматичний рух, не калібрування. Контролюйте трос візуально.";
@@ -599,13 +736,13 @@ function redraw(){
  const bothStopped=state.length===2&&state.every(x=>x.online&&!x.moving&&!(Number(x.outputPwm)||0));
  if(!shared&&linked&&!bothStopped)$("zero").disabled=true;
  const sharedReady=legacyShared?bothReady&&state.every(x=>x.surveyed):serverSharedReady;
- $("sharedToggleLabel").hidden=!sharedAvailable;
- $("sharedModeToggle").checked=shared&&!legacyShared&&!splitCable;
+ $("sharedToggleLabel").hidden=!sharedAvailable||(shared&&!sharedModeMismatch);
+ $("sharedModeToggle").checked=shared&&!sharedModeMismatch;
  $("splitToggleLabel").hidden=!sharedAvailable;
  $("splitCable").checked=shared&&splitCable;
  $("mirrorLabel").hidden=!shared||!splitCable;
  $("mirrorCable").checked=mirrorCable;
- $("mirrorCable").disabled=!linked||!bothStopped||pairRunning||!connected;
+ $("mirrorCable").disabled=!splitCable||!bothStopped||pairRunning||!connected;
  $("sharedModeToggle").disabled=!connected||!sharedAvailable||!bothStopped||pairRunning||state.some(x=>!x.online||x.servoEnabled);
  $("sharedModeToggle").title=$("sharedModeToggle").disabled?"Зупиніть обидві каретки та закрийте серво":"Спільний трос";
  $("splitCable").disabled=$("sharedModeToggle").disabled;
@@ -623,7 +760,7 @@ function redraw(){
  if(shared){
   state.forEach((x,i)=>{
    const marker=$("node"+(i+1));
-   marker.hidden=!x.online||!x.centered||!!x.recenterRequired;marker.style.left=pct(x.position);
+   marker.hidden=!x.online||!x.centered||!!x.recenterRequired;marker.style.left=pct(x.position);marker.style.width=(wheelbase/(2*rail)*100)+"%";
    marker.classList.toggle("selected",i===selected-1);
   });
   for(let i=state.length;i<2;i++)$("node"+(i+1)).hidden=true;
@@ -683,14 +820,14 @@ function redraw(){
  $("target").title=shared&&!legacyShared?explainBlock(sharedTargetBlock):"Вибрати точку";
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
   $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":(sharedJogLeft[selected-1]||sharedJogRight[selected-1])?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
- $("sharedBlockHint").hidden=!shared||legacyShared;
+ $("sharedBlockHint").hidden=!shared||legacyShared||sharedBlock==="OK";
  $("sharedBlockText").textContent="Ціль: "+explainBlock(sharedTargetBlock)+" · Парна: "+explainBlock(sharedPairBlock)+
    " · ← "+explainBlock(sharedLeftBlock[selected-1])+" · → "+explainBlock(sharedRightBlock[selected-1])+
    (sharedBlock==="LATCHED"?" · Поточна перевірка: "+explainBlock(sharedUnderlyingBlock):"")+
    (lastSharedFault?" · Історія (не поточний стан): "+lastSharedFault:"");
  $("left").title=shared&&!legacyShared?explainBlock(sharedLeftBlock[selected-1]):"Вліво";
  $("right").title=shared&&!legacyShared?explainBlock(sharedRightBlock[selected-1]):"Вправо";
- $("targetIcon").hidden=shared||!positionKnown;
+ $("targetIcon").hidden=true;
  $("targetDot").hidden=!positionKnown;
  $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
  $("targetIcon").style.left=pct(p);
@@ -700,10 +837,9 @@ function redraw(){
   b.setAttribute("aria-pressed",!gan&&Math.min(shared?sharedMaxKmh:20,Number(c.speed))===Number(b.dataset.speed));
  });
  const activeNode=x=>x.online&&x.moving;
- const operating=pairRunning||((legacyShared||linked)?state.some(activeNode):activeNode(c))||
-   (sharedMotionPending&&(linked||selected===2))||(sharedJogNode!==0&&(linked||sharedJogNode===selected))||surveying||parking||parkWaitMs>0;
+ const operating=pairRunning||state.some(activeNode)||sharedMotionPending||sharedJogNode!==0||surveying||parking||parkWaitMs>0||pathPlaying;
  $("stop").textContent=operating?"СТОП":"СТАРТ";
- $("stop").title=operating?(pairRunning||legacyShared||linked?"Зупинити обидві каретки":"Зупинити вибрану каретку K"+selected):"Запуск";
+ $("stop").title=operating?"Зупинити всі приводи":"Запуск";
  $("sharedRecover").hidden=!sharedRecoveryAvailable;
  $("sharedRecover").disabled=!bothStopped||pairRunning||calJogSettling;
  const canStart=c.ready&&positionKnown&&(!gan||ganLimit>0.01)&&(!shared||sharedReady);
@@ -721,7 +857,7 @@ function redraw(){
  const unknown=state.filter(item=>item.online&&!item.centered);
  const quick=!!c.online&&!c.centered&&!c.fault&&!c.overCurrent&&!c.locked&&!mixedGan&&!legacyShared;
  const prepare=!!c.recenterRequired&&centerAllowed;
- $("quickCalibration").hidden=!quick&&!prepare;
+ $("quickCalibration").hidden=true;document.querySelector(".railWrap").classList.toggle("calibrationRail",!positionKnown);
  $("quickCalibrationTitle").textContent=prepare?"K"+selected+" · натисніть напрямок для підготовки, потім утримуйте для руху":unknown.length===2?"K1 і K2 · центр не позначено · вибрано K"+selected:"K"+selected+" · центр не позначено";
  $("quickLeft").disabled=prepare?(!recoverySafe||!c.recoveryPrepare):$("left").disabled||!connected;
  $("quickRight").disabled=prepare?(!recoverySafe||!c.recoveryPrepare):$("right").disabled||!connected;
@@ -769,7 +905,7 @@ function setState(s){
  sharedRightBlock=[s.sharedRightBlock1||"—",s.sharedRightBlock2||"—"];
  if(!shared||splitCable)pairSelected=false;
  wheelTestReady=!!s.wheelTestReady;
- state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
+ document.querySelector("main").classList.toggle("splitLayout",splitCable);state=s.carriages||state;linked=!!s.linked;surveying=!!s.surveying;parking=!!s.parking;parkWaitMs=Number(s.parkWaitMs)||0;
  if(Array.isArray(s.trackLengths))for(let i=0;i<2;i++)if(Number.isFinite(Number(s.trackLengths[i])))trackLengths[i]=Number(s.trackLengths[i]);
  if(s.ui){
   pendingSetting=s.ui.pendingSetting||"";
@@ -794,7 +930,7 @@ function setState(s){
   });
  }
  if(typeof s.notice==="string")$("notice").textContent=s.notice;
- if(s.boot&&lastBoot&&s.boot!==lastBoot)pendingDrafts.clear();
+ if(s.boot&&lastBoot&&s.boot!==lastBoot){pendingDrafts.clear();resetPath();}
  if(s.boot)lastBoot=s.boot;
  $("mainUptime").textContent=Number.isFinite(s.uptimeMs)?Math.floor(s.uptimeMs/1000)+" с":"— с";
 
@@ -816,7 +952,7 @@ function setState(s){
  $("status").textContent="Сайт онлайн";
  $("status").title=s.motionOwned?"Керування активне":"Керування вільне";
  state.forEach(drawLink);
- redraw()
+ servicePath();redraw()
 }
 let autonomousRun=false;
 function disconnect(socket,reason="WebSocket закрито"){
@@ -846,6 +982,8 @@ function connect(){
  setTimeout(()=>{if(ws===socket&&!receivedState)disconnect(socket,"Немає початкової телеметрії 60 с")},60000);
 }
 all(".carriage").forEach(b=>b.onclick=()=>{stopJog();send({type:"ui_select",carriage:Number(b.dataset.carriage)})});
+$("manualCalibration").ontoggle=()=>{if(!$("manualCalibration").open)stopJog()};
+$("fullscreen").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){$("notice").textContent="Повноекранний режим не підтримується браузером"}};
 for(const id of ["calibration","telemetryDetails"])$(id).ontoggle=()=>{
  const panel=$(id),expected=panel.dataset.serverOpen;
  delete panel.dataset.serverOpen;
@@ -869,12 +1007,10 @@ function renderDraft(id,key,value,scale=1){
  if(!Number.isFinite(input.valueAsNumber)||Math.abs(input.valueAsNumber-displayed)>.0001)
   input.value=scale===1000?displayed.toFixed(1):String(displayed);
 }
-$("staleStop").onclick=$("hardStop").onclick=()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"emergency_stop"}))};
+$("staleStop").onclick=$("hardStop").onclick=globalStop;
 $("link").onclick=()=>send({type:"link",enabled:!linked});
-$("sharedModeToggle").onchange=event=>{
-  send({type:"shared_mode",enabled:event.target.checked,split:false,metres:trackLengths[selected-1]});
-};
-$("splitCable").onchange=event=>send({type:"shared_mode",enabled:event.target.checked,split:true,metres:trackLengths[selected-1]});
+$("sharedModeToggle").onchange=()=>send({type:"shared_mode",enabled:true,split:splitCable,metres:trackLengths[selected-1]});
+$("splitCable").onchange=event=>send({type:"shared_mode",enabled:true,split:event.target.checked,metres:trackLengths[selected-1]});
 $("mirrorCable").onchange=event=>send({type:"mirror_cable",enabled:event.target.checked});
 $("pairProgram").onclick=()=>{if(!sharedPairAvailable)return;pairSelected=true;redraw()};
 all("[data-speed]").forEach(b=>b.onclick=()=>send({type:"speed",speed:Number(b.dataset.speed)}));
@@ -971,7 +1107,7 @@ $("target").onchange=()=>{
 };
 $("survey").onclick=()=>send({type:"survey"});
 $("clearReference").onclick=()=>send({type:"clear_reference"});
-$("stop").onclick=()=>{const starting=$("stop").textContent==="СТАРТ";const angles=starting?readServoAngles():{};if(angles!==null)send({type:starting?(pairSelected?"shared_pair":"start"):"stop",...angles})};
+$("stop").onclick=()=>{if($("stop").textContent!=="СТАРТ"||pathPlaying){globalStop();return}const angles=readServoAngles();if(angles!==null)send({type:pairSelected?"shared_pair":"start",...angles})};
 for(const motor of [1,2])$("wheelTest"+motor).onclick=()=>{
  if(!wheelTestReady||selected!==1||$("wheelTest"+motor).disabled)return;
  send({type:"wheel_test",motor,stand:true});
@@ -988,7 +1124,7 @@ $("batteryReset").onclick=()=>{
  if($("batteryReset").disabled)return;
  const c=state[selected-1];
  if(c?.calibrationFault&&!mixedGan&&!legacyShared&&!c.locked&&!c.overCurrent&&!c.batteryCritical){
-  $("calibration").open=true;
+  $("manualCalibration").open=true;
   send({type:"calibration_prepare",verified:true,invalidate:true});
  }else send({type:"battery_reset"});
 };
@@ -998,7 +1134,7 @@ $("zero").onclick=()=>{
  if(!connected||!ws||ws.readyState!==1){$("notice").textContent="Немає зв’язку. Мітку не змінено.";return;}
  if(legacyShared){send({type:"zero"});return;}
  const dialog=$("referenceDialog");
- all("[data-mark]").forEach(b=>{b.disabled=shared&&Number(b.dataset.mark)!==0&&Number(b.dataset.mark)!==(selected===1?-1:1)});
+ all("[data-mark]").forEach(b=>{const mark=Number(b.dataset.mark);b.disabled=shared&&!splitCable&&mark!==0&&mark!==(selected===1?-1:1);b.textContent=mark===0?"Спільний центр":mark<0?(splitCable?"Ліва межа зони":"Лівий край"):(splitCable?"Права межа зони":"Правий край");});
  dialog.dataset.carriage=String(selected);dialog.showModal();
 };
 $("cancelMark").onclick=()=>$("referenceDialog").close();
@@ -1065,7 +1201,7 @@ for(const [id,dir] of [["left","left"],["right","right"],["quickLeft","left"],["
  b.onpointerdown=e=>{
   if(e.button!==0||b.disabled||jogPointer!==null||!ws||ws.readyState!==WebSocket.OPEN)return;
   e.preventDefault();
-  if(id.startsWith("quick")&&active().recenterRequired){
+  if(active().recenterRequired){
    if(active().recoveryPrepare)send({type:"calibration_prepare",verified:true,invalidate:true});
    return;
   }
@@ -1091,9 +1227,10 @@ setInterval(()=>{
  if(hasState&&ws&&ws.readyState===1&&performance.now()-lastStateAt<(autonomousRun?5000:500))
    ws.send(JSON.stringify({type:"heartbeat",carriage:selected}));
 },500);
-setConnected(false);
-
-
+$("recordPath").onclick=()=>{if(pathPlaying)return;if(pathRecording){pathRecording=false;pathPending=null}else if(pathHealthy()&&pathQuiet()){pathPoints=[];pathPending=null;pathRecording=true;pathSignature=pathContext();pathHint=""}pathUi()};
+$("playPath").onclick=()=>{if(pathPlaying){globalStop();pathUi();return}if(!pathRecording&&pathPoints.length&&pathHealthy()&&pathQuiet()&&pathSignature===pathContext()){pathIndex=0;pathWait=null;pathPlaying=true;pathHint="";servicePath()}};
+window.addEventListener("blur",()=>{if(pathPlaying)globalStop()});document.addEventListener("visibilitychange",()=>{if(document.hidden&&pathPlaying)globalStop()});
+setConnected(false);pathUi();
 connect()
 })();
 </script></body></html>

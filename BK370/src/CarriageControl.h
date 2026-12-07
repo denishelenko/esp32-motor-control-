@@ -113,7 +113,7 @@ class Carriage {
             motors.canZero(now),servo.enabled,servo.moving(now));
         return false;
       }
-      return motors.zero(now,cmd.direction);
+      return motors.zero(now,cmd.direction,cmd.value==1);
     }
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");

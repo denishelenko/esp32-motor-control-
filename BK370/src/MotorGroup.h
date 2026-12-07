@@ -320,9 +320,9 @@ class MotorGroup {
     surveyed_ = false;
     return beginTarget(side_ * SharedInnerM, Mode::Survey, now);
   }
-  bool zero(uint32_t now,int mark=0) {
+  bool zero(uint32_t now,int mark=0,bool zoneMark=false) {
     if(mark<-1||mark>1||(side_&&!runtimeShared_&&mark!=0))return false;
-    if(runtimeShared_&&mark!=0&&mark!=side_)return false;
+    if(runtimeShared_&&mark!=0&&mark!=side_&&!zoneMark)return false;
     if (mode != Mode::Idle || applied[0] || applied[1] || !refreshEncoders(now) || !canZero(now)) return false;
     log("ENCODER", "old reference: M1=%lld M2=%lld", (long long)countFromReference(0), (long long)countFromReference(1));
     for (unsigned i = 0; i < 2; ++i) {
@@ -339,7 +339,12 @@ class MotorGroup {
     surveyed_ = false;
     if(runtimeShared_) {const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};low_=-g.outer();high_=g.outer();}
     referenceM_ = runtimeShared_ ? 0.f : side_ * SharedOuterM;
-    if(mark)referenceM_=mark*(runtimeShared_?RuntimeSharedGeometry{runtimeLength_,WheelbaseMm/1000.f}.outer():trackLength()*.5f-HalfWheelbaseM);
+    if(mark) {
+      if(runtimeShared_&&zoneMark) {
+        const RuntimeSharedGeometry g{runtimeLength_,WheelbaseMm/1000.f};
+        referenceM_=mark<0?g.low(side_):g.high(side_);
+      } else referenceM_=mark*(runtimeShared_?RuntimeSharedGeometry{runtimeLength_,WheelbaseMm/1000.f}.outer():trackLength()*.5f-HalfWheelbaseM);
+    }
     position = target = referenceM_;
     stopPending_ = false;
     if (calibrationResettable()) {

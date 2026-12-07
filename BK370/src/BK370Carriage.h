@@ -40,7 +40,7 @@
 #endif
 
 namespace bk370 {
-constexpr uint32_t RadioMagic = 0x424b3719; // Both nodes must use matching firmware.
+constexpr uint32_t RadioMagic = 0x424b371a; // Both nodes must use matching firmware.
 constexpr char RemoteHostName[] = "carriage-01";
 constexpr char SiteHostName[] = "motor-control";
 #ifdef BK_HOME_WIFI
@@ -333,6 +333,15 @@ class Firmware {
           sequence_++;
         }
         if(lightPending_&&now-lightRequestedAt_>=1500U){lightPending_=false;notifyClient("K2: немає підтвердження LED");}
+        if constexpr (!MixedGan && !SharedCable && UseIna226) {
+          // Negotiate shared mode once both nodes are stopped. Never start movement here.
+          if(!runtimeShared_ && !remoteRuntimeShared_ && online && remoteHandshake_ &&
+              pending_.op==Op::Idle && now-sharedInitAt_>=1000 && local_.pairQuiet(now) &&
+              remotePairQuiet_ && !local_.status(now).servo && !remoteState_.servo) {
+            sharedInitAt_=now;
+            configureRuntimePair(true,local_.trackLength(),now,true,false);
+          }
+        }
         if (now - sentAt_ >= 45) sendCommand(now);
       }
       if constexpr (Role==1 && !MixedGan) {
@@ -1789,7 +1798,7 @@ class Firmware {
     config.metres=length;config.direction=-1;
     if (!local_.execute(config,now)) return false;
     voltageRecoveryPending_=pairStopRecoveryPending_=false;
-    alignAfterSetup_=enabled&&align&&!runtimeShared_;
+    alignAfterSetup_=enabled&&align;
     runtimeShared_=enabled;
     runtimeFault_=true; // Cleared only by matching remote acknowledgement.
     linked_=false;
@@ -2003,6 +2012,10 @@ class Firmware {
       return;
     }
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
+    if constexpr(Role==1&&!MixedGan&&!SharedCable&&UseIna226) {
+      const bool movingCommand=!strcmp(type,"target")||!strcmp(type,"start")||!strcmp(type,"program")||!strcmp(type,"shared_pair")||!strcmp(type,"timed_test")||!strcmp(type,"wheel_test")||(!strcmp(type,"jog")&&strcmp(d["direction"]|"","stop"));
+      if(movingCommand&&(!runtimeShared_||!remoteRuntimeShared_)){notifyClient("Очікуємо підтвердження спільного троса від обох кареток.");return;}
+    }
     if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")||!strcmp(type,"servo_auto_strobe")||!strcmp(type,"servo_auto_cycle")) {
       if(pairActive(pairPhase_)) {notifyClient("Парний сценарій активний.");return;}
       if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
@@ -2123,15 +2136,15 @@ class Firmware {
       return;
     }
     if(!strcmp(type,"mirror_cable")) {
-      if(runtimeShared_&&splitCable_&&linked_&&online&&!motionActive(now)&&pending_.op==Op::Idle)
+      if(runtimeShared_&&splitCable_&&online&&!motionActive(now)&&pending_.op==Op::Idle)
         mirrorCable_=d["enabled"]|false;
       return;
     }
     if (!strcmp(type,"shared_mode") || (runtimeShared_ && !strcmp(type,"track_length"))) {
-      const bool enabled=!strcmp(type,"track_length") || (d["enabled"] | false);
+      const bool enabled=true; // Runtime dual-BK370 remains on the shared cable.
       const float length=d["metres"] | local_.trackLength();
       const bool split=!strcmp(type,"track_length")?splitCable_:(d["split"]|false);
-      if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")&&!split))
+      if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")&&split&&!splitCable_))
         notifyClient("Спільний трос: зупиніть обидві каретки, перевірте довжину та зв’язок.");
       else {
         splitCable_=enabled&&split;mirrorCable_=false;
@@ -2297,7 +2310,7 @@ class Firmware {
       c.op = Op::TrackLength;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
-    else if (!strcmp(type, "zero")) {c.op=Op::Zero;const int mark=d["mark"]|0;if(mark<-1||mark>1)return;c.direction=int8_t(mark);}
+    else if (!strcmp(type, "zero")) {c.op=Op::Zero;const int mark=d["mark"]|0;if(mark<-1||mark>1)return;c.direction=int8_t(mark);c.value=runtimeShared_&&splitCable_?1:0;}
     else if (!strcmp(type, "clear_reference") && sharedInterlockActive() && Role == 1) c.op = Op::ClearReference;
     else if (!strcmp(type, "survey") && SharedCable && Role == 1) c.op = Op::Survey;
     else if (!strcmp(type, "battery_reset")) c.op = Op::Reset;
@@ -2320,7 +2333,7 @@ class Firmware {
 
     if(c.op==Op::Stop && !SharedCable && !MixedGan) {
       // Linked STOP addresses both nodes.
-      if(linked_) {
+      if(linked_||sharedInterlockActive()) {
         stopBoth(now,"synchronized stop");
         lease_.release();
         notifyClient("СТОП: обидві каретки.");
@@ -2757,7 +2770,7 @@ class Firmware {
     d["sharedAvailable"] = Role==1 && !MixedGan && !SharedCable && UseIna226;
     d["sharedMode"] = runtimeShared_;
     d["splitCable"]=runtimeShared_&&splitCable_;
-    d["mirrorCable"]=runtimeShared_&&splitCable_&&linked_&&mirrorCable_;
+    d["mirrorCable"]=runtimeShared_&&splitCable_&&mirrorCable_;
     d["sharedModeMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup;
     d["sharedMismatch"] = runtimeShared_!=remoteRuntimeShared_ || pending_.op==Op::SharedSetup || runtimeFault_;
     d["sharedReady"] = runtimePairHealthy(now);
@@ -2875,6 +2888,7 @@ class Firmware {
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
+  uint32_t sharedInitAt_=0;
   bool splitCable_=false, mirrorCable_=false;
   bool voltageRecoveryPending_=false,pairStopRecoveryPending_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
