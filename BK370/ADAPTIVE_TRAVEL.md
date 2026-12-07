@@ -1,0 +1,11 @@
+# Adaptive ordinary travel — simplified controls
+
+Four main controls: start speed (2 km/h), initial ramp (0.3 s), acceleration (10 km/h/s), desired braking share (15%, selectable 5–70%). Presets stay unchanged. Physical-model and legacy synchronized/pair parameters remain in collapsed advanced settings. Values still apply to the selected carriage until reboot.
+
+Ordinary independent Target/Program motion, and unlinked ordinary runtime shared travel, use a time-based acceleration demand. The peak and braking zone are solved from actual segment length, configured acceleration, conservative effective deceleration, reaction time and speed factor. Desired braking percentage is a minimum requested zone, not permission to delay braking past the feasible stopping distance. The drive can keep increasing the requested speed after the start ramp; available PWM remains subject to PI, motor balancing and existing guards. No raw 100% PWM override. The old approachGain heuristic no longer constrains adaptive ordinary travel. The old wire field is retained for compatibility.
+
+The physical boundary envelope, endpoint settling checks, motor feedback, power, radio and collision interlocks remain. Shared travel uses at most the existing conservative shared deceleration and speed factor, with the shared reaction time; existing shared speed cap remains 15 km/h. Linked, pair-corridor, calibration, survey and park paths are unchanged. This commit does not include the detached unrestricted common-cable experiment 001a6a4 or complete timed replay.
+
+The preceding length-edit commit allows a stationary K1 length change with K2 offline; shared travel waits for geometry acknowledgement after reconnect.
+
+Host math test covers 0.5–19 m and all five presets with three speed factors. It validates the modeled distance budget, monotonic speed envelope and zero target at the end; it is not a physical motor model. Hardware braking must be measured in both directions under expected load, battery and slope before increasing the deceleration estimate or speed factor. An actual 15% brake zone is not guaranteed. Full ESP32 build and hardware tests are required before flashing. No autonomous hardware testing performed.

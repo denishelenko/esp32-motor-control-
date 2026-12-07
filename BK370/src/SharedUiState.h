@@ -37,7 +37,8 @@ struct SharedUiState {
       case FinalM: return v>=.05f && v<=1 && std::fabs(v*100-std::round(v*100))<.001f;
       case StartTime: return v>=.1f && v<=3 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelRate: case DecelRate: return v>=.5f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
-      case AccelShare: case BrakeShare: return v>=10 && v<=70 && std::floor(v)==v;
+      case AccelShare: return v>=10 && v<=70 && std::floor(v)==v;
+      case BrakeShare: return v>=5 && v<=70 && std::floor(v)==v;
       case BrakeEstimate: case ApproachGain: return v>=.5f&&v<=2.f&&std::fabs(v*10-std::round(v*10))<.001f;
       case ReactionMs: return v>=160&&v<=460&&std::fmod(v-160,20)==0;
       case BoundaryFactor: return v>=.5f&&v<=.95f&&std::fabs(v*20-std::round(v*20))<.001f;

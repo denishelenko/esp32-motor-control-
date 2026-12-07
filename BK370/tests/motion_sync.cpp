@@ -109,7 +109,7 @@ int main(){
  assert(presetCode(1)==-1 && presetCode(2)==-1 && presetCode(25)==-1);
  assert(!speedPreset(1) && !speedPreset(2) && !speedPreset(25));
  assert(presetCode(5)==5 && presetCode(10)==10 && presetCode(15)==15 && presetCode(20)==20);
- assert(DefaultStartSpeedDkmh==35 && DefaultFinishSpeedDkmh==30);
+ assert(DefaultStartSpeedDkmh==20 && DefaultFinishSpeedDkmh==20);
  assert(std::fabs(jogStart(ManualJogMaxMps,200)-3.f/3.6f)<.0001f);
  assert(jogStart(UnreferencedJogMaxMps,1000)<=UnreferencedJogMaxMps);
  assert(jogStart(SharedJogMaxMps,1000)<=SharedJogMaxMps);
@@ -118,7 +118,7 @@ int main(){
   const float req=20.f/3.6f;
   const auto plan=travelPlan(length,1.5f,req,3.5f/3.6f,3.f/3.6f,tune,.015f);
   assert(plan.peak>=0.f&&plan.peak<=req);
-  assert(travelStart(plan.peak,3.5f/3.6f,0.f,10.f,plan.zones,tune)==plan.peak);
+  assert(travelStart(plan.peak,3.5f/3.6f,length,10.f,plan.zones,tune)==plan.peak); // Legacy spatial profile.
   for(int n=0;n<=100;++n){const float d=length*n/100.f;const float v=travelEnd(plan.peak,3.f/3.6f,d,plan.zones,tune,.015f);assert(v>=0.f&&v<=plan.peak&&v*v<=2.f*(tune.decelDkmh/36.f)*std::max(0.f,d-.015f)+.0001f);}
  }
  float slowIntegral=0.f,fastIntegral=0.f;

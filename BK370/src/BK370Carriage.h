@@ -2291,8 +2291,8 @@ class Firmware {
       if (!SharedUiState::valid(SharedUiState::StopMm,stopM)) return;
       c.tuning.stopMm=uint8_t(lroundf(stopM*1000.f));
       // Preserve legacy packet layout; ordinary travel uses fixed nominal zones.
-      const int accelShare=d["accelShare"]|30,brakeShare=d["brakeShare"]|20;
-      if(accelShare<10||accelShare>70||brakeShare<10||brakeShare>70||accelShare+brakeShare>90) {
+      const int accelShare=d["accelShare"]|30,brakeShare=d["brakeShare"]|15;
+      if(accelShare<10||accelShare>70||brakeShare<5||brakeShare>70||accelShare+brakeShare>90) {
         log("CMD_REJECT","speed_profile invalid shares %d/%d",accelShare,brakeShare);
         notifyClient("Профіль: сума зон не більше 90%.");return;
       }

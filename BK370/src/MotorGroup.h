@@ -3,6 +3,7 @@
 #include "WheelBalance.h"
 #include "MotorOutput.h"
 #include "SpeedProfile.h"
+#include "AdaptiveTravel.h"
 #include "SpeedController.h"
 #include "DriveDiagnostics.h"
 #include "SyncMetrics.h"
@@ -751,7 +752,8 @@ class MotorGroup {
         const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,stopLeadM()):travelPlan(segmentLength_,decelDm/10.f,request,
             startSpeedDkmh/36.f,finishSpeedDkmh/36.f,tuning,stopLeadM()).zones;
-        const float zone=independentPrecision()?std::max(zones.brake,PrecisionApproach::ZoneM):zones.brake;
+        const float plannedBrake=adaptiveOrdinaryTravel()?adaptivePlan(request).brakeZone:zones.brake;
+        const float zone=independentPrecision()?std::max(plannedBrake,PrecisionApproach::ZoneM):plannedBrake;
         if(std::min(remaining,boundaryLeft)<=std::max(zone,stopLeadM())) {
           endpoint_.begin(now,count,sign);endpointBalance_.reset();
           log("ENDPOINT","start x=%+.3f goal=%+.3f",position,target);
@@ -896,6 +898,13 @@ class MotorGroup {
       return std::min({limitMps,.10f,std::sqrt(2.f*PairBrakeMps2*std::max(0.f,distance-stopLeadM()))});
     }
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
+    if(positionKnown&&adaptiveOrdinaryTravel()) {
+      const auto plan=adaptivePlan(limitMps);
+      // Time-based acceleration; target and track envelopes remain independent.
+      const float demand=plan.demand(remaining,elapsed/1000.f,startMps,tuning.startDs/10.f);
+      const float reserve=independentPrecision()?.04f:0.f;
+      return std::min(demand,plan.safeSpeed(boundaryLeft-reserve));
+    }
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
     const bool travel=ordinaryPositionCommand()&&!pairCorridor_;
@@ -1104,6 +1113,19 @@ class MotorGroup {
     }
   }
   bool independentPrecision() const { return !side_&&!runtimeShared_&&!pairCorridor_; }
+  bool adaptiveOrdinaryTravel() const {
+    return ordinaryPositionCommand()&&!pairCorridor_&&!linkedGate_.active()&&
+        (independentPrecision()||runtimeShared_);
+  }
+  AdaptiveTravel adaptivePlan(float requested) const {
+    // Shared travel retains the coordinator's conservative brake model.
+    const float b=std::min(tuning.decelDkmh/36.f,
+        runtimeShared_?SharedBrakeEstimateMps2:tuning.brakeEstimate());
+    const float reaction=runtimeShared_?SharedReactionSeconds:tuning.reactionMs()/1000.f;
+    const float factor=runtimeShared_?std::min(.8f,tuning.boundaryFactor()):tuning.boundaryFactor();
+    return planAdaptiveTravel(segmentLength_,requested,startSpeedDkmh/36.f,tuning.startDs/10.f,
+        tuning.accelDkmh/36.f,b,reaction,factor,tuning.brakeShare/100.f,stopLeadM());
+  }
   bool linkedMirrored() const {return runtimeShared_&&side_<0&&linkedGate_.active()&&(linkedGate_.seed()&0x80000000U);}
   float automaticLow() const { return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
   float automaticHigh() const { return high_-((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
@@ -1399,10 +1421,12 @@ class MotorGroup {
       const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM()):plan.zones;
       const float cap=pairCorridor_?plannedCruise(request,startV,finishV,zones,tuning,stopLeadM()):plan.peak;
       log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
-      if(independentPrecision()&&!linkedGate_.active()) {
-        const float room=metres>current?high_-rightCentreEstimate():leftCentreEstimate()-low_;
-        log("MOVE","continuous brake cap initial=%.2f km/h; room=%.3f m; estimate=%.2f m/s2",
-            PrecisionApproach::travelCap(segmentLength_,room,stopLeadM(),tuning)*3.6f,room,tuning.brakeEstimate());
+      if(adaptiveOrdinaryTravel()) {
+        const auto adaptive=adaptivePlan(request);
+        log("MOVE","ADAPTIVE req=%.1f peak=%.2f brake=%.2f m (%.1f%% desired=%u%%) b=%.2f reaction=%.2f",
+            request*3.6f,adaptive.peak*3.6f,adaptive.brakeZone,
+            100.f*adaptive.brakeZone/std::max(.001f,segmentLength_),unsigned(tuning.brakeShare),
+            adaptive.deceleration,adaptive.reaction);
       }
     }
     return true;
