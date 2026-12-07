@@ -424,7 +424,7 @@ carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каре
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false,hasState=false,lastBoot=0;
 let ws,selected=1,linked=false,drag=false,dragCarriage=0,jogTimer,jogPointer=null,jogCarriage=0,state=[];
-let cancelledTargetDrag=false,pendingSetting="";
+let cancelledTargetDrag=false,pendingSetting="",trackSyncNeeded=false;
 const pendingDrafts=new Map();
 const rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null], trackDraft=[null,null], currentLimitDraft=[null,null], trackLengths=[19,19];
 const rampFields=["startKmh","finishKmh","decelM","holdM","accelM","finalM","startTime","accelRate","decelRate","stopM","accelShare","brakeShare","brakeEstimate","reactionMs","boundaryFactor","approachGain"];
@@ -679,12 +679,15 @@ function redraw(){
  if(pendingTrack&&Math.abs(pendingTrack.metres-trackLengths[trackNode])<.001)trackDraft[trackNode]=null;
  const currentTrack=trackDraft[trackNode];
  $("trackSettingsPanel").hidden=gan||legacyShared;
- $("applyTrackLength").disabled=!connected||!c.online||gan||legacyShared||c.moving||pendingSetting==="track"||(!single&&!mixedGan&&(state.length<2||state.some(x=>!x.online||x.moving||x.servoEnabled)));
+ const trackCar=state[trackNode]||c;
+ const commonTrack=!single&&!mixedGan;
+ $("applyTrackLength").disabled=!connected||!trackCar.online||gan||legacyShared||trackCar.moving||trackCar.servoEnabled||pairRunning||pairCorridor||pendingSetting==="track"||(commonTrack&&state.some(x=>x.online&&(x.moving||x.servoEnabled)));
  $("trackLength").disabled=$("applyTrackLength").disabled;
  renderDraft("trackLength","metres",Number(currentTrack?.metres??trackLengths[trackNode]));
- $("trackStatus").textContent=!c.online?"Каретка офлайн.":c.moving?"Спочатку зупиніть каретку.":currentTrack?
-   (selected===2&&pendingSetting==="track"?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
-   `${single||mixedGan?"Довжина троса": "Спільна довжина K1/K2"}: ${trackLengths[trackNode].toFixed(1)} м. ${!single&&!mixedGan&&Math.abs(trackLengths[0]-trackLengths[1])>.001?"K2: "+trackLengths[1].toFixed(1)+" м — повторіть застосування.":"Межі масштабуються автоматично."}`;
+ $("trackStatus").textContent=!trackCar.online?"Каретка офлайн.":trackCar.moving?"Спочатку зупиніть каретку.":pendingSetting==="track"?"Очікуємо підтвердження довжини.":currentTrack?"Натисни «Застосувати».":
+   commonTrack&&trackSyncNeeded?`K1: ${trackLengths[0].toFixed(1)} м · очікуємо підтвердження K2.`:
+   commonTrack&&!state[1]?.online?`K1: ${trackLengths[0].toFixed(1)} м · K2 офлайн. Довжину можна змінювати.`:
+   `${commonTrack?"Спільна довжина K1/K2":"Довжина троса"}: ${trackLengths[trackNode].toFixed(1)} м.`;
  const draftLimit=currentLimitDraft[selected-1];
  if(draftLimit&&Math.abs(draftLimit.amps-Number(c.currentLimitA))<.001&&Number(draftLimit.confirmMs??c.currentConfirmMs)===Number(c.currentConfirmMs))currentLimitDraft[selected-1]=null;
  const pendingLimit=currentLimitDraft[selected-1];
@@ -892,6 +895,7 @@ function redraw(){
  });
 }
 function setState(s){
+ trackSyncNeeded=!!s.trackSyncNeeded;
  shared=legacyShared||!!s.sharedMode;splitCable=!!s.splitCable;mirrorCable=!!s.mirrorCable;sharedAvailable=!!s.sharedAvailable;sharedMismatch=!!s.sharedMismatch;
  sharedModeMismatch=typeof s.sharedModeMismatch==="boolean"?s.sharedModeMismatch:(sharedMismatch&&s.sharedBlock!=="LATCHED");
  serverSharedReady=!!s.sharedReady;sharedPairAvailable=!!s.sharedPairAvailable;sharedMaxKmh=Number(s.sharedMaxKmh)||15;
@@ -1053,7 +1057,7 @@ $("trackSettings").onsubmit=event=>{
  if(!event.currentTarget.checkValidity())return;
  const metres=$("trackLength").valueAsNumber;
  if($("applyTrackLength").disabled)return;
- send({type:"track_length",metres});
+ send({type:"track_length",metres,carriage:single||mixedGan?selected:1});
 };
 $("currentLimit").oninput=()=>{if($("currentLimit").validity.valid)shareDraft("amps",$("currentLimit").valueAsNumber)};
 $("currentConfirmMs").oninput=()=>{if($("currentConfirmMs").validity.valid)shareDraft("confirmMs",$("currentConfirmMs").valueAsNumber)};

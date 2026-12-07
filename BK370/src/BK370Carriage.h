@@ -335,11 +335,15 @@ class Firmware {
         if(lightPending_&&now-lightRequestedAt_>=1500U){lightPending_=false;notifyClient("K2: немає підтвердження LED");}
         if constexpr (!MixedGan && !SharedCable && UseIna226) {
           // Negotiate shared mode once both nodes are stopped. Never start movement here.
-          if(!runtimeShared_ && !remoteRuntimeShared_ && online && remoteHandshake_ &&
+          if(!online)trackSyncAttempted_=false;
+          const bool setupNeeded=trackSyncNeeded_?!trackSyncAttempted_:(!runtimeShared_&&!remoteRuntimeShared_);
+          if(setupNeeded && online && remoteHandshake_ && now-radioAt_<=SharedFreshMs &&
               pending_.op==Op::Idle && now-sharedInitAt_>=1000 && local_.pairQuiet(now) &&
-              remotePairQuiet_ && !local_.status(now).servo && !remoteState_.servo) {
+              remotePairQuiet_ && !local_.status(now).servo && !remoteState_.servo &&
+              !local_.pairServoMoving(now) && !remotePairServoMoving_) {
             sharedInitAt_=now;
-            configureRuntimePair(true,local_.trackLength(),now,true,false);
+            if(configureRuntimePair(true,local_.trackLength(),now,true,false)&&trackSyncNeeded_)
+              trackSyncAttempted_=true;
           }
         }
         if (now - sentAt_ >= 45) sendCommand(now);
@@ -991,6 +995,17 @@ class Firmware {
           const bool alignNow=pending_.op==Op::SharedSetup && alignAfterSetup_ && p.accepted && runtimeShared_ && remoteRuntimeShared_;
           if (pending_.op==Op::SharedSetup) {
             alignAfterSetup_=false;runtimeFault_=!p.accepted || remoteRuntimeShared_!=runtimeShared_;
+            if(trackSyncNeeded_) {
+              const bool confirmed=!runtimeFault_&&fabsf(local_.trackLength()-trackLengthM_[1])<.001f;
+              if(confirmed) {
+                trackSyncNeeded_=false;trackSyncAttempted_=false;
+                runtimeFault_=trackSyncHadFault_;trackSyncHadFault_=false;
+                notifyClient("Довжина троса підтверджена K1/K2.");
+              } else {
+                runtimeFault_=true;
+                notifyClient("K2 не підтвердила довжину. Перевірте межі та повторіть застосування.");
+              }
+            }
           }
           if(pending_.op==Op::Reset && pending_.value==2 && p.accepted) {
             if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
@@ -1442,6 +1457,7 @@ class Firmware {
   const char* sharedBaseBlock(uint32_t now,bool explicitRetry=false) const {
     if constexpr(Role!=1 || MixedGan || SharedCable || !UseIna226) return "PROFILE";
     if(!runtimeShared_ || !remoteRuntimeShared_)return "MODE_MISMATCH";
+    if(trackSyncNeeded_)return "LENGTH_MISMATCH";
     if(runtimeFault_&&!explicitRetry)return "LATCHED";
     if(!networkReady()||!remoteHandshake_||!remoteBoot_)return "RADIO_SESSION";
     if(now-radioAt_>SharedFreshMs)return "RADIO_STALE";
@@ -2142,13 +2158,39 @@ class Firmware {
         mirrorCable_=d["enabled"]|false;
       return;
     }
-    if (!strcmp(type,"shared_mode") || (runtimeShared_ && !strcmp(type,"track_length"))) {
+    if constexpr(Role==1&&!MixedGan&&!SharedCable&&UseIna226) {
+      // Length is a stationary setting. The remote must ACK before paired travel.
+      if(!strcmp(type,"track_length")&&!online) {
+        const float length=d["metres"]|-1.f;
+        const auto own=local_.status(now);
+        if(!isfinite(length)||length<MinTrackLengthM||length>MaxTrackLengthM||
+            pending_.op!=Op::Idle||motionActive(now)||pairCorridorActive()||
+            !local_.pairQuiet(now)||local_.pairServoMoving(now)||own.servo) {
+          notifyClient("Довжина K1: зупиніть каретку та перевірте значення.");return;
+        }
+        Command config;config.metres=length;
+        if(runtimeShared_) {config.op=Op::SharedSetup;config.value=1;config.direction=-1;}
+        else config.op=Op::TrackLength;
+        if(!local_.execute(config,now)) {
+          notifyClient("Довжина K1 відхилена: перевірте поточну мітку та нові межі.");return;
+        }
+        if(!trackSyncNeeded_)trackSyncHadFault_=runtimeFault_;
+        trackSyncNeeded_=true;trackSyncAttempted_=false;linked_=false;mirrorCable_=false;
+        notifyClient("Довжина збережена на K1. K2 отримає її після підключення та зупинки.");
+        return;
+      }
+      if(trackSyncNeeded_&&!strcmp(type,"shared_mode")) {
+        notifyClient("Спочатку підтвердьте довжину троса на K2.");return;
+      }
+    }
+    if (!strcmp(type,"shared_mode") || ((runtimeShared_||trackSyncNeeded_) && !strcmp(type,"track_length"))) {
       const bool enabled=true; // Runtime dual-BK370 remains on the shared cable.
       const float length=d["metres"] | local_.trackLength();
       const bool split=!strcmp(type,"track_length")?splitCable_:(d["split"]|false);
       if (!configureRuntimePair(enabled,length,now,online,!strcmp(type,"shared_mode")&&split&&!splitCable_))
         notifyClient("Спільний трос: зупиніть обидві каретки, перевірте довжину та зв’язок.");
       else {
+        if(trackSyncNeeded_)trackSyncAttempted_=true;
         splitCable_=enabled&&split;mirrorCable_=false;
         notifyClient(enabled ? "Спільний трос: координати збережено. Обидві мітки мають відповідати одному фізичному центру." :
           "Окремий режим: координати збережено.");
@@ -2801,6 +2843,7 @@ class Firmware {
     d["pairPhase"]=unsigned(pairPhase_);
     d["pairTestMaxKmh"]=PairTestMaxMps*3.6f;
     d["sharedMaxKmh"] = SharedMaxKmh;
+    d["trackSyncNeeded"]=trackSyncNeeded_;
     d["notice"] = notice_;
     d["motionOwned"] = lease_.active;
     d["autonomous"] = lease_.active && lease_.autonomous;
@@ -2819,7 +2862,7 @@ class Firmware {
     if (pending_.op == Op::SpeedProfile) ui["pendingSetting"] = "ramp";
     else if (pending_.op == Op::ServoTiming) ui["pendingSetting"] = "timing";
     else if (pending_.op == Op::ServoAngles) ui["pendingSetting"] = "servo_angles";
-    else if (pending_.op == Op::TrackLength) ui["pendingSetting"] = "track";
+    else if (pending_.op == Op::TrackLength || (trackSyncNeeded_&&pending_.op==Op::SharedSetup)) ui["pendingSetting"] = "track";
     else if (pending_.op == Op::CurrentLimit) ui["pendingSetting"] = "current";
     reconcileUi(1, local_.status(now), local_.trackLength());
     if constexpr (Role == 1) {
@@ -2891,6 +2934,7 @@ class Firmware {
   IPAddress homeIp_;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
   uint32_t sharedInitAt_=0;
+  bool trackSyncNeeded_=false,trackSyncAttempted_=false,trackSyncHadFault_=false;
   bool splitCable_=false, mirrorCable_=false;
   bool voltageRecoveryPending_=false,pairStopRecoveryPending_=false;
   int calJogNode_=0,calJogDir_=0;bool calJogSettling_=false;uint32_t calJogAt_=0;
