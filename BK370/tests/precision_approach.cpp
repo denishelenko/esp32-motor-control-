@@ -24,6 +24,19 @@ int main(){
   assert(v>=0.f);
   assert(!P::boundaryBrake(room,v,.015f));
  }
+ // No speed step when the endpoint watchdog enters its braking zone.
+ for(float length:{3.f,10.f,17.f,50.f}) {
+   float previous=P::travelCap(length,length+.15f,.015f);
+   for(int i=1;i<=2000;++i) {
+     const float remaining=length*(1.f-i/2000.f);
+     const float cap=P::travelCap(remaining,remaining+.15f,.015f);
+     assert(cap<=previous+.0001f);
+     assert(previous-cap<.08f);
+     assert(cap<=P::boundarySpeed(remaining+.15f,.015f)+.0001f);
+     assert(!P::boundaryBrake(remaining+.15f,cap,.015f));
+     previous=cap;
+   }
+ }
  assert(P::integralSample(.02f,99)==.02f);
  assert(P::integralSample(.02f,100)==0.f);
  assert(P::overspeed(1.851f/3.6f,.25f));

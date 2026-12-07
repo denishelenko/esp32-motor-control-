@@ -27,6 +27,10 @@ struct PrecisionApproach {
   static float approachSpeed(float remaining) {
     return std::sqrt(MinMovingMps*MinMovingMps+.90f*std::max(0.f,remaining-FinalZoneM));
   }
+  // Continuous envelope; endpoint activation must not change the speed cap.
+  static float travelCap(float remaining,float room,float margin) {
+    return std::min(approachSpeed(std::min(remaining,room)),boundarySpeed(room,margin));
+  }
   static bool boundaryBrake(float room,float speed,float margin) {
     return room<=margin+stoppingDistance(speed);
   }

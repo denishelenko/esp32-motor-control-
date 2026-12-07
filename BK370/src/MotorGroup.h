@@ -924,13 +924,12 @@ class MotorGroup {
       targetMps=std::max(targetMps,std::min({speedCapMps,presetKmh(speed)/3.6f,FinalCreepMps,feasible}));
     }
     // Avoid creeping below a sustainable speed outside the final stop band.
-    if(independentPrecision()&&ordinaryPositionCommand()&&endpoint_.active()) {
+    if(independentPrecision()&&ordinaryPositionCommand()&&positionKnown) {
       if(precisionActive(sign)) {
         targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,positionSettleTolerance()));
       }
-      targetMps=std::min(targetMps,PrecisionApproach::approachSpeed(distanceLeft));
-      // Plan against the same physical boundary envelope as the emergency guard.
-      targetMps=std::min(targetMps,PrecisionApproach::boundarySpeed(boundaryLeft,stopLeadM()));
+      // Apply the same safety envelope from the first drive tick.
+      targetMps=std::min(targetMps,PrecisionApproach::travelCap(remaining,boundaryLeft,stopLeadM()));
     }
     return targetMps;
   }
@@ -1393,6 +1392,11 @@ class MotorGroup {
       const auto zones=pairCorridor_?adaptiveMotionZones(segmentLength_,decelDm/10.f,tuning,request,startV,finishV,stopLeadM()):plan.zones;
       const float cap=pairCorridor_?plannedCruise(request,startV,finishV,zones,tuning,stopLeadM()):plan.peak;
       log("MOVE", "PLAN req=%.1f goal=%.2f start+acc=%.2fm brake=%.2fm",request*3.6f,cap*3.6f,zones.hold+zones.accel,zones.brake);
+      if(independentPrecision()&&!linkedGate_.active()) {
+        const float room=metres>current?high_-rightCentreEstimate():leftCentreEstimate()-low_;
+        log("MOVE","continuous brake cap initial=%.2f km/h; room=%.3f m; estimate=%.2f m/s2",
+            PrecisionApproach::travelCap(segmentLength_,room,stopLeadM())*3.6f,room,PrecisionApproach::BrakeEstimateMps2);
+      }
     }
     return true;
   }
