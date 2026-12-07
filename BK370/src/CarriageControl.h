@@ -44,6 +44,12 @@ class Carriage {
       cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park || cmd.op==Op::WheelTest ||
       (cmd.op==Op::Jog && (motors.mode!=Mode::Jog || motors.traceDirection()!=cmd.direction));
     const bool ok=executeImpl(cmd,now);
+    if(!ok) {
+      const auto s=status(now);
+      log("CMD_REJECT","op=%u mode=%u fault=%u motor=%u power=%u ready=%u center=%u cal=%u servo=%u quiet=%u",
+          unsigned(cmd.op),unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(sharedPower(now).reason),
+          unsigned(s.ready),unsigned(s.centered),unsigned(s.calibrated),unsigned(s.servo),unsigned(motors.pairQuiet(now)));
+    }
     if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
       const float cpm[2]={motors.traceCountsPerM(0),motors.traceCountsPerM(1)};
       const float cpt[2]={motors.traceTicksPerTurn(0),motors.traceTicksPerTurn(1)};
@@ -107,7 +113,7 @@ class Carriage {
             motors.canZero(now),servo.enabled,servo.moving(now));
         return false;
       }
-      return motors.zero(now);
+      return motors.zero(now,cmd.direction);
     }
     if (cmd.op == Op::ClearReference) return motors.clearReference(now);
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
@@ -245,6 +251,9 @@ class Carriage {
     if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
     if (motors.faulted()) servo.off();
     if(!permit||motors.faulted()||!motors.pairCorridor())pairLight_=false;
+    const bool cycle=permit&&!motors.faulted()&&!motors.pairCorridor()&&motors.mode==Mode::Program&&bool(light_&LightServoCycle);
+    if(cycle&&!autoCycleActive_) {autoCycleActive_=servo.cycle(servo.selected,now);}
+    else if(!cycle&&autoCycleActive_) {autoCycleActive_=false;if(permit&&!motors.faulted())servo.close(now);}
     servo.tick(now);
     traceService(now);
     updateLights(now);
@@ -430,6 +439,7 @@ class Carriage {
   uint8_t light_=DefaultLight;
   uint32_t lightAt_=0;
   bool red_=false,green_=false,strobe_=false,pairLight_=false;
+  bool autoCycleActive_=false;
   bool standby_ = false;
 };
 }

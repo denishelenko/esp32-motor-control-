@@ -320,7 +320,8 @@ class Firmware {
           sequence_++;
         }
         if (pending_.op != Op::Idle && pending_.op != Op::Abort && now - pendingAt_ >= 500) {
-          notifyClient("Немає підтвердження від другої каретки");
+          log("CMD_REJECT","K2 ACK_TIMEOUT op=%u seq=%lu radioAge=%lu",unsigned(pending_.op),(unsigned long)sequence_,(unsigned long)(now-radioAt_));
+          notifyClient("K2: немає підтвердження команди (ACK_TIMEOUT)");
           if (pending_.op != Op::LightTest) {
             if (linked_ || sharedInterlockActive()) stopBoth(now, "command acknowledgment timeout");
             linked_ = false;
@@ -1002,9 +1003,10 @@ class Firmware {
             }
           }
           if (!p.accepted) {
+            log("CMD_REJECT","K2 op=%u seq=%lu fault=%u motor=%u power=%u ready=%u center=%u",unsigned(pending_.op),(unsigned long)sequence_,unsigned(remoteState_.fault),unsigned(remoteState_.faultMotor),unsigned(remoteSharedPower_.reason),unsigned(remoteState_.ready),unsigned(remoteState_.centered));
             notifyClient(pending_.op == Op::Zero || pending_.op == Op::ClearReference ?
                 "Каретка 2: мітку не змінено. Зупиніть колеса та перевірте енкодери й етап калібрування." :
-                "Друга каретка відхилила команду");
+                "K2: команда відхилена; причина у журналі CMD_REJECT");
             if ((linked_ || sharedInterlockActive()) && pending_.op != Op::LightTest) {
               stopBoth(now, "remote rejected command");
               linked_ = false;
@@ -1021,7 +1023,7 @@ class Firmware {
             ui_.metricPreset[1] = pending_.speed;
           if (p.accepted && pending_.op == Op::Zero) {
             if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
-            notifyClient(SharedCable ? "Каретка 2: край позначено." : "Каретка 2: центр встановлено, обидва відліки обнулено.");
+            notifyClient(SharedCable ? "Каретка 2: край позначено." : "Каретка 2: мітку встановлено, відліки оновлено.");
           }
           if (p.accepted && pending_.op == Op::ClearReference)
             notifyClient("Каретка 2: мітку скинуто. Встановіть каретку на зовнішню мітку.");
@@ -1995,7 +1997,7 @@ class Firmware {
       return;
     }
     const bool online = networkReady() && remoteHandshake_ && remoteBoot_ && now - radioAt_ < LinkTimeout;
-    if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")||!strcmp(type,"servo_auto_strobe")) {
+    if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")||!strcmp(type,"servo_auto_strobe")||!strcmp(type,"servo_auto_cycle")) {
       if(pairActive(pairPhase_)) {notifyClient("Парний сценарій активний.");return;}
       if constexpr(!MixedGan) handleLight(d,type,selected,online,now);
       return;
@@ -2275,7 +2277,7 @@ class Firmware {
       c.op = Op::TrackLength;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
-    else if (!strcmp(type, "zero")) c.op = Op::Zero;
+    else if (!strcmp(type, "zero")) {c.op=Op::Zero;const int mark=d["mark"]|0;if(mark<-1||mark>1)return;c.direction=int8_t(mark);}
     else if (!strcmp(type, "clear_reference") && sharedInterlockActive() && Role == 1) c.op = Op::ClearReference;
     else if (!strcmp(type, "survey") && SharedCable && Role == 1) c.op = Op::Survey;
     else if (!strcmp(type, "battery_reset")) c.op = Op::Reset;
@@ -2428,7 +2430,7 @@ class Firmware {
     }
     const bool manualJog=!MixedGan && !SharedCable && !strcmp(type,"jog");
     if(manualJog && c.op==Op::Jog)c.value=1;
-    const bool synchronized = c.op == Op::Survey || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
+    const bool synchronized = c.op == Op::Survey || (Role==1&&c.op==Op::ServoTiming) || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
         c.op != Op::Speed &&
         c.op != Op::ServoTiming && c.op != Op::ServoAngles && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
@@ -2511,7 +2513,7 @@ class Firmware {
     if (local && !local_.execute(localCommand, now)) {
       notifyClient(referenceCommand ?
           "Каретка 1: мітку не змінено. Зупиніть колеса та перевірте енкодери й етап калібрування." :
-          "Команду відхилено. Перевірте живлення, калібрування та стан приводів.");
+          "K1: команда відхилена; причина у журналі CMD_REJECT");
       if (synchronized) stopBoth(now, "local rejected command");
       return;
     }
@@ -2529,7 +2531,7 @@ class Firmware {
       if (local) {
         if (c.op == Op::Zero) {
           if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
-          notifyClient(SharedCable ? "Каретка 1: край позначено." : "Каретка 1: центр встановлено, обидва відліки обнулено.");
+          notifyClient(SharedCable ? "Каретка 1: край позначено." : "Каретка 1: мітку встановлено, відліки оновлено.");
         }
         else notifyClient("Каретка 1: мітку скинуто. Встановіть каретку на зовнішню мітку.");
       }
@@ -2552,18 +2554,19 @@ class Firmware {
   void handleLight(const JsonDocument &d,const char* type,int selected,bool online,uint32_t now) {
     const bool mute=!strcmp(type,"light_mute");
     const bool autoStrobe=!strcmp(type,"servo_auto_strobe");
-    if(autoStrobe&&!d["enabled"].is<bool>())return;
+    const bool autoCycle=!strcmp(type,"servo_auto_cycle");
+    if((autoStrobe||autoCycle)&&!d["enabled"].is<bool>())return;
     if(mute&&!d["muted"].is<bool>())return;
     const char* mode=d["mode"]|"";
     const uint8_t value=!strcmp(mode,"red")?LightRed:!strcmp(mode,"green")?LightGreen:!strcmp(mode,"strobe")?LightStrobe:0;
-    if(!mute&&!autoStrobe&&!value)return;
+    if(!mute&&!autoStrobe&&!autoCycle&&!value)return;
     // Auto-strobe preference applies to both nodes, independent of motion sync.
-    const bool both=Role==1&&(autoStrobe||(!mute&&linked_));
+    const bool both=Role==1&&(autoStrobe||autoCycle||(!mute&&linked_));
     const bool own=selected==1||both, remote=Role==1&&(selected==2||both);
     if(remote&&(!online||lightPending_)){notifyClient("K2: очікуйте зв’язку або підтвердження LED");return;}
     auto desired=[&](uint8_t old) {
       if(!validLight(old))old=DefaultLight;
-      if(autoStrobe)return uint8_t(d["enabled"].as<bool>()?old|LightServoAuto:old&~LightServoAuto);
+      if(autoStrobe||autoCycle){const uint8_t bit=autoCycle?LightServoCycle:LightServoAuto;return uint8_t(d["enabled"].as<bool>()?old|bit:old&~bit);}
       return mute?muteLight(old,d["muted"].as<bool>()):selectLight(old,value);
     };
 #if !defined(BK_MIXED_GAN) || BK_ROLE != 2
@@ -2631,6 +2634,7 @@ class Firmware {
     obj["ledEffectiveMode"]=(lighting&LightAuto)?"strobe":ledMode;
     obj["ledMuted"]=bool(lighting&LightMuted);
     obj["servoAutoStrobe"]=bool(lighting&LightServoAuto);
+    obj["servoAutoCycle"]=bool(lighting&LightServoCycle);
     obj["ledSuppressed"]=bool(lighting&LightSuppressed);
     obj["ledPending"]=carriage2&&lightPending_;
     obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";
