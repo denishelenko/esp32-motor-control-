@@ -63,7 +63,7 @@ constexpr const char *StationSsid = MC_HOME_SSID;
 constexpr const char *StationPassword = MC_WIFI_PASSWORD;
 #endif
 static_assert(!MixedGan || !SharedCable, "The GAN requires a separate cable");
-constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 192);
+constexpr uint8_t PairProfile = (HomeWifi ? 1 : 0) | (SharedCable ? 2 : 0) | (MixedGan ? 4 : 0) | rolePairBit() | (MixedGan ? 0 : 224);
 constexpr uint32_t LinkTimeout = 600;
 
 constexpr size_t RadioLogLineSize = EventLineSize - 36;
@@ -1017,8 +1017,10 @@ class Firmware {
             if(runtimeShared_&&runtimeFault_)pairStopRecoveryPending_=true;
             notifyClient("K2: захист перевірено. Координати не обнулено; нова команда потрібна.");
           }
-          if (p.accepted && pending_.op == Op::TrackLength)
-            trackLengthM_[1] = pending_.metres;
+          if (pending_.op == Op::TrackLength) {
+            if(p.accepted) {trackLengthM_[1]=pending_.metres;notifyClient("Довжина троса підтверджена K1/K2.");}
+            else notifyClient("K2 відхилила довжину. Повторіть застосування для обох.");
+          }
           if (p.accepted && pending_.op == Op::Speed && speedPreset(pending_.speed))
             ui_.metricPreset[1] = pending_.speed;
           if (p.accepted && pending_.op == Op::Zero) {
@@ -1953,6 +1955,10 @@ class Firmware {
     ui_.reconcile(index, SharedUiState::StopMm, s.tuning.stopMm/1000.f);
     ui_.reconcile(index, SharedUiState::AccelShare, s.tuning.accelShare);
     ui_.reconcile(index, SharedUiState::BrakeShare, s.tuning.brakeShare);
+    ui_.reconcile(index,SharedUiState::BrakeEstimate,s.tuning.brakeEstimate());
+    ui_.reconcile(index,SharedUiState::ReactionMs,s.tuning.reactionMs());
+    ui_.reconcile(index,SharedUiState::BoundaryFactor,s.tuning.boundaryFactor());
+    ui_.reconcile(index,SharedUiState::ApproachGain,s.tuning.approachGain());
     ui_.reconcile(index, SharedUiState::OpenMs, uint16_t(s.servoOpenTicks) * 100);
     ui_.reconcile(index, SharedUiState::ClosedMs, uint16_t(s.servoClosedTicks) * 100);
     ui_.reconcile(index, SharedUiState::TrackM, track);
@@ -2234,6 +2240,15 @@ class Firmware {
         notifyClient("Профіль: сума зон не більше 90%.");return;
       }
       c.tuning.accelShare=uint8_t(accelShare);c.tuning.brakeShare=uint8_t(brakeShare);
+      const float b=d["brakeEstimate"]|.8f, reaction=d["reactionMs"]|160.f,
+          factor=d["boundaryFactor"]|.8f,gain=d["approachGain"]|.9f;
+      if(!SharedUiState::valid(SharedUiState::BrakeEstimate,b)||!SharedUiState::valid(SharedUiState::ReactionMs,reaction)||
+         !SharedUiState::valid(SharedUiState::BoundaryFactor,factor)||!SharedUiState::valid(SharedUiState::ApproachGain,gain)||
+         !c.tuning.setBrakeModel(b,unsigned(reaction),factor,gain)) {notifyClient("Некоректна модель гальмування.");return;}
+      if(c.tuning.calibratedModelRequired()&&!(d["brakeVerified"]|false)) {
+        log("CMD_REJECT","brake model requires measured verification");
+        notifyClient("Підтвердіть виміряний гальмівний шлях.");return;
+      }
       if (!c.tuning.valid() || c.tuning.finalCm/100.f>=ramp) return;
     }
     else if (!strcmp(type, "current_limit")) {
@@ -2435,10 +2450,22 @@ class Firmware {
     }
     const bool manualJog=!MixedGan && !SharedCable && !strcmp(type,"jog");
     if(manualJog && c.op==Op::Jog)c.value=1;
-    const bool synchronized = c.op == Op::Survey || (Role==1&&c.op==Op::ServoTiming) || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
+    const bool synchronized = c.op == Op::Survey || (Role==1&&(c.op==Op::ServoTiming||(!MixedGan&&c.op==Op::TrackLength))) || (linked_ && !manualJog && !referenceCommand && c.op != Op::LightTest && c.op != Op::SpeedProfile &&
         c.op != Op::Speed &&
         c.op != Op::ServoTiming && c.op != Op::ServoAngles && c.op != Op::TrackLength && c.op != Op::CurrentLimit &&
         (!sharedInterlockActive() || (c.op != Op::Jog && c.op != Op::Zero && c.op != Op::MotorStop && c.op != Op::ClearReference)));
+    if constexpr(Role==1&&!MixedGan) if(c.op==Op::TrackLength) {
+      const auto own=local_.status(now);
+      if(!online||pending_.op!=Op::Idle||motionActive(now)||!local_.pairQuiet(now)||!remotePairQuiet_) {
+        log("CMD_REJECT","track length: both nodes must be online and stopped");
+        notifyClient("Довжина K1/K2: зупиніть обидві каретки та перевірте зв’язок.");return;
+      }
+      const float half=c.metres*.5f;
+      for(const auto& s:{own,remoteState_}) if(s.centered&&
+          (std::min(s.wheelPosition[0],s.wheelPosition[1]) < -half||std::max(s.wheelPosition[0],s.wheelPosition[1])>half)) {
+        notifyClient("Довжина: каретка поза новими межами.");return;
+      }
+    }
     const bool local = selected == 1 || synchronized;
     const bool remote = selected == 2 || synchronized;
     const bool independentProgram=Role==1&&!MixedGan&&!SharedCable&&synchronized&&
@@ -2623,6 +2650,10 @@ class Firmware {
       obj["stopM"] = s.tuning.stopMm/1000.f;
       obj["accelShare"] = s.tuning.accelShare;
       obj["brakeShare"] = s.tuning.brakeShare;
+      obj["brakeEstimate"]=roundf(s.tuning.brakeEstimate()*10)/10;
+      obj["reactionMs"]=s.tuning.reactionMs();
+      obj["boundaryFactor"]=roundf(s.tuning.boundaryFactor()*20)/20;
+      obj["approachGain"]=roundf(s.tuning.approachGain()*10)/10;
       obj["targetKmh"] = s.targetCentiKmh/100.f;
     }
     obj["program"] = s.program;

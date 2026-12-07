@@ -134,6 +134,7 @@ class MotorGroup {
     finishSpeedDkmh = uint8_t(finish);
     decelDm = dm;
     tuning = nextTuning;
+    log("SPEED","model b=%.1f reaction=%u factor=%.2f gain=%.1f",tuning.brakeEstimate(),tuning.reactionMs(),tuning.boundaryFactor(),tuning.approachGain());
     log("SPEED", "start=%.1f km/h finish=%.1f km/h decel=%.1f m", start / 10.0f, finish / 10.0f, dm / 10.0f);
     return true;
   }
@@ -764,7 +765,8 @@ class MotorGroup {
       const bool precision=precisionActive(sign);
       const float toward=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
       const bool linked=linkedFineApproach();
-      const bool boundaryBrake=(precision||linked)&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM());
+      const bool boundaryBrake=linked?PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
+          precision&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning);
       if(boundaryBrake&&finalPhase_==FinalPhase::Drive&&remaining>positionSettleTolerance()) {
         log("ENDPOINT","predictive boundary brake room=%.3f speed=%.2f",boundaryLeft,toward*3.6f);
         failEndpoint(now,0,"target not reached: braking reserve");return;
@@ -929,7 +931,7 @@ class MotorGroup {
         targetMps=std::min(startEnvelope,PrecisionApproach::movingTarget(targetMps,limitMps,distanceLeft,positionSettleTolerance()));
       }
       // Apply the same safety envelope from the first drive tick.
-      targetMps=std::min(targetMps,PrecisionApproach::travelCap(remaining,boundaryLeft,stopLeadM()));
+      targetMps=std::min(targetMps,PrecisionApproach::travelCap(remaining,boundaryLeft,stopLeadM(),tuning));
     }
     return targetMps;
   }
@@ -1395,7 +1397,7 @@ class MotorGroup {
       if(independentPrecision()&&!linkedGate_.active()) {
         const float room=metres>current?high_-rightCentreEstimate():leftCentreEstimate()-low_;
         log("MOVE","continuous brake cap initial=%.2f km/h; room=%.3f m; estimate=%.2f m/s2",
-            PrecisionApproach::travelCap(segmentLength_,room,stopLeadM())*3.6f,room,PrecisionApproach::BrakeEstimateMps2);
+            PrecisionApproach::travelCap(segmentLength_,room,stopLeadM(),tuning)*3.6f,room,tuning.brakeEstimate());
       }
     }
     return true;

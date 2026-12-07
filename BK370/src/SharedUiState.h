@@ -7,8 +7,8 @@
 namespace bk370 {
 // Drafts are shared by browsers but never drive hardware until Apply.
 struct SharedUiState {
-  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartTime, AccelRate, DecelRate, StopMm, AccelShare, BrakeShare, CurrentConfirmMs, FieldCount };
-  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startTime", "accelRate", "decelRate", "stopM", "accelShare", "brakeShare", "confirmMs"};
+  enum Field : uint8_t { Start, Finish, RampCm, OpenMs, ClosedMs, TrackM, CurrentA, HoldM, AccelM, FinalM, StartTime, AccelRate, DecelRate, StopMm, AccelShare, BrakeShare, CurrentConfirmMs, BrakeEstimate, ReactionMs, BoundaryFactor, ApproachGain, FieldCount };
+  static constexpr const char *keys[FieldCount] = {"startKmh", "finishKmh", "decelM", "openMs", "closedMs", "metres", "amps", "holdM", "accelM", "finalM", "startTime", "accelRate", "decelRate", "stopM", "accelShare", "brakeShare", "confirmMs", "brakeEstimate", "reactionMs", "boundaryFactor", "approachGain"};
   struct Draft {
     float values[FieldCount]{};
     uint32_t mask = 0;
@@ -38,6 +38,9 @@ struct SharedUiState {
       case StartTime: return v>=.1f && v<=3 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelRate: case DecelRate: return v>=.5f && v<=10 && std::fabs(v*10-std::round(v*10))<.001f;
       case AccelShare: case BrakeShare: return v>=10 && v<=70 && std::floor(v)==v;
+      case BrakeEstimate: case ApproachGain: return v>=.5f&&v<=2.f&&std::fabs(v*10-std::round(v*10))<.001f;
+      case ReactionMs: return v>=160&&v<=460&&std::fmod(v-160,20)==0;
+      case BoundaryFactor: return v>=.5f&&v<=.95f&&std::fabs(v*20-std::round(v*20))<.001f;
       case StopMm: return v>=.011f && v<=.100f && std::fabs(v*1000-std::round(v*1000))<.001f;
       default: return false;
     }

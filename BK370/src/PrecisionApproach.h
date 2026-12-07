@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "MotionTuning.h"
 
 namespace bk370 {
 struct PrecisionApproach {
@@ -30,6 +31,23 @@ struct PrecisionApproach {
   // Continuous envelope; endpoint activation must not change the speed cap.
   static float travelCap(float remaining,float room,float margin) {
     return std::min(approachSpeed(std::min(remaining,room)),boundarySpeed(room,margin));
+  }
+  // Calibrated model for independent travel only.
+  static float stoppingDistance(float speed,const MotionTuning& t) {
+    const float v=std::max(0.f,speed);
+    return v*t.reactionMs()/1000.f+v*v/(2.f*t.brakeEstimate());
+  }
+  static float boundarySpeed(float room,float margin,const MotionTuning& t) {
+    const float b=t.brakeEstimate(), at=b*t.reactionMs()/1000.f;
+    const float available=std::max(0.f,room-margin-.04f);
+    return t.boundaryFactor()*std::max(0.f,std::sqrt(at*at+2.f*b*available)-at);
+  }
+  static float travelCap(float remaining,float room,float margin,const MotionTuning& t) {
+    const float approach=std::sqrt(MinMovingMps*MinMovingMps+t.approachGain()*std::max(0.f,std::min(remaining,room)-FinalZoneM));
+    return std::min(approach,boundarySpeed(room,margin,t));
+  }
+  static bool boundaryBrake(float room,float speed,float margin,const MotionTuning& t) {
+    return room<=margin+stoppingDistance(speed,t);
   }
   static bool boundaryBrake(float room,float speed,float margin) {
     return room<=margin+stoppingDistance(speed);
