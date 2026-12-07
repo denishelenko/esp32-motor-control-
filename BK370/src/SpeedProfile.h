@@ -77,9 +77,9 @@ inline TravelPlan travelPlan(float length,float brake,float requested,float star
   const float peak=std::min(requested,std::sqrt(2.f*usable*a*b/(a+b)));
   const float end=std::min(std::min(finish,peak),std::sqrt(2.f*b*std::max(0.f,final-stopDistance)));
   const float required=std::max(final,stopDistance)+std::max(0.f,peak*peak-end*end)/(2.f*b);
-  const float brakeZone=std::min(L,std::max(std::max(std::min(brake,L),L*.20f),required));
+  const float brakeZone=std::min(L,std::max(std::max(std::min(brake,L),L*t.brakeShare/100.f),required));
   const float accelZone=std::min(std::max(0.f,L-hold-brakeZone),
-      std::max(t.accelDm/10.f,std::max(0.f,peak*peak-start*start)/(2.f*a)));
+      std::max({t.accelDm/10.f,L*t.accelShare/100.f-hold,std::max(0.f,peak*peak-start*start)/(2.f*a)}));
   return {{hold,accelZone,brakeZone,final},peak};
 }
 // Time-limited startup; distance does not cap cruise speed.
