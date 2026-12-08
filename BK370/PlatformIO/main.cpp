@@ -5,7 +5,12 @@
 #include <Wire.h>
 #endif
 
-#if defined(BK_AS5600_CALIBRATION)
+#if defined(BK_MT6826S_CALIBRATION)
+#include "Mt6826sCalibration.h"
+bk370::Mt6826sCalibration calibration;
+void setup(){calibration.begin();}
+void loop(){calibration.tick();}
+#elif defined(BK_AS5600_CALIBRATION)
 #include "As5600Calibration.h"
 bk370::As5600Calibration calibration;
 void setup(){calibration.begin();}
