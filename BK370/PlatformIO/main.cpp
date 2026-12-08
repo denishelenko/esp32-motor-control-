@@ -5,7 +5,12 @@
 #include <Wire.h>
 #endif
 
-#if defined(BK_MOTOR_CALIBRATION)
+#if defined(BK_AS5600_CALIBRATION)
+#include "As5600Calibration.h"
+bk370::As5600Calibration calibration;
+void setup(){calibration.begin();}
+void loop(){calibration.tick();}
+#elif defined(BK_MOTOR_CALIBRATION)
 #include "../Arduino IDE/BK370_Motor_Calibration/BK370_Motor_Calibration.ino"
 #elif defined(BK_NO_INA226) && BK_ROLE == 1
 #include "../Arduino IDE/BK370_Main_No_INA226/BK370_Main_No_INA226.ino"
