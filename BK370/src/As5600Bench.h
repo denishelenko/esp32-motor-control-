@@ -53,7 +53,7 @@ class As5600Bench {
     for(;;){self->service();vTaskDelay(pdMS_TO_TICKS(5)?pdMS_TO_TICKS(5):1);}
   }
   static bool fresh(const As5600Snapshot& s,uint32_t now) {
-    return s.tracker.valid&&s.ioOk&&uint32_t(now-s.tracker.lastAt)<=As5600Tracker::MaxGapMs;
+    return !s.initializing&&s.configVerified&&s.tracker.valid&&s.ioOk&&uint32_t(now-s.tracker.lastAt)<=As5600Tracker::MaxGapMs;
   }
   void finish(uint32_t now,const char* why,bool completed) {
     motors_.stop(now,why);

@@ -15,3 +15,7 @@ From BK370:
 - Restore normal firmware using existing main_ota or USB profile after calibration. Full ESP32 build and physical sensor validation required.
 
 Additional diagnostics: STATUS (MD/ML/MH), AGC and MAGNITUDE. No OTP writes. Motor testing requires full build and bench validation before use.
+
+## CONF and live register diagnostics
+
+At startup or POST `/encoder/reinit` (idle only), restart Wire1, read CONF 0x07/0x08, clear PM bits 1:0 and WD bit 13 only, and verify readback. Other defined configuration bits are preserved; no OTP/BURN write. `configBefore`, `configAfter`, `configVerified`, `powerMode`, `watchdog`, `initCount`, `configErrors` describe the latest initialization. `rawLive` is the current register even when magnet is absent; `raw` is the last valid tracked angle. Only verified CONF plus valid magnetic flags permit tracking and bench motion. `polls`/`pollAgeMs` distinguish active polling from age of last valid sample. AGC and MAGNITUDE are read using explicit separate register addresses. Reinit is not an electrical power cycle. If CONF is already normal and magnetic flags still fail, this change does not establish a hardware fault; compare with/without magnet and check the module supply.
