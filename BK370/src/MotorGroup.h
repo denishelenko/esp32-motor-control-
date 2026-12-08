@@ -488,23 +488,24 @@ class MotorGroup {
     return !runtimeShared_ && mode == Mode::Idle && permitted_ && ready() && calibrated() &&
         !applied[0] && !applied[1] && wheelsQuiet(now, ReferenceQuietMs);
   }
-  bool startWheelTest(unsigned motor, uint32_t now) {
-    if (motor >= 2 || !refreshEncoders(now) || !wheelTestReady(now)) return false;
+  bool startWheelTest(unsigned motor, uint32_t now, int sign=1, bool returnToOrigin=true) {
+    if (motor >= 2 || (sign!=1&&sign!=-1) || !refreshEncoders(now) || !wheelTestReady(now)) return false;
     const auto turn = int64_t(llround(traceTicksPerTurn(motor)));
     if (turn <= 0) return false;
     if (centered) {
       const bool right = motor == (Motor1OnRight ? 0u : 1u);
-      if (wheelPosition(right) + 1.2f * wheelTurnMetres_[motor] > high_) return false;
+      if (sign>0 ? wheelPosition(right)+1.2f*wheelTurnMetres_[motor]>high_ : wheelPosition(right)-1.2f*wheelTurnMetres_[motor]<low_) return false;
     }
     testMotor_ = motor;
     testOrigin_ = count[motor];
     testLegStart_ = testOrigin_;
-    testGoal_ = testOrigin_ + turn;
+    testGoal_ = testOrigin_ + sign*turn;
+    testReturnToOrigin_=returnToOrigin;
     testReturning_ = testBraked_ = false;
     testCorrections_ = 0;
     testStarted_ = lastUpdate_ = now;
-    testSign_ = 1;
-    direction_ = Direction::Right;
+    testSign_ = int8_t(sign);
+    direction_ = sign>0?Direction::Right:Direction::Left;
     integral_[motor] = 0;
     wheelBalance_.reset();
     mode = Mode::WheelTest;
@@ -845,6 +846,7 @@ class MotorGroup {
     const int64_t error = testGoal_ - count[i];
     if (testBraked_) {
       if (now - testBrakeAt_ < BrakeQuietMs || !wheelsQuiet(now, BrakeQuietMs)) return;
+      if(!testReturnToOrigin_) {stop(now,"single wheel turn settled");return;}
       if (testReturning_ && !error) { stop(now, "wheel returned to starting count"); return; }
       if (testReturning_ && testCorrections_++ >= 3) { stop(now, "wheel did not reach starting count"); return; }
       testReturning_ = true;
@@ -1485,7 +1487,7 @@ class MotorGroup {
   }
   uint8_t testMotor_ = 0, testCorrections_ = 0;
   int8_t testSign_ = 1;
-  bool testReturning_ = false, testBraked_ = false;
+  bool testReturning_ = false, testBraked_ = false, testReturnToOrigin_=true;
   int64_t testOrigin_ = 0, testGoal_ = 0, testLegStart_ = 0;
   uint32_t testStarted_ = 0, testBrakeAt_ = 0;
   uint8_t parkCorrections_ = 0;
