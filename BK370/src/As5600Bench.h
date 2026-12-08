@@ -33,7 +33,7 @@ class As5600Bench {
     uint32_t token=0;
     const uint32_t now=millis();
     portENTER_CRITICAL(&lock_);
-    if(published_.ready&&!busy_.load()&&!stopRequested_.load()) {
+    if(published_.ready&&!busy_.load()&&!stopRequested_.load()&&int32_t(now-stopAt_.load())>=500) {
       if(++nextRun_==0)++nextRun_;
       token=nextRun_;runId_.store(token);heartbeatAt_.store(now);
       requestedMotor_=motor;requestedDirection_=direction;pending_=true;
@@ -45,7 +45,7 @@ class As5600Bench {
   void heartbeat(uint32_t token) {
     if(token&&busy_.load()&&runId_.load()==token)heartbeatAt_.store(millis());
   }
-  void stop(){stopRequested_.store(true);}
+  void stop(){stopAt_.store(millis());stopRequested_.store(true);}
  private:
   static constexpr uint32_t DeadlineMs=8000,HeartbeatMs=800;
   static void task(void* arg) {
@@ -76,7 +76,7 @@ class As5600Bench {
       if(stopped||stopRequested_.load())finish(now,"STOP",false);
       else if(!power)finish(now,"Захист INA226 / живлення",false);
       else if(!valid||sensor.tracker.epoch!=epoch_)finish(now,"Втрачено дані AS5600",false);
-      else if(now-heartbeatAt_.load()>=HeartbeatMs)finish(now,"Втрачено зв’язок зі сторінкою",false);
+      else if(int32_t(now-heartbeatAt_.load())>=int32_t(HeartbeatMs))finish(now,"Втрачено зв’язок зі сторінкою",false);
       else if(now-startedAt_>=DeadlineMs)finish(now,"Перевищено час тесту",false);
       else if(fabsf(motors_.wheelMps(result_.motor-1))*3.6f>1.5f)finish(now,"Перевищено швидкість",false);
     }
@@ -92,7 +92,7 @@ class As5600Bench {
     if(pending) {
       result_.run=token;result_.motor=motor+1;result_.direction=direction;
       result_.motorTicks=result_.asTicks=0;result_.measurementValid=false;
-      if(stopped||stopRequested_.load()||!power||!valid||now-heartbeatAt_.load()>=HeartbeatMs||
+      if(stopped||stopRequested_.load()||!power||!valid||int32_t(now-heartbeatAt_.load())>=int32_t(HeartbeatMs)||
          !motors_.startWheelTest(motor,now,direction,false)) {
         finish(now,"Старт відхилено: перевірте магніт, INA226, енкодери та нерухомість коліс",false);
       } else {
@@ -119,7 +119,7 @@ class As5600Bench {
   Result result_,published_;
   portMUX_TYPE lock_=portMUX_INITIALIZER_UNLOCKED;
   std::atomic<bool> busy_{false},stopRequested_{false};
-  std::atomic<uint32_t> heartbeatAt_{0},runId_{0};
+  std::atomic<uint32_t> heartbeatAt_{0},runId_{0},stopAt_{0};
   uint32_t nextRun_=0,startedAt_=0,finishedAt_=0,epoch_=0;
   bool taskReady_=false,limitSet_=false,pending_=false;
   unsigned requestedMotor_=0;int requestedDirection_=0;

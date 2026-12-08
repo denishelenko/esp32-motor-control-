@@ -12,7 +12,7 @@ constexpr char As5600Page[] PROGMEM=R"HTML(
 <section><h2 style="margin-top:0;font-size:1.1rem">Один оберт двигуном</h2><p>Лише на закріпленій каретці, з піднятими колесами. Підключіть INA226 та штатні енкодери. Виберіть колесо з магнітом.</p><label><span>Мотор</span><select id="motor" style="font:inherit;padding:10px;background:#171d19;color:inherit"><option value="1">M1</option><option value="2">M2</option></select></label><label><span>Каретка закріплена, колеса вільні</span><input id="benchAck" type="checkbox"></label><div class="grid"><button id="turnLeft" disabled>← 1 оберт</button><button id="turnRight" disabled>1 оберт →</button></div><button id="benchStop" disabled>STOP</button><p id="benchMessage">Очікуємо дані…</p><p id="benchResult"></p><small>Оберти за штатним енкодером; AS5600 вимірює фактичний результат. Ліміт 35% PWM, 3 А сумарно (500 мс), 8 с. Не повертається автоматично.</small></section><section><label>Діаметр колеса, мм <input id="diameter" type="number" min="1" max="1000" step=".1" value="70"></label><label>Фактичні ручні оберти <input id="manualTurns" type="number" min=".01" max="1000" step=".01" value="1"></label><div class="grid"><div class="metric"><span>Оцінка шляху, мм (1:1)</span><strong id="distance">—</strong></div><div class="metric"><span>Виміряно тіків / оберт</span><strong id="perTurn">—</strong></div></div><p id="diag"></p></section><footer>Для ручного тесту від'єднайте силове живлення моторів. Для моторного — закріпіть каретку та підійміть колеса. Рахунок багатьох обертів потребує менше половини оберту між сусідніми вимірами.</footer></main>
 <script>
 const $=id=>document.getElementById(id);
-let last=null,origin=null,points=[],lastReceived=0,ownedRun=0,commandBusy=false;
+let last=null,origin=null,points=[],lastReceived=0,ownedRun=0,commandBusy=false,commandSerial=0;
 const fields=['raw','ticks','turns','delta','m1','m2','distance','perTurn','angle'];
 function clearOrigin(){origin=null;points=[];}
 function draw(){
@@ -28,7 +28,7 @@ function display(s,append=false){
  last=s;const valid=s.valid&&s.ageMs<=50;
  if(origin&&(origin.boot!==s.boot||origin.epoch!==s.epoch||!valid))clearOrigin();
  $('status').className=valid?'ok':'warn';
- $('status').textContent=!s.busReady?'Шина не запустилась':!s.ioOk?'AS5600 не відповідає':!s.magnet?'Магніт не виявлено':s.weak?'Магніт слабкий':s.strong?'Магніт надто сильний':!valid?'Дані застаріли':'Магніт і I²C — OK';
+ $('status').textContent=!s.busReady?'Шина не запустилась':!s.ioOk?'AS5600 не відповідає':s.weak?'Магніт слабкий / надто далеко':s.strong?'Магніт надто сильний':!s.magnet?'Магніт не виявлено':!valid?'Дані застаріли':'Магніт і I²C — OK';
  $('zero').disabled=!valid||!!s.bench?.active;
  const angle=s.raw*360/4096;
  $('raw').textContent=valid?s.raw:'—';
@@ -61,19 +61,19 @@ function renderBench(s){
 }
 async function turn(direction){
  if(commandBusy||!last?.bench?.ready||!$('benchAck').checked||document.hidden)return;
- commandBusy=true;renderBench(last);
+ commandBusy=true;const serial=++commandSerial;renderBench(last);
  try{
   const response=await fetch('/encoder/turn',{method:'POST',body:new URLSearchParams({motor:$('motor').value,direction:String(direction),bench:'1'})});
   if(!response.ok)throw Error('rejected');
-  ownedRun=Number(await response.text());
+  const token=Number(await response.text());if(serial!==commandSerial||document.hidden){stopBench();return;}ownedRun=token;
  }catch(e){ownedRun=0;$('benchMessage').textContent='Старт не підтверджено';}
  finally{commandBusy=false;}
 }
-function stopBench(){ownedRun=0;fetch('/encoder/stop',{method:'POST',keepalive:true}).catch(()=>{});}
+function stopBench(){++commandSerial;ownedRun=0;fetch('/encoder/stop',{method:'POST',keepalive:true}).catch(()=>{});}
 $('turnLeft').onclick=()=>turn(-1);$('turnRight').onclick=()=>turn(1);
 $('benchStop').onclick=stopBench;$('benchAck').onchange=()=>{if(last)renderBench(last)};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&ownedRun)stopBench()});
-window.addEventListener('pagehide',()=>{if(ownedRun)stopBench()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(ownedRun||commandBusy))stopBench()});
+window.addEventListener('pagehide',()=>{if(ownedRun||commandBusy)stopBench()});
 async function poll(){
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),1500);
  try{const r=await fetch('/encoder/status',{cache:'no-store',signal:ac.signal});if(!r.ok)throw Error('HTTP');const s=await r.json();lastReceived=performance.now();display(s,true);if(ownedRun){if(s.bench?.active){await fetch('/encoder/heartbeat',{method:'POST',body:new URLSearchParams({run:String(ownedRun)}),signal:ac.signal})}else if(s.bench?.run===ownedRun)ownedRun=0;}}
