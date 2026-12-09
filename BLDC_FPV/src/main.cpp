@@ -2,7 +2,17 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Wire.h>
+#include <ArduinoOTA.h>
+#include <ESPmDNS.h>
 #include "web_ui.h"
+#if __has_include("../secrets.local.h")
+#include "../secrets.local.h"
+#elif __has_include("../../secrets.local.h")
+#include "../../secrets.local.h"
+#endif
+#ifndef MC_OTA_PASSWORD
+#define MC_OTA_PASSWORD ""
+#endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
 static const int MOTOR_PINS[] = {4,5,6,7};
@@ -12,6 +22,8 @@ static const int MOTOR_PINS[] = {25,26,27,14};
 static const int CUR_PIN=34, VB_PIN=35, SDA_PIN=21, SCL_PIN=22;
 #endif
 static const char* AP_NAME="ESC-Bench";
+static const char* HOST_NAME="motor-fpv";
+static bool otaEnabled=false, otaActive=false;
 static const char* AP_PASSWORD="escbench2026";
 static const uint32_t LEASE_MS=1200, ARM_MS=2500;
 static const uint16_t CAP=800;
@@ -211,7 +223,7 @@ static bool token(String& s){
 static void arm(){
   String s;if(!token(s)){reply(400,"Invalid client");return;}
   bool ok=false;portENTER_CRITICAL(&mux);
-  if(!armed&&hwReady&&!saturated&&(mode!=2||isfinite(amps))){
+  if(!otaActive&&!armed&&hwReady&&!saturated&&(mode!=2||isfinite(amps))){
     stopLocked("ARMING");strlcpy(owner,s.c_str(),sizeof(owner));
     armed=true;armedAt=lastBeat=millis();ok=true;
   }
@@ -273,6 +285,42 @@ static void config(){
   mode=(int)md;scale=sc;offset=of;ratio=ra;shunt=sh;
   volts=amps=watts=NAN;saturated=false;resetStats();reply(200,"OK");
 }
+static bool validOtaPassword(const char* p){
+  size_t n=strlen(p);
+  if(n<12||n>64)return false;
+  for(size_t i=0;i<n;i++){
+    char c=p[i];
+    if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+         (c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'))return false;
+  }
+  return true;
+}
+static void setupOTA(){
+  otaEnabled=validOtaPassword(MC_OTA_PASSWORD);
+  if(!otaEnabled){
+    if(MDNS.begin(HOST_NAME))MDNS.addService("http","tcp",80);
+    Serial.println("OTA disabled: set MC_OTA_PASSWORD and upload by UART");
+    return;
+  }
+  ArduinoOTA.setHostname(HOST_NAME);
+  ArduinoOTA.setPort(3232);
+  ArduinoOTA.setPassword(MC_OTA_PASSWORD);
+  ArduinoOTA.onStart([](){
+    otaActive=true;
+    stop("OTA_UPDATE");
+    // Give the independent motor task time to send zero frames.
+    delay(500);
+    Serial.println("OTA start");
+  });
+  ArduinoOTA.onEnd([](){Serial.println("OTA complete; rebooting");});
+  ArduinoOTA.onError([](ota_error_t error){
+    if(otaActive){stop("OTA_ERROR");otaActive=false;}
+    Serial.printf("OTA error: %u\n",(unsigned)error);
+  });
+  ArduinoOTA.begin();
+  MDNS.addService("http","tcp",80);
+  Serial.println("OTA: motor-fpv.local:3232");
+}
 void setup(){
   Serial.begin(115200);
   analogSetPinAttenuation(CUR_PIN,ADC_11db);analogSetPinAttenuation(VB_PIN,ADC_11db);
@@ -286,6 +334,7 @@ void setup(){
   }
   if(xTaskCreatePinnedToCore(motorTask,"dshot",4096,nullptr,3,nullptr,1)!=pdPASS)hwReady=false;
   WiFi.mode(WIFI_AP);WiFi.softAP(AP_NAME,AP_PASSWORD);
+  setupOTA();
   server.on("/",HTTP_GET,[]{
     server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",WEB_UI);
   });
@@ -301,6 +350,9 @@ void setup(){
 }
 void loop(){
   server.handleClient();sample();
+  bool canUpdate;
+  portENTER_CRITICAL(&mux);canUpdate=!armed;portEXIT_CRITICAL(&mux);
+  if(otaEnabled&&canUpdate)ArduinoOTA.handle();
   while(Serial.available()){if(Serial.read()=='s')stop("SERIAL_STOP");}
   delay(1);
 }
