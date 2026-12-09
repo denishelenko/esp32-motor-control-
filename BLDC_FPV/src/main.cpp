@@ -13,6 +13,12 @@
 #ifndef MC_OTA_PASSWORD
 #define MC_OTA_PASSWORD ""
 #endif
+#ifndef MC_HOME_SSID
+#define MC_HOME_SSID ""
+#endif
+#ifndef MC_WIFI_PASSWORD
+#define MC_WIFI_PASSWORD ""
+#endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
 static const int MOTOR_PINS[] = {4,5,6,7};
@@ -285,6 +291,39 @@ static void config(){
   mode=(int)md;scale=sc;offset=of;ratio=ra;shunt=sh;
   volts=amps=watts=NAN;saturated=false;resetStats();reply(200,"OK");
 }
+static bool staConnected=false;
+static void setupNetwork(){
+  WiFi.setHostname(HOST_NAME);
+  if(strlen(MC_HOME_SSID)){
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(MC_HOME_SSID,MC_WIFI_PASSWORD);
+    Serial.println("Connecting to home Wi-Fi...");
+    const uint32_t start=millis();
+    while(WiFi.status()!=WL_CONNECTED && millis()-start<15000)delay(100);
+    staConnected=WiFi.status()==WL_CONNECTED;
+    if(staConnected){
+      Serial.printf("Home Wi-Fi IP: %s\n",WiFi.localIP().toString().c_str());
+      return;
+    }
+  }
+  WiFi.mode(strlen(MC_HOME_SSID)?WIFI_AP_STA:WIFI_AP);
+  if(WiFi.softAP(AP_NAME,AP_PASSWORD))
+    Serial.printf("Fallback AP: %s (%s)\n",AP_NAME,WiFi.softAPIP().toString().c_str());
+  else Serial.println("Fallback AP failed");
+}
+static void checkNetwork(){
+  if(!strlen(MC_HOME_SSID))return;
+  bool connected=WiFi.status()==WL_CONNECTED;
+  if(connected!=staConnected){
+    staConnected=connected;
+    if(connected)Serial.printf("Home Wi-Fi IP: %s\n",WiFi.localIP().toString().c_str());
+    else{
+      stop("WIFI_LOST");
+      Serial.println("Home Wi-Fi disconnected");
+    }
+  }
+}
 static bool validOtaPassword(const char* p){
   size_t n=strlen(p);
   if(n<12||n>64)return false;
@@ -333,7 +372,7 @@ void setup(){
     if(!rmtOK[i])hwReady=false;
   }
   if(xTaskCreatePinnedToCore(motorTask,"dshot",4096,nullptr,3,nullptr,1)!=pdPASS)hwReady=false;
-  WiFi.mode(WIFI_AP);WiFi.softAP(AP_NAME,AP_PASSWORD);
+  setupNetwork();
   setupOTA();
   server.on("/",HTTP_GET,[]{
     server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html; charset=utf-8",WEB_UI);
@@ -346,10 +385,10 @@ void setup(){
   server.on("/api/stop",HTTP_POST,[]{stop("STOP");reply(200,"OK");});
   server.on("/api/config",HTTP_POST,config);
   server.on("/api/reset",HTTP_POST,[]{resetStats();reply(200,"OK");});
-  server.begin();Serial.printf("ESC Bench: %s\n",WiFi.softAPIP().toString().c_str());
+  server.begin();Serial.println("Web: http://motor-fpv.local");
 }
 void loop(){
-  server.handleClient();sample();
+  checkNetwork();server.handleClient();sample();
   bool canUpdate;
   portENTER_CRITICAL(&mux);canUpdate=!armed;portEXIT_CRITICAL(&mux);
   if(otaEnabled&&canUpdate)ArduinoOTA.handle();
