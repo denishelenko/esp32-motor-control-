@@ -42,13 +42,16 @@ static const uint8_t DIRECTION_FRAMES=10;
 // Phase: 0 idle, 1 zero wait, 2 command, 3 settle.
 static uint8_t phase[4]={}, requestedDir[4]={}, sentDir[4]={}, repeats[4]={};
 static bool zeroSeen[4]={};
-static uint32_t phaseAt[4]={}, revision=0;
+static uint32_t phaseAt[4]={}, revision[4]={};
 static bool armed=false, hwReady=false;
-static uint32_t lastBeat=0, armedAt=0, txFail=0;
+static uint32_t lastBeat=0, armedAt=0, txFail=0, txBusy=0;
+static uint32_t txFailMotor[4]={};
+static const uint32_t RMT_STALL_MS=20;
 static char owner[65]={};
 static const char* reason="BOOT";
 static rmt_data_t symbols[4][16];
-static bool rmtOK[4]={}, pending[4]={};
+static bool rmtOK[4]={}, pending[4]={}, stallReported[4]={};
+static uint32_t pendingAt[4]={};
 
 // Sensor settings belong to the HTTP task.
 static int mode=0;
@@ -69,8 +72,8 @@ static bool initINA(){
 }
 static void stopLocked(const char* why){
   armed=false; owner[0]=0; reason=why;
-  revision++;
   for(int i=0;i<4;i++){
+    revision[i]++;
     target[i]=actual[i]=0;
     if(phase[i])sentDir[i]=0;
     phase[i]=requestedDir[i]=repeats[i]=0;zeroSeen[i]=false;
@@ -83,8 +86,19 @@ static uint16_t frame(uint16_t val){
   uint16_t p=(val<<1)|((val>0&&val<48)?1:0);
   return (p<<4)|((p^(p>>4)^(p>>8))&15);
 }
-static bool sendFrame(int m,uint16_t val){
-  if(pending[m]&&!rmtTransmitCompleted(MOTOR_PINS[m]))return false;
+enum class TxResult { Sent, Busy, Error, Stalled };
+static TxResult sendFrame(int m,uint16_t val){
+  if(pending[m]){
+    if(!rmtTransmitCompleted(MOTOR_PINS[m])){
+      if(millis()-pendingAt[m]>=RMT_STALL_MS&&!stallReported[m]){
+        stallReported[m]=true;
+        return TxResult::Stalled;
+      }
+      return TxResult::Busy;
+    }
+    pending[m]=false;
+    stallReported[m]=false;
+  }
   uint16_t f=frame(val);
   const uint16_t bit=RMT_HZ/300000;
   for(int i=0;i<16;i++){
@@ -93,13 +107,14 @@ static bool sendFrame(int m,uint16_t val){
     symbols[m][i].level1=0; symbols[m][i].duration1=bit-hi;
   }
   pending[m]=rmtWriteAsync(MOTOR_PINS[m],symbols[m],16);
-  return pending[m];
+  if(!pending[m])return TxResult::Error;
+  pendingAt[m]=millis();
+  return TxResult::Sent;
 }
 static void motorTask(void*){
-  uint32_t prev=micros(); float ramp[4]={}; unsigned badBatches=0;
+  uint32_t prev=micros(); float ramp[4]={}; unsigned badFrames[4]={};
   for(;;){
     uint32_t now=micros(); float dt=min((now-prev)/1e6f,.02f); prev=now;
-    unsigned failures=0;
     for(int i=0;i<4;i++){
       if(!rmtOK[i])continue;
       uint16_t v=0;uint8_t p;uint32_t rev;
@@ -123,15 +138,17 @@ static void motorTask(void*){
           v=(uint16_t)ramp[i];
         }else ramp[i]=0;
       }else ramp[i]=0;
-      p=phase[i];rev=revision;
+      p=phase[i];rev=revision[i];
       portEXIT_CRITICAL(&mux);
       // Recheck state before queueing.
       portENTER_CRITICAL(&mux);
-      if(!armed||revision!=rev||phase[i]!=p){v=0;p=255;}
+      if(!armed||revision[i]!=rev||phase[i]!=p){v=0;p=255;}
       portEXIT_CRITICAL(&mux);
-      if(sendFrame(i,v)){
+      const TxResult result=sendFrame(i,v);
+      if(result==TxResult::Sent){
+        badFrames[i]=0;
         portENTER_CRITICAL(&mux);
-        if(armed&&revision==rev&&phase[i]==p){
+        if(armed&&revision[i]==rev&&phase[i]==p){
           actual[i]=v>=48?v:0;
           if(p==1 && v==0 && !zeroSeen[i]){
             zeroSeen[i]=true;phaseAt[i]=millis();
@@ -141,13 +158,21 @@ static void motorTask(void*){
           }
         }
         portEXIT_CRITICAL(&mux);
-      }else failures++;
+      }else{
+        portENTER_CRITICAL(&mux);
+        if(result==TxResult::Busy){
+          txBusy++;
+          // A pending frame is not an error, but a stalled channel cannot arm.
+          if(stallReported[i]&&armed)stopLocked("RMT_TX_STALL");
+        }else{
+          txFail++;txFailMotor[i]++;
+          if(badFrames[i]<5)badFrames[i]++;
+          if(armed&&(result==TxResult::Stalled||badFrames[i]>=5))
+            stopLocked(result==TxResult::Stalled?"RMT_TX_STALL":"RMT_TX_ERROR");
+        }
+        portEXIT_CRITICAL(&mux);
+      }
     }
-    portENTER_CRITICAL(&mux);
-    txFail+=failures;
-    badBatches=failures?badBatches+1:0;
-    if(badBatches>=5 && armed)stopLocked("RMT_TX_ERROR");
-    portEXIT_CRITICAL(&mux);
     vTaskDelay(pdMS_TO_TICKS(1)>0?pdMS_TO_TICKS(1):1);
   }
 }
@@ -201,12 +226,16 @@ static bool argNum(const char* key,float& value){
 }
 static void reply(int status,const char* msg){server.send(status,"text/plain",msg);}
 static void state(){
-  uint16_t t[4],a[4];uint8_t d[4],p[4];bool en,ready;uint32_t fails,age;const char* why;
+  uint16_t t[4],a[4];uint8_t d[4],p[4];bool en,ready;uint32_t fails,busies,perMotor[4],age;bool owns;const char* why;
+  const String id=server.arg("id");
   portENTER_CRITICAL(&mux);
-  en=armed;ready=hwReady;fails=txFail;age=millis()-armedAt;why=reason;
-  for(int i=0;i<4;i++){t[i]=target[i];a[i]=actual[i];d[i]=sentDir[i];p[i]=phase[i];}
+  en=armed;ready=hwReady;fails=txFail;busies=txBusy;age=millis()-armedAt;why=reason;
+  owns=en&&id.length()>=16&&id.equals(owner);
+  if(owns)lastBeat=millis();
+  for(int i=0;i<4;i++){t[i]=target[i];a[i]=actual[i];d[i]=sentDir[i];p[i]=phase[i];perMotor[i]=txFailMotor[i];}
   portEXIT_CRITICAL(&mux);
   String j="{\"armed\":";j+=en?"true":"false";
+  j+=",\"mine\":";j+=owns?"true":"false";
   j+=",\"ready\":";j+=(en&&age>=ARM_MS&&ready)?"true":"false";
   j+=",\"hardware\":";j+=ready?"true":"false";
   j+=",\"reason\":\"";j+=why;j+="\",\"target\":[";
@@ -220,7 +249,9 @@ static void state(){
   j+=",\"peak\":";j+=num(peak);j+=",\"avg\":";j+=num(samples?sum/samples:NAN);
   j+=",\"wh\":";j+=num(energy,5);j+=",\"mode\":";j+=mode;
   j+=",\"saturated\":";j+=saturated?"true":"false";
-  j+=",\"txFail\":";j+=fails;j+=",\"ms\":";j+=sampleAt;j+="}";
+  j+=",\"txFail\":";j+=fails;j+=",\"txBusy\":";j+=busies;j+=",\"txFailMotor\":[";
+  for(int i=0;i<4;i++){if(i)j+=",";j+=perMotor[i];}
+  j+="],\"ms\":";j+=sampleAt;j+="}";
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",j);
 }
 static bool token(String& s){
@@ -252,10 +283,9 @@ static void throttle(){
   if(ok && v>0)for(int i=0;i<4;i++)if((m==0||m==i+1)&&phase[i])ok=false;
   if(ok){
     for(int i=0;i<4;i++)if(m==0||m==i+1){
-      target[i]=(uint16_t)v;
+      target[i]=(uint16_t)v;revision[i]++;
       if(!v && phase[i]){phase[i]=0;sentDir[i]=0;zeroSeen[i]=false;}
     }
-    revision++;
     lastBeat=millis();
   }
   portEXIT_CRITICAL(&mux);reply(ok?200:409,ok?"OK":"Not armed / owner");
@@ -270,7 +300,7 @@ static void direction(){
   bool ok;portENTER_CRITICAL(&mux);
   ok=armed&&s.equals(owner)&&millis()-armedAt>=ARM_MS&&!phase[i];
   if(ok){
-    revision++;target[i]=0;requestedDir[i]=(uint8_t)d;
+    revision[i]++;target[i]=0;requestedDir[i]=(uint8_t)d;
     phase[i]=1;zeroSeen[i]=false;repeats[i]=0;sentDir[i]=0;
     lastBeat=millis();
   }
