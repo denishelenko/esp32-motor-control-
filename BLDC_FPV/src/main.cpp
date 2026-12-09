@@ -37,7 +37,7 @@ static const char* HOST_NAME="motor-fpv";
 static bool otaEnabled=false, otaActive=false;
 static const char* AP_PASSWORD="escbench2026";
 static const uint32_t LEASE_MS=1200, ARM_MS=2500;
-static const uint16_t CAP=800;
+static const uint16_t CAP=2047;
 static const uint32_t RMT_HZ=40000000;
 static WebServer server(80);
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
