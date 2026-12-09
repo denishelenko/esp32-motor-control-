@@ -11,7 +11,7 @@ parser.add_argument("--output", default="esc-bench.csv")
 args = parser.parse_args()
 with open(args.output, "w", newline="", encoding="utf-8") as file:
     writer = csv.writer(file)
-    writer.writerow(["ms", "V", "A", "W", "M1", "M2", "M3", "M4"])
+    writer.writerow(["ms", "V", "A", "W", "M3_RIGHT", "M4_LEFT"])
     last_ms = None
     try:
         while True:
@@ -21,7 +21,7 @@ with open(args.output, "w", newline="", encoding="utf-8") as file:
                 if state["ms"] != last_ms:
                     last_ms = state["ms"]
                     writer.writerow([state["ms"], state["v"], state["a"],
-                                     state["w"], *state["actual"]])
+                                     state["w"], *state["actual"][2:4]])
                     file.flush()
                     print(state["ms"], state["v"], state["a"], state["w"])
             except (OSError, ValueError, KeyError) as error:

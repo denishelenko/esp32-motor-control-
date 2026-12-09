@@ -27,6 +27,11 @@ static const int CUR_PIN=1, VB_PIN=2, SDA_PIN=8, SCL_PIN=9;
 static const int MOTOR_PINS[] = {25,26,27,14};
 static const int CUR_PIN=34, VB_PIN=35, SDA_PIN=21, SCL_PIN=22;
 #endif
+static const int RIGHT=2, LEFT=3;
+static const uint32_t JOG_LEASE_MS=600;
+static int jogDir=0;
+static uint16_t jogValue=0;
+static uint32_t jogBeat=0,jogSeq=0;
 static const char* AP_NAME="ESC-Bench";
 static const char* HOST_NAME="motor-fpv";
 static bool otaEnabled=false, otaActive=false;
@@ -54,7 +59,9 @@ static bool rmtOK[4]={}, pending[4]={}, stallReported[4]={};
 static uint32_t pendingAt[4]={};
 
 // Sensor settings belong to the HTTP task.
-static int mode=0;
+static int mode=2;
+static bool inaReady=false;
+static uint32_t inaAttempt=0;
 static float scale=0, offset=0, ratio=0, shunt=.01f;
 static float volts=NAN, amps=NAN, watts=NAN, peak=NAN, sum=0, energy=0;
 static uint32_t samples=0, sampleAt=0, lastSample=0;
@@ -70,7 +77,16 @@ static bool initINA(){
   Wire.beginTransmission(0x40); Wire.write(0); Wire.write(0x45); Wire.write(0x27);
   return Wire.endTransmission()==0;
 }
+static void stopJogLocked(){
+  jogDir=0;jogValue=0;
+  for(int i=RIGHT;i<=LEFT;i++){
+    revision[i]++;target[i]=actual[i]=0;
+    if(phase[i])sentDir[i]=0;
+    phase[i]=requestedDir[i]=repeats[i]=0;zeroSeen[i]=false;
+  }
+}
 static void stopLocked(const char* why){
+  stopJogLocked();jogSeq=0;
   armed=false; owner[0]=0; reason=why;
   for(int i=0;i<4;i++){
     revision[i]++;
@@ -115,7 +131,15 @@ static void motorTask(void*){
   uint32_t prev=micros(); float ramp[4]={}; unsigned badFrames[4]={};
   for(;;){
     uint32_t now=micros(); float dt=min((now-prev)/1e6f,.02f); prev=now;
-    for(int i=0;i<4;i++){
+    portENTER_CRITICAL(&mux);
+    const uint32_t clock=millis();
+    if(armed&&clock-lastBeat>LEASE_MS)stopLocked("LINK_TIMEOUT");
+    if(armed&&jogDir&&clock-jogBeat>JOG_LEASE_MS)stopJogLocked();
+    if(armed&&jogDir&&!phase[RIGHT]&&!phase[LEFT]){
+      for(int i=RIGHT;i<=LEFT;i++)if(target[i]!=jogValue){target[i]=jogValue;revision[i]++;}
+    }
+    portEXIT_CRITICAL(&mux);
+    for(int i=RIGHT;i<=LEFT;i++){
       if(!rmtOK[i])continue;
       uint16_t v=0;uint8_t p;uint32_t rev;
       portENTER_CRITICAL(&mux);
@@ -197,15 +221,21 @@ static void sample(){
       else saturated=true;
     }
   }else if(mode==2){
-    uint16_t s,b;
-    if(readReg(1,s)&&readReg(2,b)){
-      int16_t signedS=(int16_t)s;volts=b*.00125f;
-      saturated=(signedS>=32760||signedS<=-32760);
-      if(!saturated)amps=signedS*.0000025f/shunt;
+    if(!inaReady&&now-inaAttempt>=1000){inaAttempt=now;inaReady=initINA();}
+    if(inaReady){
+      uint16_t s,b;
+      const bool busOK=readReg(2,b), shuntOK=readReg(1,s);
+      if(busOK)volts=b*.00125f;
+      if(shuntOK){
+        const int16_t signedS=(int16_t)s;
+        saturated=(signedS>=32760||signedS<=-32760);
+        if(!saturated)amps=signedS*.0000025f/shunt;
+      }
+      if(!busOK||!shuntOK){inaReady=false;inaAttempt=now;}
     }
   }
   if(saturated)stop("SENSOR_RANGE");
-  if(mode==2&&!isfinite(amps))stop("INA226_INVALID");
+  if(mode==2&&(!inaReady||!isfinite(amps)||!isfinite(volts))&&!saturated)stop("INA226_INVALID");
   if(isfinite(amps)){
     peak=isfinite(peak)?max(peak,amps):amps;sum+=amps;samples++;
   }
@@ -226,10 +256,11 @@ static bool argNum(const char* key,float& value){
 }
 static void reply(int status,const char* msg){server.send(status,"text/plain",msg);}
 static void state(){
-  uint16_t t[4],a[4];uint8_t d[4],p[4];bool en,ready;uint32_t fails,busies,perMotor[4],age;bool owns;const char* why;
+  uint16_t t[4],a[4];uint8_t d[4],p[4];bool en,ready;uint32_t fails,busies,perMotor[4],age;int moving;bool owns;const char* why;
   const String id=server.arg("id");
   portENTER_CRITICAL(&mux);
   en=armed;ready=hwReady;fails=txFail;busies=txBusy;age=millis()-armedAt;why=reason;
+  moving=jogDir;
   owns=en&&id.length()>=16&&id.equals(owner);
   if(owns)lastBeat=millis();
   for(int i=0;i<4;i++){t[i]=target[i];a[i]=actual[i];d[i]=sentDir[i];p[i]=phase[i];perMotor[i]=txFailMotor[i];}
@@ -248,6 +279,8 @@ static void state(){
   j+="],\"v\":";j+=num(volts);j+=",\"a\":";j+=num(amps);j+=",\"w\":";j+=num(watts);
   j+=",\"peak\":";j+=num(peak);j+=",\"avg\":";j+=num(samples?sum/samples:NAN);
   j+=",\"wh\":";j+=num(energy,5);j+=",\"mode\":";j+=mode;
+  j+=",\"inaReady\":";j+=inaReady?"true":"false";
+  j+=",\"jog\":";j+=moving;
   j+=",\"saturated\":";j+=saturated?"true":"false";
   j+=",\"txFail\":";j+=fails;j+=",\"txBusy\":";j+=busies;j+=",\"txFailMotor\":[";
   for(int i=0;i<4;i++){if(i)j+=",";j+=perMotor[i];}
@@ -260,7 +293,7 @@ static bool token(String& s){
 static void arm(){
   String s;if(!token(s)){reply(400,"Invalid client");return;}
   bool ok=false;portENTER_CRITICAL(&mux);
-  if(!otaActive&&!armed&&hwReady&&!saturated&&(mode!=2||isfinite(amps))){
+  if(!otaActive&&!armed&&hwReady&&!saturated&&(inaReady&&isfinite(amps)&&isfinite(volts))){
     stopLocked("ARMING");strlcpy(owner,s.c_str(),sizeof(owner));
     armed=true;armedAt=lastBeat=millis();ok=true;
   }
@@ -272,54 +305,34 @@ static void heartbeat(){
   if(ok)lastBeat=millis();
   portEXIT_CRITICAL(&mux);reply(ok?200:409,ok?"OK":"Not owner");
 }
-static void throttle(){
-  String s;float m,v;
-  if(!token(s)||!argNum("m",m)||!argNum("v",v)||m<0||m>4||
-     m!=int(m)||v<0||v>CAP||v!=int(v)||(v>0&&v<48)){
-    reply(400,"Invalid throttle");return;
-  }
-  bool ok;portENTER_CRITICAL(&mux);
-  ok=armed&&s.equals(owner)&&millis()-armedAt>=ARM_MS;
-  if(ok && v>0)for(int i=0;i<4;i++)if((m==0||m==i+1)&&phase[i])ok=false;
-  if(ok){
-    for(int i=0;i<4;i++)if(m==0||m==i+1){
-      target[i]=(uint16_t)v;revision[i]++;
-      if(!v && phase[i]){phase[i]=0;sentDir[i]=0;zeroSeen[i]=false;}
+// Direction mapping is a bench assumption; verify unloaded.
+static void jog(){
+  String id;float d,p,s;
+  if(!token(id)||!argNum("d",d)||!argNum("p",p)||!argNum("seq",s)||
+     (d!=-1&&d!=0&&d!=1)||p<0||p>100||p!=int(p)||
+     s<1||s>16000000||s!=int(s)){reply(400,"Invalid jog");return;}
+  bool ok=false;
+  portENTER_CRITICAL(&mux);
+  if(armed&&id.equals(owner)&&(uint32_t)s>jogSeq){
+    jogSeq=(uint32_t)s;
+    if(d==0||p==0){stopJogLocked();ok=true;}
+    else if(millis()-armedAt>=ARM_MS&&(jogDir==0||jogDir==(int)d)){
+      const uint16_t value=48+((CAP-48)*((int)p-1))/99;
+      if(!jogDir){
+        const uint8_t dirs[2]={(uint8_t)(d>0?1:2),(uint8_t)(d>0?2:1)};
+        for(int i=RIGHT;i<=LEFT;i++){
+          target[i]=0;revision[i]++;
+          if(sentDir[i]!=dirs[i-RIGHT]){
+            requestedDir[i]=dirs[i-RIGHT];phase[i]=1;
+            zeroSeen[i]=false;repeats[i]=0;sentDir[i]=0;
+          }
+        }
+      }
+      jogDir=(int)d;jogValue=value;jogBeat=millis();ok=true;
     }
-    lastBeat=millis();
-  }
-  portEXIT_CRITICAL(&mux);reply(ok?200:409,ok?"OK":"Not armed / owner");
-}
-static void direction(){
-  String s;float m,d;
-  if(!token(s)||!argNum("m",m)||!argNum("d",d)||m<1||m>4||
-     m!=int(m)||(d!=1&&d!=2)){
-    reply(400,"Invalid direction");return;
-  }
-  int i=(int)m-1;
-  bool ok;portENTER_CRITICAL(&mux);
-  ok=armed&&s.equals(owner)&&millis()-armedAt>=ARM_MS&&!phase[i];
-  if(ok){
-    revision[i]++;target[i]=0;requestedDir[i]=(uint8_t)d;
-    phase[i]=1;zeroSeen[i]=false;repeats[i]=0;sentDir[i]=0;
-    lastBeat=millis();
   }
   portEXIT_CRITICAL(&mux);
-  reply(ok?200:409,ok?"OK":"Not ready / direction pending");
-}
-static void config(){
-  bool en;portENTER_CRITICAL(&mux);en=armed;portEXIT_CRITICAL(&mux);
-  if(en){reply(409,"Disarm first");return;}
-  float md,sc,of,ra,sh;
-  if(!argNum("mode",md)||md<0||md>2||md!=int(md)||
-     !argNum("scale",sc)||sc<0||sc>10000||!argNum("offset",of)||of<0||of>3000||
-     !argNum("ratio",ra)||ra<0||(ra>0&&ra<1)||ra>50||
-     !argNum("shunt",sh)||sh<.0005||sh>.1){
-    reply(400,"Invalid sensor config");return;
-  }
-  if(md==2&&!initINA()){reply(409,"INA226 not found at 0x40");return;}
-  mode=(int)md;scale=sc;offset=of;ratio=ra;shunt=sh;
-  volts=amps=watts=NAN;saturated=false;resetStats();reply(200,"OK");
+  reply(ok?200:409,ok?"OK":"Release, stop and check before changing direction");
 }
 static bool staConnected=false;
 static void setupNetwork(){
@@ -394,9 +407,12 @@ void setup(){
   Serial.begin(115200);
   analogSetPinAttenuation(CUR_PIN,ADC_11db);analogSetPinAttenuation(VB_PIN,ADC_11db);
   Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(20);
+  inaReady=initINA();inaAttempt=millis();
+  Serial.println(inaReady?"INA226 ready at 0x40":"INA226 not found at 0x40; retrying");
   hwReady=true;
   for(int i=0;i<4;i++){
     pinMode(MOTOR_PINS[i],OUTPUT);digitalWrite(MOTOR_PINS[i],LOW);
+    if(i<RIGHT)continue;
     rmtOK[i]=rmtInit(MOTOR_PINS[i],RMT_TX_MODE,RMT_MEM_NUM_BLOCKS_1,RMT_HZ);
     if(rmtOK[i])rmtOK[i]=rmtSetEOT(MOTOR_PINS[i],LOW);
     if(!rmtOK[i])hwReady=false;
@@ -410,10 +426,8 @@ void setup(){
   server.on("/api/state",HTTP_GET,state);
   server.on("/api/arm",HTTP_POST,arm);
   server.on("/api/heartbeat",HTTP_POST,heartbeat);
-  server.on("/api/throttle",HTTP_POST,throttle);
-  server.on("/api/direction",HTTP_POST,direction);
+  server.on("/api/jog",HTTP_POST,jog);
   server.on("/api/stop",HTTP_POST,[]{stop("STOP");reply(200,"OK");});
-  server.on("/api/config",HTTP_POST,config);
   server.on("/api/reset",HTTP_POST,[]{resetStats();reply(200,"OK");});
   server.begin();Serial.println("Web: http://motor-fpv.local");
 }
