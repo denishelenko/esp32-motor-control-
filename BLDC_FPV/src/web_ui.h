@@ -19,10 +19,12 @@ const client=Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString
 let mine=false,busy=false,active=false,history=[],lastMs=null,latest=null;
 const colors=['#d9ad64','#99c583','#73b6dc','#c394df'];
 for(let i=1;i<=4;i++){
-  $('motors').insertAdjacentHTML('beforeend','<div class="panel motor"><h2>M'+i+'</h2><small>Команда DShot</small><div><strong id="sent'+i+'">0</strong> <small id="target'+i+'">/ 0</small></div><input id="r'+i+'" type="range" min="48" max="800" value="70" disabled><div class="row"><input id="n'+i+'" type="number" min="0" max="800" value="70" disabled><button id="go'+i+'" disabled>Задати</button><button id="zero'+i+'" disabled>0</button></div></div>');
+  $('motors').insertAdjacentHTML('beforeend','<div class="panel motor"><h2>M'+i+'</h2><small>Команда DShot</small><div><strong id="sent'+i+'">0</strong> <small id="target'+i+'">/ 0</small></div><input id="r'+i+'" type="range" min="48" max="800" value="70" disabled><div class="row"><input id="n'+i+'" type="number" min="0" max="800" value="70" disabled><button id="go'+i+'" disabled>Задати</button><button id="zero'+i+'" disabled>0</button></div><div class="row" style="margin-top:10px"><button id="normal'+i+'" disabled>Normal</button><button id="reverse'+i+'" disabled>Reverse</button></div><small id="dir'+i+'">Напрямок: невідомий</small></div>');
   $('r'+i).oninput=e=>$('n'+i).value=e.target.value;
   $('go'+i).onclick=()=>throttle(i,$('n'+i).value);
   $('zero'+i).onclick=()=>throttle(i,0);
+  $('normal'+i).onclick=()=>direction(i,1);
+  $('reverse'+i).onclick=()=>direction(i,2);
 }
 function notice(x){$('notice').textContent=x}
 async function request(path,opts={}){
@@ -35,7 +37,20 @@ async function request(path,opts={}){
 }
 function post(path,data={}){return request(path,{method:'POST',body:new URLSearchParams({id:client,...data})})}
 async function action(fn){try{await fn();notice('')}catch(e){notice(e.message)}}
-function controls(ok){active=ok;for(let i=1;i<=4;i++)for(const p of ['r','n','go','zero'])$(p+i).disabled=!ok;$('applyAll').disabled=!ok}
+function controls(ok){
+  active=ok;
+  for(let i=1;i<=4;i++){
+    const pending=!!latest?.reversePhase?.[i-1];
+    for(const p of ['r','n','go','normal','reverse'])$(p+i).disabled=!ok||pending;
+    $('zero'+i).disabled=!ok;
+  }
+  $('applyAll').disabled=!ok||!!latest?.reversePhase?.some(Boolean);
+}
+async function direction(m,d){
+  if(!mine||!active)return;
+  if(!confirm('Переконайся, що двигун може безпечно зупинитися за 500 мс. Після зміни напрямку тяга залишиться 0.'))return;
+  await action(()=>post('direction',{m,d}));
+}
 async function throttle(m,v){
   if(!mine||!active)return;v=Number(v);
   if(!Number.isInteger(v)||v<0||v>800||(v>0&&v<48)){notice('Дозволено 0 або 48–800');return}
@@ -58,7 +73,10 @@ function display(s){
   latest=s;$('status').textContent=!s.hardware?'RMT ERROR':s.ready?'АКТИВНО':s.armed?'ПІДГОТОВКА…':s.reason;
   $('arm').disabled=s.armed||!s.hardware;$('save').disabled=s.armed;
   if(!s.armed)mine=false;controls(mine&&s.ready);
-  for(let i=1;i<=4;i++){$('sent'+i).textContent=s.actual[i-1];$('target'+i).textContent='/ '+s.target[i-1]}
+  for(let i=1;i<=4;i++){$('sent'+i).textContent=s.actual[i-1];$('target'+i).textContent='/ '+s.target[i-1];
+    const p=s.reversePhase[i-1],d=s.direction[i-1];
+    $('dir'+i).textContent=p?['','STOP / пауза 500 мс','DShot 20/21','Стабілізація'][p]:'Команда напрямку: '+(d===1?'Normal':d===2?'Reverse':'невідома');
+  }
   for(const k of ['v','a','w'])$(k).textContent=fmt(s[k]);
   $('peak').textContent=fmt(s.peak,1)+' / '+fmt(s.avg,1);
   $('wh').textContent='Енергія: '+fmt(s.wh,4)+' Wh';
