@@ -23,8 +23,12 @@ def prepare():
         shutil.copytree(Path(td)/"BK370/src",dest)
         for f in (ROOT/"overrides").glob("*.h"):
             shutil.copy2(f,dest/f.name)
-        shutil.rmtree(ROOT/"boards",ignore_errors=True)
-        shutil.copytree(Path(td)/"BK370/boards",ROOT/"boards")
+        required=("BK370Carriage.h","MainOtaSettings.h","Motion.h","Hardware.h",
+                  "MotorGroup.h","BatteryMonitor.h","CarriageControl.h","WebUi.h",
+                  "BldcConfig.h","DshotPair.h","DshotScale.h","MotionTuning.h")
+        missing=[name for name in required if not (dest/name).is_file()]
+        if missing:
+            raise RuntimeError("Missing BLDC generated headers: "+", ".join(missing))
 if __name__=="__main__":
     prepare()
 else:

@@ -18,4 +18,6 @@ DShot scale: 0 = STOP; 1% = 80; 100% = 1000. A shared PI output is mapped monoto
 
 The DShot panel is the last panel inside Settings. A 0% ceiling inhibits motion; increasing the ceiling does not start motion.
 
-Build dependency discovery: PlatformIO/main.cpp explicitly includes the Arduino ESP32 framework libraries used by the generated headers. `lib_ldf_mode = deep+` enables conditional dependency scanning. Run `pio run -e main_ota -t clean` before rebuilding after this change.
+Build dependency discovery: PlatformIO/main.cpp explicitly includes the Arduino ESP32 framework libraries used by the generated headers. The Arduino ESP32 built-in dependencies are explicit in `lib_deps`, including Networking, WiFi and NetworkClientSecure. `lib_ldf_mode = deep` scans conditional includes without evaluating preprocessor branches. `framework_deps.py` verifies framework headers and exports their include paths to all compilation units, including WebSockets. Run `pio run -e main_ota -t clean` before rebuilding after this change.
+
+Build recovery (PowerShell, in BLDC/): `pio run -e main_ota -t clean`, then `pio run -e main_ota`. If an old dependency cache remains, delete only `.pio/build/main_ota` and `.pio/libdeps/main_ota` before rebuilding. No separate WiFi/TLS packages are required. The source generator checks the required local headers and does not recreate a redundant board directory.
