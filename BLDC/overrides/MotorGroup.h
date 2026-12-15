@@ -76,7 +76,7 @@ class MotorGroup {
     p.requestedKmh=mode==Mode::WheelTest?1.f:presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
     p.saturationRef=wheelBalance_.saturationReference();
     for(unsigned i=0;i<2;++i){p.raw[i]=count[i];p.relative[i]=countFromReference(i);p.speedKmh[i]=wheelMps(i)*3.6f;
-      const float ticks=traceTicksPerTurn(i);p.rpm[i]=NAN;
+      p.rpm[i]=NAN;
       p.effectiveKmh[i]=effectiveTargetKmh_[i];p.trimKmh[i]=wheelBalance_.trim(i)*3.6f;
       p.pi[i]=integral_[i];p.pwm[i]=applied[i];}
     return p;

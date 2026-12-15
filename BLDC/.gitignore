@@ -1,4 +1,5 @@
-.pio/
-.generated/
-boards/
-bldc.local.h
+# Local build output and overrides
+/.pio/
+/.generated/
+/boards/
+/bldc.local.h

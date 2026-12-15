@@ -589,7 +589,6 @@ class Firmware {
     server_.send(200, "text/html; charset=utf-8", html);
   }
   template<class Fn> static void eachSleepOutput(Fn fn) {
-    const auto &motors = motorSettingsFor(physicalCarriage2(Role == 2));
     for(uint8_t pin:{uint8_t(4),uint8_t(5)})fn(pin);
     for (uint8_t pin : {ServoPin, StrobePin, GreenPin, RedPin}) fn(pin);
   }
@@ -604,7 +603,6 @@ class Firmware {
   void enterBatteryDeepSleep(uint32_t now) {
     local_.stop(now, "battery shutdown");
     bool held = true;
-    const auto &motors = motorSettingsFor(physicalCarriage2(Role == 2));
     DshotPair::shutdownActive();
     eachSleepOutput([&held](uint8_t pin) {
       const auto gpio = static_cast<gpio_num_t>(pin);

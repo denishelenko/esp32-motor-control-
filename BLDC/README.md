@@ -1,7 +1,7 @@
 # BLDC — experimental Main / Main OTA
 Source snapshot: BK370 at bbc6a54aa771b225e121d151f924663b766f6292 (feature/bk370-shared-cable-runtime). No BK370 or BLDC_FPV files changed.
-Build: `pio run -d BLDC -e main` or `pio run -d BLDC -e main_ota`. USB build: main_usb. Use a full Git checkout with root secrets.local.h from secrets.example.h.
-Motion is disabled by default; build and bench verification are mandatory before firmware upload. No physical tests or compilation have been performed.
+Build: `pio run -d BLDC -e main` or `pio run -d BLDC -e main_ota`. USB builds: main_usb (AP) and main_ota_usb (home Wi-Fi + OTA). Use a full Git checkout with root secrets.local.h from secrets.example.h.
+Motion is disabled by default; build and bench verification are mandatory before firmware upload. The user reported a successful firmware.bin build at 7619e3d; the subsequent OTA upload failed to resolve motor-control.local. Later changes have not been compiled or hardware-tested here.
 - GPIO: ESC 4/5, central encoder A42/B41, Matek SDA8/SCL9, servo 1, LED MOSFET 40, green 39, red 2, NC limit inputs 18/21 (INPUT_PULLUP).
 - 23 mm / 100 actual counts per turn, 1383.956 counts/m; PCNT A rising edge by default. Verify exactly 100 on a physical revolution.
 - Same DShot magnitude on both ESC channels; reversed physical rotation is configurable. One speed feedback loop from the central encoder; the selected speed preset is also a measured-speed ceiling. No independent motor RPM or wheel slip measurement. DShot 0 requests stop, not guaranteed braking. Hardware and braking limits remain in force.
@@ -21,3 +21,5 @@ The DShot panel is the last panel inside Settings. A 0% ceiling inhibits motion;
 Build dependency discovery: PlatformIO/main.cpp explicitly includes the Arduino ESP32 framework libraries used by the generated headers. The Arduino ESP32 built-in dependencies are explicit in `lib_deps`, including Networking, WiFi and NetworkClientSecure. `lib_ldf_mode = deep` scans conditional includes without evaluating preprocessor branches. `framework_deps.py` verifies framework headers and exports their include paths to all compilation units, including WebSockets. Run `pio run -e main_ota -t clean` before rebuilding after this change.
 
 Build recovery (PowerShell, in BLDC/): `pio run -e main_ota -t clean`, then `pio run -e main_ota`. If an old dependency cache remains, delete only `.pio/build/main_ota` and `.pio/libdeps/main_ota` before rebuilding. No separate WiFi/TLS packages are required. The source generator checks the required local headers and does not recreate a redundant board directory.
+
+First USB provisioning (from BLDC/): `pio run -e main_ota_usb -t upload --upload-port COM11`. This builds the home Wi-Fi profile and sets the default hostname to motor-control, unless explicitly overridden in local settings. After joining Wi-Fi, use `pio run -e main_ota -t upload --upload-port motor-control.local`. If mDNS does not resolve, use the device's actual IP address. Keep secrets.local.h and bldc.local.h private; .generated/ is disposable and ignored, edit overrides/ instead.
