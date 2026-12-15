@@ -2065,6 +2065,18 @@ class Firmware {
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
       return;
     }
+    if(!strcmp(type,"bldc_dshot_limit")){
+      if(selected!=1||pending_.op!=Op::Idle||calJogNode_||calJogSettling_||
+         pairCorridorActive()||motionActive(now)||!d["percent"].is<int>()){
+        notifyClient("DShot: спочатку зупиніть каретку.");return;
+      }
+      const int percent=d["percent"].as<int>();
+      if(percent<1||percent>local_.hardDshotPercent()||!local_.setDshotLimit(uint8_t(percent),now)){
+        notifyClient("DShot: обмеження не змінено; перевірте діапазон та нерухомість.");return;
+      }
+      notifyClient("Обмеження DShot застосовано.");
+      return;
+    }
     if(!strcmp(type,"recovery_reset")) {
       if constexpr(!MixedGan&&!SharedCable){
         const auto own=local_.status(now);
@@ -2694,6 +2706,9 @@ class Firmware {
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION;
+      obj["dshotHardPercent"]=local_.hardDshotPercent();
+      obj["dshotLimit"]=local_.dshotLimit();
+      obj["dshotOutput"]=local_.dshotOutput();
     }
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);
     serializeRun(obj["run"].to<JsonObject>(),carriage2?1:0);

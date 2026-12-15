@@ -22,8 +22,20 @@ class MotorGroup {
   int64_t count[2]{};
   float countsPerSecond[2]{};
   uint8_t speed = DefaultSpeedPreset, program = 1;
-  explicit MotorGroup(uint8_t ceiling = DriverPwmCeilingPercent) : maxPwm(ceiling) {}
-  const uint8_t maxPwm;
+  explicit MotorGroup(uint8_t ceiling = DriverPwmCeilingPercent)
+    : maxPwm(ceiling<BLDC_DEFAULT_DUTY_PERCENT?ceiling:BLDC_DEFAULT_DUTY_PERCENT), hardPwmCeiling_(ceiling) {}
+  uint8_t maxPwm;
+  uint8_t hardPwmCeiling() const {return hardPwmCeiling_;}
+  uint16_t dshotLimit() const {return bldcDshotValue(bldcDutyCeiling(maxPwm));}
+  uint16_t dshotOutput() const {return bldcDshotValue(unsigned(abs(esc_.applied())));}
+  bool setDshotLimit(uint8_t percent,uint32_t now) {
+    if(percent<1||percent>hardPwmCeiling_||mode!=Mode::Idle||softStopping_||
+       esc_.applied()||applied[0]||applied[1]||!wheelsQuiet(now,ReferenceQuietMs))return false;
+    maxPwm=percent;
+    integral_[0]=integral_[1]=0;
+    log("BLDC","DShot limit %u%% = %u",unsigned(maxPwm),unsigned(dshotLimit()));
+    return true;
+  }
   const char* lastStopReason = "";
   uint32_t lastStopAt = 0;
   Mode mode = Mode::Idle;
@@ -1233,6 +1245,8 @@ class MotorGroup {
   float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
   void write(unsigned,int val,uint32_t now){
     if(faulted()||esc_.limitMask())val=0;
+    const int ceiling=int(bldcDutyCeiling(maxPwm));
+    val=std::clamp(val,-ceiling,ceiling);
     if(!esc_.command(val)){latch(MotorFault::PwmOutput);esc_.command(0);}
     if(!val||faulted()){
       applied[0]=applied[1]=0;
@@ -1275,6 +1289,7 @@ class MotorGroup {
   float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
   Encoder encoder_;
   DshotPair esc_;
+  const uint8_t hardPwmCeiling_;
   bool limitLogged_=false;
   uint32_t encoderRetryAt_[2]{};
   MotorFeedbackCheck feedback_[2];

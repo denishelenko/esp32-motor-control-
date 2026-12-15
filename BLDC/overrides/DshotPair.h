@@ -4,6 +4,7 @@
 #include <driver/rmt_tx.h>
 #include <driver/rmt_encoder.h>
 #include "BldcConfig.h"
+#include "DshotScale.h"
 namespace bk370 {
 class DshotPair {
  public:
@@ -115,7 +116,7 @@ class DshotPair {
         }
       } else {
         const unsigned duty=unsigned(abs(cmd));
-        a=b=uint16_t(48+(duty-1)*1999/1022);
+        a=b=bldcDshotValue(duty);
         applied=cmd;
       }
       if(!send(a,b)){failed_=true;desired_=0;actual_=0;break;}

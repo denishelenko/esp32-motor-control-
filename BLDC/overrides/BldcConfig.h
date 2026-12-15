@@ -35,8 +35,13 @@ constexpr uint8_t BLDC_LIMIT_LEFT_PIN=18, BLDC_LIMIT_RIGHT_PIN=21;
 #define BLDC_M2_REVERSE true
 #endif
 #ifndef BLDC_MAX_DUTY_PERCENT
-#define BLDC_MAX_DUTY_PERCENT 15
+#define BLDC_MAX_DUTY_PERCENT 100
 #endif
+// Initial UI ceiling; 100% is DShot 1000, not ESC full range.
+#ifndef BLDC_DEFAULT_DUTY_PERCENT
+#define BLDC_DEFAULT_DUTY_PERCENT 15
+#endif
+static_assert(BLDC_DEFAULT_DUTY_PERCENT>=1 && BLDC_DEFAULT_DUTY_PERCENT<=100);
 #ifndef BLDC_CUTOFF_MV
 #define BLDC_CUTOFF_MV 18000
 #endif

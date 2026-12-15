@@ -374,6 +374,12 @@ class Carriage {
     return s;
   }
   uint8_t limitMask() const {return motors.limitMask();}
+  uint8_t hardDshotPercent() const {return motors.hardPwmCeiling();}
+  uint16_t dshotLimit() const {return motors.dshotLimit();}
+  uint16_t dshotOutput() const {return motors.dshotOutput();}
+  bool setDshotLimit(uint8_t percent,uint32_t now){
+    return !motors.pairCorridor()&&!servo.moving(now)&&motors.setDshotLimit(percent,now);
+  }
   float trackLength() const { return motors.trackLength(); }
   const char* lastStopReason() const { return motors.lastStopReason; }
   uint32_t lastStopAt() const { return motors.lastStopAt; }
