@@ -13,7 +13,7 @@
 #include <ArduinoJson.h>
 #include <WebSocketsServer.h>
 #include <MainOtaSettings.h>
-#include <BK370Carriage.h>
+#include <BldcCarriage.h>
 
-void setup() { bk370::begin<1>(); }
-void loop() { bk370::tick<1>(); }
+void setup() { bldc::begin<1>(); }
+void loop() { bldc::tick<1>(); }

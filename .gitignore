@@ -34,3 +34,5 @@ BK370/src/ota_settings.local.h
 # Generated source and machine-specific headers
 **/.generated/
 **/*.local.h
+
+**/.bldc_usb_*.ini

@@ -428,7 +428,7 @@ const blockNames={PHYSICAL_END:"межа фізичного троса",OK:"до
 const explainBlock=code=>(blockNames[code]||code)+(code&&code!=="OK"?" ["+code+"]":"");
 let sharedBlock="—",sharedLeftBlock=["—","—"],sharedRightBlock=["—","—"],sharedRecoveryAvailable=false,lastSharedFault="";
 document.title="Керування каретками";
-document.title=single?"Каретка BK370":"BK370 · керування каретками";
+document.title=single?"Каретка BLDC":"BLDC · керування каретками";
 if(single){document.getElementById("link").hidden=true;document.querySelector('[data-carriage="2"]').hidden=true;}
 const $=id=>document.getElementById(id),all=q=>[...document.querySelectorAll(q)];
 const carriageScroller=document.querySelector(".carriages");
@@ -872,7 +872,7 @@ function redraw(){
  $("right").title=shared&&!legacyShared?explainBlock(sharedRightBlock[selected-1]):"Вправо";
  $("targetIcon").hidden=true;
  $("targetDot").hidden=!positionKnown;
- $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BK370"):"каретка "+selected;
+ $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BLDC"):"каретка "+selected;
  $("targetIcon").style.left=pct(p);
  if(!drag){$("targetDot").style.left=targetPct(t);$("target").value=t;}
  all("[data-speed]").forEach(b=>{
@@ -1028,7 +1028,7 @@ function connect(){
  socket.onmessage=e=>{
   if(socket!==ws)return;
   try{const s=JSON.parse(e.data);if(s.type==="battery_standby"){$("replaceBattery").hidden=false;document.querySelector("main").inert=true;location.replace("/");return;}if(s.type==="state"){const first=!receivedState;setState(s);receivedState=true;if(first&&socket.readyState===1){socket.send(JSON.stringify({type:"heartbeat",carriage:selected}));if(new URLSearchParams(location.search||"").get("carriage")==="2"&&!single)send({type:"ui_select",carriage:2});}}if(s.type==="notice")showNotice(s.message)}catch(error){
-   console.error("BK370 telemetry/UI",error);
+   console.error("BLDC telemetry/UI",error);
    receivedState=false;hasState=false;
    $("connectionReason").textContent="Помилка інтерфейсу: "+String(error.message||error);
    setConnected(false);
