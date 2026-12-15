@@ -754,7 +754,7 @@ class MotorGroup {
     }
     if(positionKnown&&adaptiveOrdinaryTravel()) {
       const auto plan=adaptivePlan(limitMps);
-      // Time-based acceleration; target and track envelopes remain independent.
+      // Distance-based profile with independent safety envelope.
       const float demand=plan.demand(remaining,elapsed/1000.f,startMps,tuning.startDs/10.f);
       const float reserve=independentPrecision()?.04f:0.f;
       return std::min(demand,plan.safeSpeed(boundaryLeft-reserve));
@@ -861,7 +861,7 @@ class MotorGroup {
     const float reaction=runtimeShared_?SharedReactionSeconds:tuning.reactionMs()/1000.f;
     const float factor=runtimeShared_?std::min(.8f,tuning.boundaryFactor()):tuning.boundaryFactor();
     return planAdaptiveTravel(segmentLength_,requested,startSpeedDkmh/36.f,tuning.startDs/10.f,
-        tuning.accelDkmh/36.f,b,reaction,factor,tuning.brakeShare/100.f,stopLeadM());
+        tuning.accelDkmh/36.f,b,reaction,factor,tuning.brakeShare/100.f,stopLeadM(),tuning.accelShare/100.f);
   }
   bool linkedMirrored() const {return runtimeShared_&&side_<0&&linkedGate_.active()&&(linkedGate_.seed()&0x80000000U);}
   float automaticLow() const { return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
