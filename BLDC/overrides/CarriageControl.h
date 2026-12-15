@@ -1,0 +1,446 @@
+#pragma once
+#include "MotorGroup.h"
+#include "SharedRunTrace.h"
+#include "LightControl.h"
+#include <new>
+#ifdef ARDUINO
+#include <esp_heap_caps.h>
+#endif
+
+namespace bk370 {
+template<bool UseIna226>
+class Carriage {
+ public:
+  void begin(int side, bool carriage2) {
+    motors.begin(side, carriage2);
+    if (!trace_) {
+#ifdef ARDUINO
+      void *mem=heap_caps_malloc(sizeof(LastRunTrace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if(mem) trace_=new(mem) LastRunTrace;
+#else
+      trace_=new(std::nothrow) LastRunTrace;
+#endif
+      if(!trace_) log("WARN", "Run trace unavailable: no PSRAM allocation");
+    }
+    if constexpr (UseIna226) battery.begin();
+    servo.begin();
+    lightAt_ = millis();
+    for (uint8_t pin : {RedPin, GreenPin, StrobePin}) {
+      pinMode(pin, OUTPUT);
+      digitalWrite(pin, LOW);
+    }
+  }
+  void stop(uint32_t now, const char *reason) {
+    traceServoBeforeStop_ = servo.enabled;
+    motors.stop(now, reason);
+    servo.off();
+    pairLight_=false;
+    traceService(now);
+  }
+  // Repeated jog heartbeats do not replace the report.
+  bool execute(const Command &cmd, uint32_t now) {
+    traceServoBeforeStop_ = servo.enabled;
+    const bool newMotion=cmd.op==Op::Target || cmd.op==Op::PairMove || cmd.op==Op::Timed || cmd.op==Op::Program ||
+      cmd.op==Op::Start || cmd.op==Op::Survey || cmd.op==Op::Park || cmd.op==Op::WheelTest ||
+      (cmd.op==Op::Jog && (motors.mode!=Mode::Jog || motors.traceDirection()!=cmd.direction));
+    const bool ok=executeImpl(cmd,now);
+    if(!ok) {
+      const auto s=status(now);
+      log("CMD_REJECT","op=%u mode=%u fault=%u motor=%u power=%u ready=%u center=%u cal=%u servo=%u quiet=%u",
+          unsigned(cmd.op),unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(sharedPower(now).reason),
+          unsigned(s.ready),unsigned(s.centered),unsigned(s.calibrated),unsigned(s.servo),unsigned(motors.pairQuiet(now)));
+    }
+    if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
+      const float cpm[2]={motors.traceCountsPerM(0),motors.traceCountsPerM(1)};
+      const float cpt[2]={motors.traceTicksPerTurn(0),motors.traceTicksPerTurn(1)};
+      const float ref[2]={motors.traceReferenceCps(0),motors.traceReferenceCps(1)};
+      traceStopSequence_=motors.stopSequence;
+      Command traceCommand=cmd;
+      if(cmd.op==Op::Program && cmd.duration) {traceCommand.duration=0;traceCommand.metres=0.f;}
+      trace_->begin(now,traceCommand,tracePoint(now),motors.trackLength(),cpm,cpt,ref);
+    }
+    traceService(now);
+    return ok;
+  }
+  const LastRunTrace *runTrace() const {return trace_;}
+  bool wheelTestReady(uint32_t now) const {
+    return powerReady(now) && !servo.enabled && !servo.moving(now) && motors.wheelTestReady(now);
+  }
+ private:
+  bool executeImpl(const Command &cmd, uint32_t now) {
+    if constexpr (UseIna226) {
+      if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
+          cmd.op != Op::MotorStop) return false;
+    }
+    if (motors.softStopActive() && cmd.op != Op::Abort && cmd.op != Op::Stop && cmd.op != Op::MotorStop) return false;
+    if (motors.mode == Mode::WheelTest && cmd.op != Op::Abort && cmd.op != Op::Stop &&
+        cmd.op != Op::MotorStop) return false;
+    auto direction = static_cast<Direction>(cmd.direction);
+    if (cmd.op == Op::SharedSetup) {
+      if constexpr (!UseIna226) return false;
+      return powerReady(now) && !servo.enabled && !servo.moving(now) &&
+        cmd.value<=1 && motors.configureSharedCable(cmd.value==1,cmd.metres,cmd.direction,now);
+    }
+    if(cmd.op==Op::PairRecover) {
+      if constexpr (!UseIna226) return false;
+      return !servo.enabled && !servo.moving(now) && motors.recoverPairCorridor(now);
+    }
+    if (cmd.op==Op::PairArm || cmd.op==Op::PairDisarm) {
+      if constexpr (!UseIna226) return false;
+      if (!powerReady(now) || servo.enabled || servo.moving(now) ||
+          !motors.configurePairCorridor(cmd.op==Op::PairArm,now,cmd.value==1)) return false;
+      pairLight_=false;
+      return cmd.op==Op::PairDisarm || servo.close(now);
+    }
+    if (cmd.op==Op::PairMove || cmd.op==Op::PairServo) {
+      if (!motors.pairCorridor() || !motors.pairQuiet(now) || !powerReady(now) || motors.faulted()) return false;
+      if (cmd.op==Op::PairMove)
+        return !servo.enabled && !servo.moving(now) && motors.moveTo(cmd.metres,now);
+      if (cmd.value==1) {
+        const bool ok=servo.openPreset(servo.selected,false,now);
+        pairLight_=ok;lightAt_=now;
+        return ok;
+      }
+      if (cmd.value==0) {pairLight_=false;return servo.close(now);}
+      return false;
+    }
+    if (motors.pairCorridor() && cmd.op!=Op::Abort && cmd.op!=Op::Stop &&
+        cmd.op!=Op::MotorStop && cmd.op!=Op::Reset && cmd.op!=Op::Idle) return false;
+    if (cmd.op == Op::Zero) {
+      // Only coordinates change; battery protection remains active.
+      if (!referenceResetReady(now)) {
+        log("ENCODER", "zero rejected: motorReady=%d servo=%d moving=%d",
+            motors.canZero(now),servo.enabled,servo.moving(now));
+        return false;
+      }
+      return motors.zero(now,cmd.direction,cmd.value==1);
+    }
+    if (cmd.op == Op::ClearReference) return motors.clearReference(now);
+    if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
+    if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
+    if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
+      const bool wheelTest = motors.mode == Mode::WheelTest;
+#ifndef BK_MIXED_GAN
+      if (cmd.op == Op::Stop && !cmd.value && powerAllowed(now)) motors.requestSoftStop(now);
+      else
+#endif
+        motors.stop(now, "command · DShot 0");
+      pairLight_=false;
+      if (cmd.op == Op::Stop && !wheelTest) {
+        if (powerAllowed(now)) servo.close(now);
+        else servo.off();
+      }
+      return true;
+    }
+    if (cmd.op == Op::Reset) {
+      if(cmd.value==2) {
+        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.prepareCalibration(now,cmd.direction==1);
+      }
+      if(cmd.value==1) {
+        return powerReady(now)&&!servo.enabled&&!servo.moving(now)&&motors.resetFeedbackFault(now);
+      }
+      if(servo.enabled||servo.moving(now)||!motors.pairQuiet(now)||motors.pairCorridor())return false;
+      if constexpr (UseIna226) {
+        if (battery.locked || battery.overCurrent) {
+          // Power recovery must not erase a separate position fault.
+          return battery.reset(now);
+        }
+      }
+      if(!powerReady(now))return false;
+      return motors.resetFault(now);
+    }
+    if (cmd.op == Op::PwmLimit) return false; // Reserved radio command.
+    if (cmd.op == Op::SpeedProfile) return motors.setSpeedProfile(cmd.value, cmd.duration, cmd.metres, cmd.tuning);
+    if (cmd.op == Op::TrackLength) return motors.setTrackLength(cmd.metres);
+    if (cmd.op == Op::CurrentLimit) {
+      if constexpr (UseIna226) return motors.mode==Mode::Idle && !servo.enabled &&
+          !servo.moving(now)&&motors.pairQuiet(now)&&!motors.pairCorridor()&&powerReady(now)&&
+          cmd.value<=1&&battery.setOverCurrentLimit(cmd.metres,cmd.value==1?cmd.duration:UINT32_MAX);
+      return false;
+    }
+    if (cmd.op == Op::ServoTiming) return servo.setCycleTiming(uint16_t(cmd.servoOpenTicks) * 100,
+        uint16_t(cmd.servoClosedTicks) * 100);
+    if (cmd.op == Op::Speed) { if (!speedPreset(cmd.speed)) return false; motors.setSpeed(cmd.speed); return true; }
+    if (cmd.op == Op::ServoAngles) {
+      // Settings may move the servo only while motors are stationary.
+      if (!powerReady(now)||motors.faulted()||motors.mode!=Mode::Idle||
+          !motors.wheelsQuiet(now,350)||servo.moving(now)||
+          !validServoAngles(cmd.servoClosed,cmd.servoOpen)) return false;
+      const bool opened=servo.enabled&&servo.angle!=servo.closedAngle;
+      if (!servo.configure(cmd.servoClosed,cmd.servoOpen))return false;
+      return opened?servo.openPreset(servo.selected,false,now):servo.close(now);
+    }
+    if (cmd.op == Op::Servo) {
+      if (!servo.configure(cmd.servoClosed, cmd.servoOpen)) return false;
+      pairLight_=false;
+    }
+    if (cmd.op == Op::Servo && !cmd.direction) {
+      if (powerAllowed(now)) servo.close(now);
+      else servo.off();
+      return true;
+    }
+    if (!powerReady(now) || motors.faulted()) return false;
+    switch (cmd.op) {
+      case Op::Servo:
+        return cmd.duration ? servo.hold(cmd.servoOpen, cmd.duration, now) :
+            servo.openPreset(cmd.servoOpen, false, now);
+      case Op::WheelTest:
+        return cmd.value >= 1 && cmd.value <= 2 && wheelTestReady(now) &&
+            motors.startWheelTest(cmd.value - 1, now);
+      case Op::Target: motors.setSpeed(cmd.speed); return motors.moveTo(cmd.metres, now);
+      case Op::Jog:
+        if(cmd.value==1) return !servo.enabled && !servo.moving(now) && motors.jog(direction,now,true);
+        motors.setSpeed(cmd.speed); return motors.jog(direction, now);
+      case Op::Timed: motors.setSpeed(cmd.speed); return motors.moveFor(direction, cmd.duration, now);
+      case Op::Survey: return motors.survey(now);
+      case Op::Park:
+        if (!motors.park(now)) return false;
+        servo.close(now);
+        return true;
+      case Op::Start: motors.setSpeed(cmd.speed); return startProgram(motors.program, now);
+      case Op::Program: motors.setSpeed(cmd.speed); return motors.startProgram(cmd.value,now,cmd.duration,cmd.duration?cmd.metres:1.f);
+      default: return false;
+    }
+  }
+ public:
+  SharedPowerTrace sharedPower(uint32_t now) const {
+    SharedPowerTrace p;
+    if constexpr(UseIna226) {
+      p.age=battery.sampleAge(now);p.minimumMv=battery.minBatchMv();
+      p.tripMv=battery.voltageTripMv();p.reason=uint8_t(battery.failure(now));p.lowSamples=battery.lowSamples();
+    }
+    return p;
+  }
+  void releaseLinkedPass(uint32_t token,uint32_t now) {motors.releaseLinkedPass(token,now);}
+  bool pairCorridor() const {return motors.pairCorridor();}
+  uint16_t currentConfirmMs() const {return UseIna226?battery.overCurrentConfirmMs():0;}
+  bool pairQuiet(uint32_t now) const {return motors.pairQuiet(now);}
+  bool pairServoMoving(uint32_t now) const {return servo.moving(now);}
+  void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false,float trackingCapMps=INFINITY) {
+    traceServoBeforeStop_ = servo.enabled;
+    traceLinkOk_=linkOk;
+    if constexpr (UseIna226) battery.tick(now);
+    const bool strictPower=powerAllowed(now);
+    bool power=strictPower;
+    if constexpr(UseIna226) {
+      // Only a running independent position command may bridge a bus-only gap.
+      power=linkOk&&battery.runningAllowed(now,motors.voltageGraceEligible());
+      const bool grace=power&&!strictPower;
+      if(grace!=inaGrace_)log("Matek","voltage gap %s busAge=%lu currentAge=%lu",
+          grace?"grace":"ended",(unsigned long)battery.busAge(now),(unsigned long)battery.currentAge(now));
+      inaGrace_=grace;
+    }
+    const bool permit = linkOk && power;
+    if (!permit) {
+      const bool active = motors.mode != Mode::Idle || motors.applied[0] || motors.applied[1];
+      servo.off();
+      if (active) {
+        if constexpr(UseIna226) {
+          if(!powerAllowed(now)) {
+            const auto p=sharedPower(now);
+            log("POWER","stop reason=%u mv=%u min=%u A=%.2f peak=%.2f age=%lu",
+                unsigned(p.reason),unsigned(battery.millivolts),unsigned(p.minimumMv),
+                double(battery.amps),double(battery.peaks.interval),(unsigned long)p.age);
+          }
+        }
+        motors.stop(now, battery.overCurrent ? "Matek overcurrent; motors and servo stopped" :
+            !linkOk ? "radio/shared interlock" : "Matek/power interlock");
+      }
+    }
+    motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY),trackingCapMps);
+    if constexpr (UseIna226) battery.motorPwm(now, motors.applied[0] || motors.applied[1]);
+    if (motors.faulted()||motors.limitMask()) servo.off();
+    if(!permit||motors.faulted()||!motors.pairCorridor())pairLight_=false;
+    const bool cycle=permit&&!motors.faulted()&&!motors.pairCorridor()&&motors.mode==Mode::Program&&bool(light_&LightServoCycle);
+    if(cycle&&!autoCycleActive_) {autoCycleActive_=servo.cycle(servo.selected,now);}
+    else if(!cycle&&autoCycleActive_) {autoCycleActive_=false;if(permit&&!motors.faulted())servo.close(now);}
+    servo.tick(now);
+    traceService(now);
+    updateLights(now);
+  }
+  bool setLights(uint8_t preference,uint32_t now) {
+    if(!validLight(preference))return false;
+    if(light_!=preference) {
+      light_=preference;lightAt_=now;
+      log("LED","mode=%u muted=%u",unsigned(light_&LightModeMask),unsigned(bool(light_&LightMuted)));
+    }
+    updateLights(now);
+    return true;
+  }
+  uint8_t lightState() const {
+    return light_|(lightBlocked()?LightSuppressed:0)|(autoLight()?LightAuto:0);
+  }
+ private:
+  bool lightBlocked() const {
+    if constexpr(UseIna226)return battery.batteryCritical()||battery.batteryShutdown()||battery.overCurrent;
+    return false;
+  }
+  bool autoLight() const {
+    return ((pairLight_&&motors.pairCorridor())||bool(light_&LightServoAuto))&&servo.enabled&&servo.angle!=servo.closedAngle;
+  }
+  void updateLights(uint32_t now) {
+    const auto out=lightOutputs(light_,lightBlocked(),autoLight(),now-lightAt_);
+    if(!out.red)led(RedPin,false,red_);
+    if(!out.green)led(GreenPin,false,green_);
+    if(!out.strobe)led(StrobePin,false,strobe_);
+    if(out.red)led(RedPin,true,red_);
+    if(out.green)led(GreenPin,true,green_);
+    if(out.strobe)led(StrobePin,true,strobe_);
+  }
+ public:
+  bool standbyReady(uint32_t now) const {
+    return motors.mode == Mode::Idle && !motors.applied[0] && !motors.applied[1] &&
+        motors.wheelsQuiet(now, 500) && !servo.enabled && !servo.moving(now);
+  }
+  void setStandby(bool enabled) { standby_ = enabled; }
+  bool batteryShutdown() const { return UseIna226 && battery.batteryShutdown(); }
+  uint16_t batteryTripMv() const { return UseIna226 ? battery.voltageTripMv() : 0; }
+  uint16_t batteryMaxBatchMv() const { return UseIna226 ? battery.maxBatchMv() : 0; }
+  bool batterySag() const { return UseIna226 && battery.voltageSag(); }
+  bool batteryRestartReady(uint32_t now) const {return UseIna226 && battery.restartReady(now) && standbyReady(now);}
+  void enterBatteryStandby() {
+    standby_ = true;
+    pairLight_=false;
+    led(RedPin, false, red_); led(GreenPin, false, green_); led(StrobePin, false, strobe_);
+    if constexpr (UseIna226) battery.reduceSampling();
+  }
+  Status status(uint32_t now) const {
+    Status s;
+    s.position = motors.position; s.target = motors.target;
+    s.fromReference = motors.fromReference();
+    s.wheelPosition[0] = motors.wheelPosition(false);
+    s.wheelPosition[1] = motors.wheelPosition(true);
+    for (unsigned i = 0; i < 2; ++i) {
+      s.count[i] = motors.countFromReference(i); s.pwm[i] = motors.applied[i];
+      s.countsPerSecond[i] = motors.countsPerSecond[i];
+      s.wheelMps[i] = motors.wheelMps(i);
+    }
+    s.maxMps = motors.maxSpeedMps();
+    s.targetCentiKmh = motors.targetCentiKmh;
+    s.maxPwm = motors.maxPwm;
+    s.startSpeedDkmh = motors.startSpeedDkmh;
+    s.finishSpeedDkmh = motors.finishSpeedDkmh;
+    s.decelDm = motors.decelDm;
+    s.tuning = motors.tuning;
+    s.lightTest = static_cast<LightTest>(lightState());
+    s.hasIna226 = UseIna226;
+    if constexpr (UseIna226) {
+      s.mv = battery.valid ? battery.millivolts : 0;
+      s.amps = battery.amps;
+      s.inaPeaks = battery.peaks;
+      s.currentValid = battery.currentValid;
+      s.locked = battery.locked;
+      s.overCurrent = battery.overCurrent;
+      s.tripAmps = battery.tripAmps;
+      s.currentLimitA = battery.overCurrentLimit();
+    }
+    s.mode = motors.mode; s.speed = motors.speed; s.program = motors.program;
+    s.remainingMs = motors.remainingMs(now);
+    if(motors.mode==Mode::Idle){
+      const bool quiet=!servo.enabled&&!servo.moving(now)&&motors.pairQuiet(now)&&!motors.pairCorridor();
+      uint32_t flags=0;
+      const auto warning=motors.endpointWarning();
+      if(warning&&!motors.faulted())flags|=RecoveryWarning|warning;
+      bool powerFault=false;
+      if constexpr(UseIna226){
+        powerFault=battery.locked||battery.overCurrent;
+        if(powerFault&&!battery.batteryCritical()&&!battery.batteryShutdown()){
+          flags|=RecoveryReset|RecoveryPower;
+          if(quiet&&battery.resetReady(now))flags|=RecoveryReady;
+        }
+      }
+      if(!powerFault&&motors.faulted()){
+        if(motors.resetEligible()){
+          flags|=RecoveryReset;
+          if(quiet&&powerReady(now)&&motors.resetReady(now))flags|=RecoveryReady;
+        }
+        if(motors.calibrationResettable()){
+          flags|=RecoveryCentre;
+          if(quiet&&powerReady(now)&&referenceResetReady(now))flags|=RecoveryPrepare;
+        }
+      }
+      s.remainingMs=flags;
+    }
+    s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
+    s.servoClosed = servo.closedAngle;
+    s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
+    s.ready = powerReady(now) && motors.ready() && !motors.softStopActive();
+    s.canZero = referenceResetReady(now);
+    s.powered = powerAllowed(now) && !motors.faulted();
+    s.fault = motors.fault;
+    s.faultMotor = motors.faultMotor;
+    s.surveyed = motors.surveyed(); s.atOuterMark = motors.atOuterMark(); s.parked = motors.parked(now);
+    s.centered = motors.centered; s.calibrated = motors.calibrated();
+    return s;
+  }
+  uint8_t limitMask() const {return motors.limitMask();}
+  float trackLength() const { return motors.trackLength(); }
+  const char* lastStopReason() const { return motors.lastStopReason; }
+  uint32_t lastStopAt() const { return motors.lastStopAt; }
+ private:
+  void fillTracePower(DriveTracePoint &p,uint32_t now) const {
+    p.servo=servo.enabled; p.linkOk=traceLinkOk_;
+    if constexpr (UseIna226) {
+      p.voltageValid=battery.valid; p.currentValid=battery.currentValid;
+      p.mv=battery.valid?battery.millivolts:0; p.voltageMin=battery.minBatchMv();
+      p.amps=battery.amps; p.peakA=battery.peaks.interval; p.tripA=battery.tripAmps;
+      p.currentLimit=battery.overCurrentLimit(); p.powerFlags=battery.peaks.flags;
+      p.powerReason=uint8_t(battery.failure(now)); p.voltageTrip=battery.voltageTripMv(); p.powerAgeMs=battery.sampleAge(now);
+    }
+  }
+  DriveTracePoint tracePoint(uint32_t now) const {
+    auto p=motors.tracePoint(now); fillTracePower(p,now); return p;
+  }
+  void traceService(uint32_t now) {
+    if(!trace_ || !trace_->collecting)return;
+    if(motors.endpointReport().valid)trace_->endpoint=motors.endpointReport();
+    if(traceStopSequence_!=motors.stopSequence) {
+      traceStopSequence_=motors.stopSequence;
+      if(!trace_->stopping && motors.mode==Mode::Idle) {
+        auto pre=motors.stopPoint; fillTracePower(pre,now);
+        pre.servo = traceServoBeforeStop_;
+        trace_->sample(pre,true);
+        trace_->markStop(pre,tracePoint(now),motors.lastStopReason);
+      }
+    }
+    if(trace_->due(now))trace_->sample(tracePoint(now));
+    if(trace_->stopping) {
+      const uint32_t elapsed=now-trace_->stoppedAt;
+      const bool quiet=elapsed>=350U && motors.wheelsQuiet(now,350U);
+      if(quiet || elapsed>=LastRunTrace::SettleTimeoutMs)trace_->finish(tracePoint(now),quiet);
+    }
+  }
+  bool referenceResetReady(uint32_t now) const {
+    if constexpr (UseIna226) if (battery.batteryCritical()) return false;
+    return motors.canZero(now) && !motors.softStopActive() &&
+        !motors.pairCorridor() && !servo.enabled && !servo.moving(now);
+  }
+  bool powerAllowed(uint32_t now) const {
+    if constexpr (UseIna226) return battery.allowed(now);
+    return true;
+  }
+  bool powerReady(uint32_t now) const {
+    if constexpr (UseIna226) return battery.ready(now);
+    return true;
+  }
+  bool startProgram(uint8_t id, uint32_t now) {
+    return motors.startProgram(id, now);
+  }
+  void led(uint8_t pin, bool on, bool &old) {
+    if (old == on) return;
+    old = on;
+    digitalWrite(pin, on);
+  }
+  LastRunTrace *trace_=nullptr;
+  uint32_t traceStopSequence_=0;
+  bool traceLinkOk_=false, traceServoBeforeStop_=false, inaGrace_=false;
+  MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
+  BatteryMonitor battery;
+  ServoOutput servo;
+  uint8_t light_=DefaultLight;
+  uint32_t lightAt_=0;
+  bool red_=false,green_=false,strobe_=false,pairLight_=false;
+  bool autoCycleActive_=false;
+  bool standby_ = false;
+};
+}
