@@ -2026,6 +2026,13 @@ class Firmware {
     const char *type = d["type"] | "";
     const uint32_t now = millis();
     if (criticalStandby_) return;
+    if constexpr(!BLDC_ENABLE_RADIO && !MixedGan && Role!=2) {
+      // Local light buttons do not participate in the motion lease or pairing.
+      if(!strcmp(type,"light_mode")||!strcmp(type,"light_mute")||!strcmp(type,"servo_auto_strobe")) {
+        if((d["carriage"]|1)==1)handleLight(d,type,1,false,now);
+        return;
+      }
+    }
     if (!identityOk_ && strcmp(type,"ping") && strcmp(type,"emergency_stop")) {
       notifyClient("MAC BLDC не збігається. Керування заблоковане.");
       return;
@@ -2702,13 +2709,15 @@ class Firmware {
     const uint8_t value=!strcmp(mode,"red")?LightRed:!strcmp(mode,"green")?LightGreen:!strcmp(mode,"strobe")?LightStrobe:0;
     if(!mute&&!autoStrobe&&!autoCycle&&!value)return;
     // Auto-strobe preference applies to both nodes, independent of motion sync.
-    const bool both=Role==1&&(autoStrobe||autoCycle||(!mute&&linked_));
-    const bool own=selected==1||both, remote=Role==1&&(selected==2||both);
+    const bool both=BLDC_ENABLE_RADIO&&Role==1&&(autoStrobe||autoCycle||(!mute&&linked_));
+    const bool own=selected==1||both, remote=BLDC_ENABLE_RADIO&&Role==1&&(selected==2||both);
     if(remote&&(!online||lightPending_)){notifyClient("K2: очікуйте зв’язку або підтвердження LED");return;}
     auto desired=[&](uint8_t old) {
       if(!validLight(old))old=DefaultLight;
       if(autoStrobe||autoCycle){const uint8_t bit=autoCycle?LightServoCycle:LightServoAuto;return uint8_t(d["enabled"].as<bool>()?old|bit:old&~bit);}
-      return mute?muteLight(old,d["muted"].as<bool>()):selectLight(old,value);
+      if(mute)return muteLight(old,d["muted"].as<bool>());
+      if constexpr(!BLDC_ENABLE_RADIO)return selectManualLight(old,value);
+      return selectLight(old,value);
     };
 #if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
     if(own)local_.setLights(desired(lightPreference(local_.lightState())),now);
@@ -2793,6 +2802,15 @@ class Firmware {
     obj["servoAutoCycle"]=bool(lighting&LightServoCycle);
     obj["ledSuppressed"]=bool(lighting&LightSuppressed);
     obj["ledPending"]=carriage2&&lightPending_;
+    obj["localLedControl"]=!carriage2&&!BLDC_ENABLE_RADIO&&!MixedGan;
+    if constexpr(!MixedGan) {
+      if(!carriage2) {
+        const auto lights=local_.commandedLights();
+        obj["ledRedOutput"]=lights.red;
+        obj["ledGreenOutput"]=lights.green;
+        obj["ledStrobeOutput"]=lights.strobe;
+      }
+    }
     obj["mode"] = s.mode == Mode::Idle ? "стоп" : s.mode == Mode::Timed ? "тест часу" : "рух";
     obj["testRemainingMs"] = s.mode==Mode::Timed?s.remainingMs:0;
     const uint32_t recovery=!MixedGan&&s.mode==Mode::Idle?s.remainingMs:0;

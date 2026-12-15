@@ -29,6 +29,7 @@ class Carriage {
       pinMode(pin, OUTPUT);
       digitalWrite(pin, LOW);
     }
+    updateLights(millis());
   }
   void stop(uint32_t now, const char *reason) {
     traceServoBeforeStop_ = servo.enabled;
@@ -270,9 +271,11 @@ class Carriage {
   uint8_t lightState() const {
     return light_|(lightBlocked()?LightSuppressed:0)|(autoLight()?LightAuto:0);
   }
+  LightOutputs commandedLights() const { return {red_,green_,strobe_}; }
  private:
   bool lightBlocked() const {
-    if constexpr(UseIna226)return battery.batteryCritical()||battery.batteryShutdown()||battery.overCurrent;
+    // ESC overcurrent stops motors, not the separately powered LEDs.
+    if constexpr(UseIna226)return battery.batteryCritical()||battery.batteryShutdown();
     return false;
   }
   bool autoLight() const {

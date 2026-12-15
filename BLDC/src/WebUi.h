@@ -693,17 +693,18 @@ function redraw(){
  if(timing&&timing.openMs===c.servoOpenMs&&timing.closedMs===c.servoClosedMs)servoTimingDraft[selected-1]=null;
  const pendingTiming=servoTimingDraft[selected-1];
  $("servoTimingPanel").hidden=gan;
-  const strobeNodes=single?[c]:state.slice(0,2);
-  const strobeReady=strobeNodes.length===(single?1:2)&&strobeNodes.every(x=>x.online&&!x.ledPending);
+  const localStrobe=!!c.localLedControl;
+  const strobeNodes=single||localStrobe?[c]:state.slice(0,2);
+  const strobeReady=strobeNodes.length===(single||localStrobe?1:2)&&strobeNodes.every(x=>x.online&&!x.ledPending);
   const strobeOn=strobeNodes.length>0&&strobeNodes.every(x=>x.servoAutoStrobe);
   $("servoAutoStrobe").checked=strobeOn;
   $("servoAutoStrobe").indeterminate=!strobeOn&&strobeNodes.some(x=>x.servoAutoStrobe);
-  $("servoAutoStrobe").disabled=!connected||!strobeReady||gan||pairRunning||pairCorridor;
-  $("servoAutoStrobe").title=single?"Строб при відкритті":"Спільне налаштування K1/K2, незалежно від синхронізації";
+  $("servoAutoStrobe").disabled=!connected||!strobeReady||gan||(!localStrobe&&(pairRunning||pairCorridor));
+  $("servoAutoStrobe").title=single||localStrobe?"Строб при відкритті":"Спільне налаштування K1/K2, незалежно від синхронізації";
  const cycleOn=strobeNodes.length>0&&strobeNodes.every(x=>x.servoAutoCycle);
  $("servoAutoCycle").checked=cycleOn;
  $("servoAutoCycle").indeterminate=!cycleOn&&strobeNodes.some(x=>x.servoAutoCycle);
- $("servoAutoCycle").disabled=$("servoAutoStrobe").disabled;
+ $("servoAutoCycle").disabled=$("servoAutoStrobe").disabled||pairRunning||pairCorridor;
  $("applyServoTiming").disabled=!cycleOn||!strobeReady||gan||pairRunning||pairCorridor||strobeNodes.some(x=>x.moving);
  for(const [id,key] of [["servoOpenSeconds","openMs"],["servoClosedSeconds","closedMs"]]){
   const input=$(id),value=(pendingTiming??{openMs:c.servoOpenMs,closedMs:c.servoClosedMs})[key];
@@ -827,11 +828,11 @@ function redraw(){
  }
  if(shared&&!legacyShared&&!sharedReady&&bothStopped)$("surveyState").textContent="";
  drawTelemetry(c,gan);
- $("lightMute").disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending;
+ $("lightMute").disabled=c.localLedControl?(!connected||!c.online):(pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending);
  $("lightMute").textContent=c.ledMuted?"Увімкнути LED":"Вимкнути LED";
  $("lightMute").setAttribute("aria-pressed",String(!!c.ledMuted));
- $("lightStatus").hidden=!c.ledSuppressed;
- $("lightStatus").textContent=c.ledSuppressed?"LED вимкнено захистом живлення":"";
+ $("lightStatus").hidden=!c.ledSuppressed&&!c.localLedControl;
+ $("lightStatus").textContent=c.ledSuppressed?"LED вимкнено критичним захистом живлення":c.localLedControl?("Команда GPIO: червоний 2="+Number(!!c.ledRedOutput)+" · зелений 39="+Number(!!c.ledGreenOutput)+" · строб 40="+Number(!!c.ledStrobeOutput)):"";
  const faults=state.flatMap((item,i)=>{
   if(!item.online)return [];
   const prefix=single?"":"Каретка "+(i+1)+" · ";
@@ -938,7 +939,7 @@ function redraw(){
  const mode=c.ledEffectiveMode||c.ledMode||"green";
  all("[data-led-mode]").forEach(b=>{
   b.setAttribute("aria-pressed",String(b.dataset.ledMode===mode));
-  b.disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||!!(c.servoAutoStrobe&&c.servoEnabled)||(linked&&state.some(x=>!x.online||x.ledPending));
+  b.disabled=c.localLedControl?(!connected||!c.online):(pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||!!(c.servoAutoStrobe&&c.servoEnabled)||(linked&&state.some(x=>!x.online||x.ledPending)));
  });
  all(".carriage").forEach(b=>{
   const item=state[Number(b.dataset.carriage)-1];
@@ -1208,7 +1209,7 @@ for(const motor of [1,2])$("wheelTest"+motor).onclick=()=>{
  if(!wheelTestReady||selected!==1||$("wheelTest"+motor).disabled)return;
  send({type:"wheel_test",motor,stand:true});
 };
-$("lightMute").onclick=()=>{if(!$("lightMute").disabled)send({type:"light_mute",muted:!active().ledMuted})};
+$("lightMute").onclick=()=>{if(!$("lightMute").disabled)(active().localLedControl?sendRaw:send)({type:"light_mute",muted:!active().ledMuted})};
 $("recoveryReset").onclick=()=>{if(!$("recoveryReset").disabled)send({type:"recovery_reset"})};
 $("recoveryCenter").onclick=()=>{if(!$("recoveryCenter").disabled)$("zero").onclick()};
 $("quickZero").onclick=()=>{if(!$("quickZero").disabled)$("zero").onclick()};
@@ -1282,9 +1283,9 @@ for(let i=0;i<2;i++){
  const button=$(i?"servoToggle2":"servoToggle");
  button.onclick=()=>{const node=state[i];if(!button.disabled&&node)send({type:"servo",carriage:i+1,enabled:!(node.servoEnabled&&Number(node.servoPosition)!==Number(node.servoClosed))});};
 }
-$("servoAutoStrobe").onchange=event=>send({type:"servo_auto_strobe",enabled:event.target.checked});
+$("servoAutoStrobe").onchange=event=>(active().localLedControl?sendRaw:send)({type:"servo_auto_strobe",enabled:event.target.checked});
 $("servoAutoCycle").onchange=event=>send({type:"servo_auto_cycle",enabled:event.target.checked});
-all("[data-led-mode]").forEach(b=>b.onclick=()=>{if(!b.disabled)send({type:"light_mode",mode:b.dataset.ledMode})});
+all("[data-led-mode]").forEach(b=>b.onclick=()=>{if(!b.disabled)(active().localLedControl?sendRaw:send)({type:"light_mode",mode:b.dataset.ledMode})});
 function stopJog(event){
  if(jogPointer===null||(event&&event.pointerId!==undefined&&event.pointerId!==jogPointer))return;
  jogPointer=null;

@@ -689,17 +689,18 @@ function redraw(){
  if(timing&&timing.openMs===c.servoOpenMs&&timing.closedMs===c.servoClosedMs)servoTimingDraft[selected-1]=null;
  const pendingTiming=servoTimingDraft[selected-1];
  $("servoTimingPanel").hidden=gan;
-  const strobeNodes=single?[c]:state.slice(0,2);
-  const strobeReady=strobeNodes.length===(single?1:2)&&strobeNodes.every(x=>x.online&&!x.ledPending);
+  const localStrobe=!!c.localLedControl;
+  const strobeNodes=single||localStrobe?[c]:state.slice(0,2);
+  const strobeReady=strobeNodes.length===(single||localStrobe?1:2)&&strobeNodes.every(x=>x.online&&!x.ledPending);
   const strobeOn=strobeNodes.length>0&&strobeNodes.every(x=>x.servoAutoStrobe);
   $("servoAutoStrobe").checked=strobeOn;
   $("servoAutoStrobe").indeterminate=!strobeOn&&strobeNodes.some(x=>x.servoAutoStrobe);
-  $("servoAutoStrobe").disabled=!connected||!strobeReady||gan||pairRunning||pairCorridor;
-  $("servoAutoStrobe").title=single?"Строб при відкритті":"Спільне налаштування K1/K2, незалежно від синхронізації";
+  $("servoAutoStrobe").disabled=!connected||!strobeReady||gan||(!localStrobe&&(pairRunning||pairCorridor));
+  $("servoAutoStrobe").title=single||localStrobe?"Строб при відкритті":"Спільне налаштування K1/K2, незалежно від синхронізації";
  const cycleOn=strobeNodes.length>0&&strobeNodes.every(x=>x.servoAutoCycle);
  $("servoAutoCycle").checked=cycleOn;
  $("servoAutoCycle").indeterminate=!cycleOn&&strobeNodes.some(x=>x.servoAutoCycle);
- $("servoAutoCycle").disabled=$("servoAutoStrobe").disabled;
+ $("servoAutoCycle").disabled=$("servoAutoStrobe").disabled||pairRunning||pairCorridor;
  $("applyServoTiming").disabled=!cycleOn||!strobeReady||gan||pairRunning||pairCorridor||strobeNodes.some(x=>x.moving);
  for(const [id,key] of [["servoOpenSeconds","openMs"],["servoClosedSeconds","closedMs"]]){
   const input=$(id),value=(pendingTiming??{openMs:c.servoOpenMs,closedMs:c.servoClosedMs})[key];
@@ -823,11 +824,11 @@ function redraw(){
  }
  if(shared&&!legacyShared&&!sharedReady&&bothStopped)$("surveyState").textContent="";
  drawTelemetry(c,gan);
- $("lightMute").disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending;
+ $("lightMute").disabled=c.localLedControl?(!connected||!c.online):(pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending);
  $("lightMute").textContent=c.ledMuted?"Увімкнути LED":"Вимкнути LED";
  $("lightMute").setAttribute("aria-pressed",String(!!c.ledMuted));
- $("lightStatus").hidden=!c.ledSuppressed;
- $("lightStatus").textContent=c.ledSuppressed?"LED вимкнено захистом живлення":"";
+ $("lightStatus").hidden=!c.ledSuppressed&&!c.localLedControl;
+ $("lightStatus").textContent=c.ledSuppressed?"LED вимкнено критичним захистом живлення":c.localLedControl?("Команда GPIO: червоний 2="+Number(!!c.ledRedOutput)+" · зелений 39="+Number(!!c.ledGreenOutput)+" · строб 40="+Number(!!c.ledStrobeOutput)):"";
  const faults=state.flatMap((item,i)=>{
   if(!item.online)return [];
   const prefix=single?"":"Каретка "+(i+1)+" · ";
@@ -934,7 +935,7 @@ function redraw(){
  const mode=c.ledEffectiveMode||c.ledMode||"green";
  all("[data-led-mode]").forEach(b=>{
   b.setAttribute("aria-pressed",String(b.dataset.ledMode===mode));
-  b.disabled=pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||!!(c.servoAutoStrobe&&c.servoEnabled)||(linked&&state.some(x=>!x.online||x.ledPending));
+  b.disabled=c.localLedControl?(!connected||!c.online):(pairRunning||pairCorridor||!connected||!c.online||mixedGan||!!c.ledPending||!!(c.servoAutoStrobe&&c.servoEnabled)||(linked&&state.some(x=>!x.online||x.ledPending)));
  });
  all(".carriage").forEach(b=>{
   const item=state[Number(b.dataset.carriage)-1];
@@ -1204,7 +1205,7 @@ for(const motor of [1,2])$("wheelTest"+motor).onclick=()=>{
  if(!wheelTestReady||selected!==1||$("wheelTest"+motor).disabled)return;
  send({type:"wheel_test",motor,stand:true});
 };
-$("lightMute").onclick=()=>{if(!$("lightMute").disabled)send({type:"light_mute",muted:!active().ledMuted})};
+$("lightMute").onclick=()=>{if(!$("lightMute").disabled)(active().localLedControl?sendRaw:send)({type:"light_mute",muted:!active().ledMuted})};
 $("recoveryReset").onclick=()=>{if(!$("recoveryReset").disabled)send({type:"recovery_reset"})};
 $("recoveryCenter").onclick=()=>{if(!$("recoveryCenter").disabled)$("zero").onclick()};
 $("quickZero").onclick=()=>{if(!$("quickZero").disabled)$("zero").onclick()};
@@ -1278,9 +1279,9 @@ for(let i=0;i<2;i++){
  const button=$(i?"servoToggle2":"servoToggle");
  button.onclick=()=>{const node=state[i];if(!button.disabled&&node)send({type:"servo",carriage:i+1,enabled:!(node.servoEnabled&&Number(node.servoPosition)!==Number(node.servoClosed))});};
 }
-$("servoAutoStrobe").onchange=event=>send({type:"servo_auto_strobe",enabled:event.target.checked});
+$("servoAutoStrobe").onchange=event=>(active().localLedControl?sendRaw:send)({type:"servo_auto_strobe",enabled:event.target.checked});
 $("servoAutoCycle").onchange=event=>send({type:"servo_auto_cycle",enabled:event.target.checked});
-all("[data-led-mode]").forEach(b=>b.onclick=()=>{if(!b.disabled)send({type:"light_mode",mode:b.dataset.ledMode})});
+all("[data-led-mode]").forEach(b=>b.onclick=()=>{if(!b.disabled)(active().localLedControl?sendRaw:send)({type:"light_mode",mode:b.dataset.ledMode})});
 function stopJog(event){
  if(jogPointer===null||(event&&event.pointerId!==undefined&&event.pointerId!==jogPointer))return;
  jogPointer=null;
@@ -1325,13 +1326,20 @@ window.addEventListener("blur",()=>{if(pathPlaying)globalStop()});document.addEv
 setConnected(false);pathUi();
 
 const simDefaults={ledMode:"green",ledMuted:false,ledSuppressed:false,online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:100,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:true,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:2,decelM:1.5,holdM:.1,accelM:2,finalM:.10,startTime:.3,accelRate:10,decelRate:4,balancePct:50,stopM:.015,accelShare:30,brakeShare:20,brakeEstimate:.8,reactionMs:160,boundaryFactor:.8,approachGain:.9,hasIna226:true,currentLimitA:8.192,currentConfirmMs:500,servoAutoStrobe:false,servoAutoCycle:false,maxSpeed:1.9,lightTest:0,powerReason:"none",outputPwm:20,volts:11.86,amps:2.1,watts:24.9,charge:81,enc1:0,enc2:0,wheelSpeed1:1.2,wheelSpeed2:1.2,wheelPwm1:20,wheelPwm2:20,targetKmh:5,mode:"програма"};
-const demoK1={...simDefaults,centralEncoder:true,limitsEnabled:false,limitMask:0,motionLocked:false,speedCalibrationRequired:false,speedLimitKmh:5,dshotHardPercent:100,dshotLimit:814,dshotOutput:0,online:true,ready:false,powered:false,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:80,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreTicks:0,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
-const demoK2={...demoK1,centralEncoder:false,online:false,ready:false,centered:false,canZero:false};
+const demoK1={...simDefaults,localLedControl:true,ledRedOutput:true,ledGreenOutput:false,ledStrobeOutput:false,centralEncoder:true,limitsEnabled:false,limitMask:0,motionLocked:false,speedCalibrationRequired:false,speedLimitKmh:5,dshotHardPercent:100,dshotLimit:814,dshotOutput:0,online:true,ready:false,powered:false,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:80,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreTicks:0,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
+const demoK2={...demoK1,localLedControl:false,centralEncoder:false,online:false,ready:false,centered:false,canZero:false};
 const demoState={type:"state",boot:1,uptimeMs:123000,carriages:[demoK1,demoK2],linked:false,nodeOnline:false,trackConfirmed:true,soloReady:true,trackLengths:[19,19],railM:9.5,limitM:9.3584195,wheelbaseM:.283161,sharedAvailable:false,sharedMode:false,wheelTestReady:false,ui:{selected:1,drafts:[{},{}],metricPresets:[5,5]},autonomous:false};
 ws={readyState:1,send(value){
- try{const m=JSON.parse(value);if(m.type==="bldc_dshot_limit"&&m.carriage===1&&Number.isInteger(m.percent)&&m.percent>=0&&m.percent<=100){demoK1.maxPwm=m.percent;demoK1.dshotLimit=dshotValue(m.percent);}}catch{}
+ try{const m=JSON.parse(value);if(m.type==="bldc_dshot_limit"&&m.carriage===1&&Number.isInteger(m.percent)&&m.percent>=0&&m.percent<=100){demoK1.maxPwm=m.percent;demoK1.dshotLimit=dshotValue(m.percent);}
+ if(m.carriage===1&&m.type==="light_mode"&&["red","green","strobe"].includes(m.mode)){demoK1.ledMode=demoK1.ledEffectiveMode=m.mode;demoK1.ledMuted=false;demoK1.servoAutoStrobe=false;}
+ if(m.carriage===1&&m.type==="light_mute")demoK1.ledMuted=!!m.muted;
+ if(m.carriage===1&&m.type==="servo_auto_strobe")demoK1.servoAutoStrobe=!!m.enabled;
+ }catch{}
 },close(){}};
 function previewRefresh(){
+  demoK1.ledRedOutput=!demoK1.ledMuted&&demoK1.ledMode==="red";
+  demoK1.ledGreenOutput=!demoK1.ledMuted&&demoK1.ledMode==="green";
+  demoK1.ledStrobeOutput=!demoK1.ledMuted&&demoK1.ledMode==="strobe"&&Math.floor(performance.now()/125)%2===0;
   setState(demoState);
   $("status").textContent="ДЕМО · без ESP32";
   $("status").title="Усі покази умовні. Немає підключення до обладнання.";
