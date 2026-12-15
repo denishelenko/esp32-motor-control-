@@ -6,7 +6,11 @@ import tempfile
 import tarfile
 import io
 
-ROOT=Path(__file__).resolve().parent
+try:
+    Import("env")
+    ROOT=Path(env.subst("$PROJECT_DIR")).resolve()
+except NameError:
+    ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parent
 BASE="bbc6a54aa771b225e121d151f924663b766f6292"
 def prepare():

@@ -11,3 +11,5 @@ Motion is disabled by default; build and bench verification are mandatory before
 - Latest BK370 Fold UI and WebSocket/OTA reused. Local state exposes central encoder and limit mask. Radio protocol isolated from BK370; no BLDC remote profile yet. Dual-node features not validated.
 - BLDC_ENABLE_MOTION=0, reference speed unknown, 15% provisional duty cap. Verify hardware, direction, current, stop distance and effective wheel circumference on a restrained bench before enabling. No assumption of safe stopping at a physical switch.
 - 6S voltage thresholds are provisional; software undervoltage policy remains disabled as in source BK370. Hardware BMS is required.
+
+Offline preview: `previews/BLDC_Fold.html` is extracted from the firmware WebUi.h, with mock telemetry, no WebSocket connection or hardware commands. Download and open locally. It is not a hardware test.
