@@ -315,7 +315,7 @@ class Carriage {
       s.countsPerSecond[i] = motors.countsPerSecond[i];
       s.wheelMps[i] = motors.wheelMps(i);
     }
-    s.maxMps = motors.maxSpeedMps();
+    s.maxMps = motors.selectedSpeedCapMps(); // Protocol field: configured cap, not motor capability.
     s.targetCentiKmh = motors.targetCentiKmh;
     s.maxPwm = motors.maxPwm;
     s.startSpeedDkmh = motors.startSpeedDkmh;

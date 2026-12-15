@@ -50,4 +50,18 @@ inline float wheelDuty(float target,float measured,float metresPerTurn,float fee
   const float floor=std::min(slew,std::max(0.f,applied-fallRate*updateSeconds));
   return std::max(duty,floor);
 }
+
+// Common PI feedback in m/s; feed-forward is deliberately zero.
+inline float encoderSpeedDuty(float target,float measured,float ceiling,
+                              float sampleSeconds,float applied,float updateSeconds,
+                              float& integral,float riseRate) {
+  if(!std::isfinite(target)||!std::isfinite(measured)||!std::isfinite(ceiling)||
+     !std::isfinite(sampleSeconds)||!std::isfinite(applied)||!std::isfinite(updateSeconds)||
+     !std::isfinite(integral)||!std::isfinite(riseRate)||riseRate<0||
+     sampleSeconds<0||updateSeconds<0||target<=0||ceiling<=0) {
+    integral=0;return 0;
+  }
+  return wheelDuty(target,measured,1.f,0.f,ceiling,0.f,sampleSeconds,applied,
+                   updateSeconds,integral,.25f,INFINITY,riseRate);
+}
 }

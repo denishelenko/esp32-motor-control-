@@ -64,7 +64,7 @@ class MotorGroup {
   uint32_t endpointWarning() const{return endpointWarnActive_?endpointWarnSerial_:0;}
   float traceCountsPerM(unsigned i) const {return countsPerMeter_[i];}
   float traceTicksPerTurn(unsigned i) const {return wheelTurnMetres_[i]*countsPerMeter_[i];}
-  float traceReferenceCps(unsigned i) const {return referenceCountsPerSecond_[i];}
+  float traceReferenceCps(unsigned) const {return 0.f;} // Legacy log field: not measured.
   int traceDirection() const {return int8_t(direction_);}
   DriveTracePoint tracePoint(uint32_t now) const {
     DriveTracePoint p{}; p.at=now; p.speedAgeMs=now-sampledAt_;
@@ -88,7 +88,6 @@ class MotorGroup {
     for(unsigned i=0;i<2;++i){
       countsPerMeter_[i]=CentreCountsPerM;
       metersPerCount_[i]=1.f/CentreCountsPerM;
-      referenceCountsPerSecond_[i]=BLDC_REFERENCE_KMH/3.6f*CentreCountsPerM;
       wheelTurnMetres_[i]=WheelCircumferenceMm/1000.f;
     }
     encodersReady=encoder_.begin(Motors[0]);
@@ -103,10 +102,8 @@ class MotorGroup {
   bool calibrated() const {
     return countsPerMeter_[0] > 0 && countsPerMeter_[1] > 0;
   }
-  bool speedCalibrated() const { return maxSpeedMps() > 0; }
-  float maxSpeedMps() const {
-    return min(referenceCountsPerSecond_[0] * metersPerCount_[0],
-               referenceCountsPerSecond_[1] * metersPerCount_[1]);
+  float selectedSpeedCapMps() const {
+    return speedPreset(speed) ? presetKmh(speed)/3.6f : 0.f;
   }
   // Reserved legacy command cannot alter the hardware ceiling.
   bool setSpeedProfile(uint8_t start, uint32_t finish, float rampMetres, const MotionTuning& nextTuning = MotionTuning{}) {
@@ -222,7 +219,7 @@ class MotorGroup {
   MotionTuning tuning{};
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
   uint8_t limitMask() const {return esc_.limitMask();}
-  bool ready() const { return maxPwm>0 && !esc_.limitMask() && BLDC_ENABLE_MOTION && hardwareReady_ && encodersReady && calibrated() && speedCalibrated() && esc_.ready() && !faulted(); }
+  bool ready() const { return maxPwm>0 && !esc_.limitMask() && BLDC_ENABLE_MOTION && hardwareReady_ && encodersReady && calibrated() && selectedSpeedCapMps()>0 && esc_.ready() && !faulted(); }
   bool wheelsQuiet(uint32_t now, uint32_t duration) const {
     return encodersReady && now - lastEncoderChange_ >= duration;
   }
@@ -435,7 +432,7 @@ class MotorGroup {
     if (runtimeShared_ && !surveyed_ && !calibration) return false;
     if (side_ && !runtimeShared_ && !surveyed_ && (centered || int8_t(direction) != side_)) return false;
     const bool slow=calibration || (!side_ && !centered);
-    if (slow && (!calibrated() || !speedCalibrated())) return false;
+    if (slow && !calibrated()) return false;
     if (mode != Mode::Jog || direction_ != direction || calibrationJog_!=slow) {
       if (!start(Mode::Jog, direction, now, 650, slow)) return false;
       calibrationJog_=slow;
@@ -502,7 +499,7 @@ class MotorGroup {
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY,float trackingCapMps=INFINITY) {
     permitted_ = permit;
-    speedCapMps=std::min(speedCapMps,presetKmh(speed)/3.6f);
+    speedCapMps=std::min(speedCapMps,selectedSpeedCapMps());
     if(!esc_.healthy()){latch(MotorFault::PwmOutput);stop(now,"DShot fault");return;}
     applied[0]=applied[1]=esc_.applied();
     if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
@@ -762,51 +759,8 @@ class MotorGroup {
     reportDrive(now,fabsf(targetCentiKmh)/360.f,progressDifference);
   }
  private:
-  void serviceWheelTest(uint32_t now, bool freshSpeed) {
-    const unsigned i = testMotor_;
-    if (now - testStarted_ >= 15000U) { stop(now, "wheel test timeout"); return; }
-    const int64_t error = testGoal_ - count[i];
-    if (testBraked_) {
-      if (now - testBrakeAt_ < BrakeQuietMs || !wheelsQuiet(now, BrakeQuietMs)) return;
-      if (testReturning_ && !error) { stop(now, "wheel returned to starting count"); return; }
-      if (testReturning_ && testCorrections_++ >= 3) { stop(now, "wheel did not reach starting count"); return; }
-      testReturning_ = true;
-      testGoal_ = testOrigin_;
-      testLegStart_ = count[i];
-      testSign_ = testGoal_ > count[i] ? 1 : -1;
-      direction_ = testSign_ > 0 ? Direction::Right : Direction::Left;
-      testBraked_ = false;
-      integral_[i] = 0;
-      log("WHEEL", "M%u return target=%lld", i + 1, (long long)testGoal_);
-      return;
-    }
-    if (testSign_ * error <= 0) {
-      write(i, 0, now);
-      targetCentiKmh = 0;
-      effectiveTargetKmh_[i] = 0;
-      testBraked_ = true;
-      testBrakeAt_ = now;
-      return;
-    }
-    int64_t feedbackProgress=0;
-    const int64_t signedTravel = testSign_ * (count[i] - testLegStart_);
-    if (signedTravel < -6 || (feedback_[i].sample(count[i], now, feedbackProgress) && feedbackProgress <= 0)) {
-      latch(signedTravel < -6 || feedbackProgress<0 ? MotorFault::Reversed : MotorFault::NoFeedback, i + 1);
-      stop(now, "wheel test encoder feedback");
-      return;
-    }
-    if (!freshSpeed) return;
-    const float dt = speedSampleSeconds_;
-    speedSampleSeconds_ = 0;
-    const float remainingM = fabsf(float(error)) * metersPerCount_[i];
-    const float targetMps = std::clamp(sqrtf(.8f * remainingM), .06f, 1.f / 3.6f);
-    const float feedForward = targetMps * countsPerMeter_[i] / referenceCountsPerSecond_[i];
-    const float duty = wheelDuty(targetMps, testSign_ * wheelMps(i), wheelTurnMetres_[i], feedForward,
-        pwmCeiling(i), 0.f, dt, fabsf(applied[i]) / 1023.f, dt, integral_[i]);
-    targetCentiKmh = int16_t(lroundf(testSign_ * targetMps * 360.f));
-    effectiveTargetKmh_[i] = targetMps * 3.6f;
-    write(i, testSign_ * int(lroundf(1023.f * duty)), now);
-    if (faulted()) stop(now, "wheel test PWM error");
+  void serviceWheelTest(uint32_t now, bool) {
+    stop(now, "independent wheel test unavailable with central encoder");
   }
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,float speedCapMps) const {
@@ -891,7 +845,7 @@ class MotorGroup {
     if(pairCorridor_|| (std::isfinite(speedCapMps)&&speedCapMps<=.60f))targetMps=std::min(targetMps,speedCapMps*.65f);
     if(runtimeShared_&&std::isfinite(speedCapMps))targetMps=std::min(targetMps,speedCapMps*.78f);
     targetMps*=speedCapGuard_.targetScale();
-    if(speedCapGuard_.held()||scale<=0||!speedCalibrated()){
+    if(speedCapGuard_.held()||scale<=0){
       rampedTargetMps_=0;integral_[0]=integral_[1]=0;
       targetCentiKmh=0;effectiveTargetKmh_[0]=effectiveTargetKmh_[1]=0;write(0,0,now);return !faulted();
     }
@@ -899,10 +853,10 @@ class MotorGroup {
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
     const float cap=std::min(pwmCeiling(0),pwmCeiling(1))*scale;
-    const float feed=targetMps/maxSpeedMps();
-    float duty=wheelDuty(targetMps,sign*sharedFilteredMps_[0],1.f,feed,cap,
-      0.f,applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_[0],
-      .25f,INFINITY,mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond);
+    // Encoder-only PI; no estimated full-throttle speed or feed-forward.
+    float duty=encoderSpeedDuty(targetMps,sign*sharedFilteredMps_[0],cap,
+      applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_[0],
+      mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond);
     integral_[1]=integral_[0];effectiveTargetKmh_[0]=effectiveTargetKmh_[1]=sign*targetMps*3.6f;
     write(0,sign*int(std::lround(duty*1023.f)),now);
     if(faulted()){stop(now,"DShot output fault");return false;}
@@ -1141,7 +1095,7 @@ class MotorGroup {
     if(!manual&&centered&&(!side_||runtimeShared_)&&
        (leftCentreEstimate()<low_||rightCentreEstimate()>high_))return false;
     // The coordinator grants a calibration permit before the next motor tick.
-    if (!ready() || (!permitted_ && !manual) || !speedCalibrated() ||
+    if (!ready() || (!permitted_ && !manual) ||
         (!manual && ((!side_ && !centered) || (runtimeShared_ && (!centered || !surveyed_))))) return false;
     if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
                           float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) {
@@ -1286,7 +1240,7 @@ class MotorGroup {
   bool ladderCentering_ = false, ladderAscending_ = true, ladderNextRight_ = false;
   float segmentStartM_ = 0, segmentLength_ = 0, speedSampleSeconds_ = 0;
   const MotorSettings *settings_ = Motors;
-  float countsPerMeter_[2]{}, metersPerCount_[2]{}, referenceCountsPerSecond_[2]{}, wheelTurnMetres_[2]{};
+  float countsPerMeter_[2]{}, metersPerCount_[2]{}, wheelTurnMetres_[2]{};
   Encoder encoder_;
   DshotPair esc_;
   const uint8_t hardPwmCeiling_;

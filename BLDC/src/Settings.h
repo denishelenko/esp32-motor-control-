@@ -26,8 +26,8 @@ constexpr float WheelDiameterMm = BLDC_ENCODER_DIAMETER_MM;
 constexpr float WheelCircumferenceMm = WheelDiameterMm * 3.14159265358979323846f;
 constexpr float CentreCountsPerM = BLDC_ENCODER_COUNTS_PER_TURN * 1000.f / WheelCircumferenceMm;
 constexpr MotorSettings Motors[2] = {
-    {4,4,42,41,BLDC_M1_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,BLDC_REFERENCE_KMH/3.6f*CentreCountsPerM,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN},
-    {5,5,42,41,BLDC_M2_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,BLDC_REFERENCE_KMH/3.6f*CentreCountsPerM,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN}
+    {4,4,42,41,BLDC_M1_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,0.f,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN},
+    {5,5,42,41,BLDC_M2_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,0.f,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN}
 };
 // Initial values for carriage 2. Verify its wiring and encoder signs separately.
 constexpr MotorSettings Carriage2Motors[2] = {

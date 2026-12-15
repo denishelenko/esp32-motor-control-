@@ -1515,7 +1515,8 @@ class Firmware {
         fabsf(other.wheelMps[0])>.02f||fabsf(other.wheelMps[1])>.02f)return "OTHER_MOVING";
     if(moving.mode!=Mode::Idle&&moving.mode!=Mode::Jog)return "SELECTED_BUSY";
     if(!active&&pending_.op!=Op::Idle&&!(calJogNode_==node&&pending_.op==Op::Jog))return "COMMAND_ACK";
-    if(!moving.calibrated||!(moving.maxMps>0))return "MOTOR_CALIBRATION";
+    if(!moving.calibrated)return "MOTOR_CALIBRATION"; // Encoder geometry only.
+    if(!(moving.maxMps>0))return "SELECTED_BUSY";
     if(moving.centered) {
       const float base=WheelbaseMm/1000.f;
       const float limit=local_.trackLength()*.5f-base*.5f-CalibrationEndReserveM;
@@ -2729,6 +2730,8 @@ class Firmware {
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
+      obj["speedCalibrationRequired"]=false;
+      obj["speedLimitKmh"]=presetKmh(s.speed);
       obj["dshotHardPercent"]=local_.hardDshotPercent();
       obj["dshotLimit"]=local_.dshotLimit();
       obj["dshotOutput"]=local_.dshotOutput();
@@ -2845,7 +2848,7 @@ class Firmware {
       obj["faultMotor"] = s.faultMotor;
     }
     if (!online) return;
-    if (s.maxMps > 0) obj["maxSpeed"] = s.maxMps;
+    if (carriage2 && s.maxMps > 0) obj["maxSpeed"] = s.maxMps;
     if (estimated) return;
     obj["enc1"] = s.count[0];
     obj["enc2"] = s.count[1];

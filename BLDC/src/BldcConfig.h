@@ -3,18 +3,15 @@
 #if __has_include("../bldc.local.h")
 #include "../bldc.local.h"
 #endif
-// Motion remains locked until bench calibration.
+// Optional service lock; motion always requires a valid encoder and safety permit.
 #ifndef BLDC_ENABLE_MOTION
-#define BLDC_ENABLE_MOTION 0
+#define BLDC_ENABLE_MOTION 1
 #endif
 #ifndef BLDC_ENCODER_DIAMETER_MM
 #define BLDC_ENCODER_DIAMETER_MM 23.f
 #endif
 #ifndef BLDC_ENCODER_COUNTS_PER_TURN
 #define BLDC_ENCODER_COUNTS_PER_TURN 100.f
-#endif
-#ifndef BLDC_REFERENCE_KMH
-#define BLDC_REFERENCE_KMH 0.f
 #endif
 // Count one rising edge of A per encoder period.
 #ifndef BLDC_ENCODER_DECODE_X4
@@ -52,4 +49,4 @@ static_assert(BLDC_DEFAULT_DUTY_PERCENT>=1 && BLDC_DEFAULT_DUTY_PERCENT<=100);
 #define BLDC_SHUTDOWN_MV 17400
 #endif
 static_assert(BLDC_MAX_DUTY_PERCENT>0 && BLDC_MAX_DUTY_PERCENT<=100);
-static_assert(!BLDC_ENABLE_MOTION || (BLDC_ENCODER_DIAMETER_MM>0 && BLDC_REFERENCE_KMH>0));
+static_assert(BLDC_ENCODER_DIAMETER_MM>0 && BLDC_ENCODER_COUNTS_PER_TURN>0);

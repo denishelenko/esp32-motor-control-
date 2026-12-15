@@ -661,7 +661,7 @@ function redraw(){
  const c=active(),p=Number(c.position)||0,centreTarget=Number(c.target)||0;
  const limit=$("bldcLimits");
  limit.hidden=!c.centralEncoder;
- limit.textContent=c.centralEncoder?(c.limitsEnabled===false?"Кінцевики вимкнені":c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · рух заблокований до калібрування":""):"";
+ limit.textContent=c.centralEncoder?(c.limitsEnabled===false?"Кінцевики вимкнені":c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · програмне блокування руху":""):"";
 
  $("wheelTestPanel").hidden=selected!==1||c.centralEncoder===true;
  $("wheelTest1").disabled=$("wheelTest2").disabled=!connected||!wheelTestReady||!c.ready||!!c.moving;
@@ -852,7 +852,7 @@ function redraw(){
  $("driveFault").hidden=!faults.length;
  const warnings=state.flatMap((item,i)=>item.online&&item.endpointWarning&&!item.fault?["Каретка "+(i+1)+" · Попередження: не досягнуто точки. Рух завершено, центр збережено. Можна подати нову команду."]:[]);
  $("endpointWarning").textContent=warnings.join("\n");$("endpointWarning").hidden=!warnings.length;
- $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · перевищено поріг струму "+Number(c.currentLimitA||8.192).toFixed(3)+" А. Перевірте навантаження та скиньте помилку вручну.":c.locked?"Зупинка · захист живлення":c.fault?"":!c.ready?(c.powerReason&&c.powerReason!=="none"?"Приводи заблоковані · Matek: "+c.powerReason:"Приводи заблоковані"):gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":!Number.isFinite(c.maxSpeed)?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
+ $("interlock").textContent=!c.online?"Офлайн":c.overCurrent?"Зупинка · перевищено поріг струму "+Number(c.currentLimitA||8.192).toFixed(3)+" А. Перевірте навантаження та скиньте помилку вручну.":c.locked?"Зупинка · захист живлення":c.fault?"":!c.ready?(c.powerReason&&c.powerReason!=="none"?"Приводи заблоковані · Matek: "+c.powerReason:c.motionLocked?"Приводи заблоковані програмно":Number(c.maxPwm)===0?"Приводи заблоковані · тяга 0%":"Приводи заблоковані · перевірте ESC та енкодер"):gan&&!c.calibrated?"Внесіть заміри в обидва боки та довжину троса в PairSettings.h":gan&&ganLimit<=0.01?"Запас вичерпано. Встановіть каретку в центр та підтвердьте мітку":(!c.centralEncoder&&!Number.isFinite(c.maxSpeed))?"Швидкість ще не відкалібрована":!positionKnown?"Для руху в метрах позначте точку відліку":shared&&!sharedReady?"Для руху в метрах відкалібруйте обидві каретки":"";
  const feedbackNodes=shared&&!legacyShared?state:[c];
  const feedbackFault=feedbackNodes.some(x=>x.feedbackFault);
  const calibrationFault=c.calibrationFault&&!gan&&!legacyShared;
@@ -863,7 +863,7 @@ function redraw(){
  $("batteryReset").disabled=calibrationRecovery&&(!c.online||!c.canZero||c.moving||c.servoEnabled||pairRunning||calJogSettling||(shared&&!bothStopped));
  $("batteryReset").textContent=calibrationRecovery?"Скинути помилку для ручного центрування":c.overCurrent?"Скинути помилку струму":c.fault?"Скинути помилку приводів":"Скинути блокування після заряджання";
  $("zero").title=!c.online?"Каретка офлайн":c.servoEnabled?"Вимкніть сервопривід":c.canZero?"Встановити нову мітку без перезапуску":"Зупиніть колеса та перевірте енкодери";
- $("target").disabled=!c.ready||!positionKnown||!Number.isFinite(c.maxSpeed)||(gan&&ganLimit<=0.01)||(shared&&(legacyShared?!sharedReady:sharedTargetBlock!=="OK"));
+ $("target").disabled=!c.ready||!positionKnown||(!c.centralEncoder&&!Number.isFinite(c.maxSpeed))||(gan&&ganLimit<=0.01)||(shared&&(legacyShared?!sharedReady:sharedTargetBlock!=="OK"));
  $("target").title=shared&&!legacyShared?explainBlock(sharedTargetBlock):"Вибрати точку";
  if(shared&&!legacyShared&&!sharedReady&&!c.fault&&!c.locked&&!c.overCurrent)
   $("interlock").textContent=sharedMismatch?"Підтвердьте режим після зупинки обох кареток.":(sharedJogLeft[selected-1]||sharedJogRight[selected-1])?("Ручне центрування · до "+calJogKmh.toFixed(2)+" км/год. Позначте спільний фізичний центр і перемістіть каретку у свою зону."):"Ручний рух заблоковано: перевірте другу каретку, зв’язок і проміжок.";
