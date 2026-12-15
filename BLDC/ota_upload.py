@@ -5,10 +5,7 @@ from SCons.Script import COMMAND_LINE_TARGETS
 
 Import("env")
 if env.GetProjectOption("upload_protocol") == "espota":
-    root = Path(env.subst("$PROJECT_DIR")).resolve()
-    settings = root / "secrets.local.h"
-    if not settings.is_file():
-        settings = root.parent / "secrets.local.h"
+    settings = Path(env.subst("$PROJECT_DIR")).resolve().parent / "secrets.local.h"
     source = settings.read_text(encoding="utf-8-sig") if settings.is_file() else ""
     match = re.search(r'^\s*#define\s+MC_OTA_PASSWORD\s+"([^"\r\n]*)"', source, re.MULTILINE)
     password = match.group(1) if match else ""

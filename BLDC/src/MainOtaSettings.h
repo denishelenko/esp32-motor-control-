@@ -1,10 +1,11 @@
 #pragma once
-#if __has_include("../secrets.local.h")
-#include "../secrets.local.h"
-#elif __has_include("../../secrets.local.h")
+#if __has_include("../../secrets.local.h")
 #include "../../secrets.local.h"
 #else
-#error Create BLDC/secrets.local.h from BLDC/secrets.example.h
+#error Create secrets.local.h in the repository root
+#endif
+#if defined(BLDC_HOME_WIFI)
+static_assert(sizeof(MC_HOME_SSID)>1, "Set MC_HOME_SSID in root secrets.local.h");
 #endif
 
 // The USB CLI name overrides a local default.

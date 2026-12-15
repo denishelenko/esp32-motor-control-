@@ -76,8 +76,15 @@ constexpr char RemoteSSID[] = MC_AP_SSID "-Remote";
 constexpr char Password[] = MC_WIFI_PASSWORD;
 static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
-constexpr uint8_t MainMac[6] = {0x7C, 0x4F, 0xAD, 0x21, 0xDD, 0x44};
-constexpr uint8_t RemoteMac[6] = {0xCC, 0x68, 0xC7, 0x83, 0xBB, 0xA0};
+// Optional BLDC radio identities. Unconfigured means local Main only.
+#ifndef BLDC_MAIN_MAC
+#define BLDC_MAIN_MAC {0,0,0,0,0,0}
+#endif
+#ifndef BLDC_REMOTE_MAC
+#define BLDC_REMOTE_MAC {0,0,0,0,0,0}
+#endif
+constexpr uint8_t MainMac[6] = BLDC_MAIN_MAC;
+constexpr uint8_t RemoteMac[6] = BLDC_REMOTE_MAC;
 constexpr const uint8_t* roleMac(bool logical2) {
   return physicalCarriage2(logical2)?RemoteMac:MainMac;
 }

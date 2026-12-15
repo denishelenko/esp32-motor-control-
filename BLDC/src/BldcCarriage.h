@@ -106,15 +106,20 @@ class Firmware {
     const String mac = WiFi.macAddress();
     log("WIFI", "station MAC=%s", mac.c_str());
     if constexpr(Role!=0&&!MixedGan) {
-      uint8_t actual[6]{};
-      identityOk_=esp_wifi_get_mac(WIFI_IF_STA,actual)==ESP_OK&&memcmp(actual,roleMac(Role==2),6)==0;
+      uint8_t actual[6]{}, unset[6]{};
+      const bool configured=memcmp(roleMac(Role==2),unset,6)!=0;
+      identityOk_=!configured||(esp_wifi_get_mac(WIFI_IF_STA,actual)==ESP_OK&&memcmp(actual,roleMac(Role==2),6)==0);
+      if(!configured)log("BOOT","BLDC local mode; no fixed MAC configured");
       log("BOOT","logical K%d physical=%u swapped=%d MAC match=%d",Role,
           unsigned(physicalNumber(Role==2)),SwapCarriageRoles,identityOk_);
       if(!identityOk_)log("FAULT","Wrong hardware role profile; motion and radio blocked; OTA recovery available");
     }
     if constexpr (HomeWifi) {
       WiFi.setAutoReconnect(true);
-      if (StationSsid[0]) WiFi.begin(StationSsid, StationPassword);
+      if (StationSsid[0]) {
+        log("WIFI","Connecting to SSID=%s",StationSsid);
+        WiFi.begin(StationSsid, StationPassword);
+      }
       else log("WIFI", "%s", MixedGan ? "set WifiSsid and WifiPassword in PairSettings.h" :
           "set MC_HOME_SSID and MC_WIFI_PASSWORD in secrets.local.h");
     } else {
@@ -255,7 +260,11 @@ class Firmware {
       });
       if constexpr (!HomeWifi) log("WEB", "http://%s.local/ or http://192.168.4.1/", deviceName_.c_str());
     }
-    if constexpr (Role != 0) if(identityOk_)startRadio();
+    if constexpr (Role != 0) {
+      const uint8_t unset[6]{};
+      if(identityOk_&&memcmp(roleMac(Role==2),unset,6)!=0)startRadio();
+      else log("RADIO","Disabled until BLDC MAC addresses are configured");
+    }
   }
 
   void tick() {
@@ -267,7 +276,14 @@ class Firmware {
     networkDiag_.tick(millis());
     if constexpr (HomeWifi) serviceHomeWifi();
     if (otaReady_) ArduinoOTA.handle();
-    if(!identityOk_){delay(1);return;}
+    if(!identityOk_){
+      // Diagnostics remain available; command handlers reject operation.
+      if constexpr (Role!=2) {
+        server_.handleClient();socket_.loop();
+        if(millis()-broadcastAt_>=200)broadcast(millis());
+      }
+      delay(1);return;
+    }
     if constexpr (Role != 2) {
       expireOperator(millis());
       uint32_t at=millis();
@@ -712,7 +728,7 @@ class Firmware {
     unsigned clients=0;
     if constexpr (Role != 2) clients=socket_.connectedClients();
     networkDiag_.serialize(d, HomeWifi, boot_, clients);
-    d["role"]=Role; d["mixed"]=MixedGan;
+    d["role"]=Role; d["mixed"]=MixedGan; d["identity_ok"]=identityOk_;
     if constexpr (Role != 0) {
       const uint32_t now=millis();
       const bool online=diagnosticRadioOnline(now);
@@ -767,6 +783,11 @@ class Firmware {
   }
   void serviceHomeWifi() {
     const IPAddress current = networkReady() ? WiFi.localIP() : IPAddress();
+    const uint32_t now=millis();
+    if(current==IPAddress() && now-wifiReportAt_>=5000U){
+      wifiReportAt_=now;
+      log("WIFI","Waiting SSID=%s status=%d reason=%lu",StationSsid,int(WiFi.status()),(unsigned long)networkDiag_.reason.load());
+    }
     if (current == homeIp_) return;
     if (homeIp_ != IPAddress()) {
       if (otaReady_) {
@@ -2008,6 +2029,10 @@ class Firmware {
     const char *type = d["type"] | "";
     const uint32_t now = millis();
     if (criticalStandby_) return;
+    if (!identityOk_ && strcmp(type,"ping") && strcmp(type,"emergency_stop")) {
+      notifyClient("MAC BLDC не збігається. Керування заблоковане.");
+      return;
+    }
     if (!strcmp(type, "emergency_stop")) {
       stopBoth(now,"emergency stop from browser"); lease_.release();
       notifyClient("СТОП: обидві каретки."); return;
@@ -2703,7 +2728,7 @@ class Firmware {
       obj["centralEncoder"]=true;obj["centreTicks"]=s.count[0];
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
-      obj["motionLocked"]=!BLDC_ENABLE_MOTION;
+      obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
       obj["dshotHardPercent"]=local_.hardDshotPercent();
       obj["dshotLimit"]=local_.dshotLimit();
       obj["dshotOutput"]=local_.dshotOutput();
@@ -2785,7 +2810,7 @@ class Firmware {
     if (s.mode == Mode::WheelTest) obj["wheelTest"] = true;
     obj["centered"] = s.centered;
     obj["calibrated"] = s.calibrated;
-    obj["ready"] = s.ready;
+    obj["ready"] = s.ready && identityOk_;
     obj["canZero"] = s.canZero;
     obj["referenceFault"] = s.fault == MotorFault::WheelMismatch || s.fault == MotorFault::TrackOverrun;
     obj["recenterRequired"] = !SharedCable&&!MixedGan&&(s.fault==MotorFault::WheelMismatch||
@@ -2974,6 +2999,7 @@ class Firmware {
   uint32_t radioRxPackets_=0, radioDisconnects_=0, radioMaxGapMs_=0;
   bool diagnosticWasOnline_=false;
   IPAddress homeIp_;
+  uint32_t wifiReportAt_=0;
   bool runtimeShared_=false, remoteRuntimeShared_=false, runtimeFault_=false;
   uint32_t sharedInitAt_=0;
   bool trackSyncNeeded_=false,trackSyncAttempted_=false,trackSyncHadFault_=false;

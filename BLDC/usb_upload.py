@@ -1,6 +1,7 @@
 """Flash BLDC over USB while retaining the selected Wi-Fi profile."""
 import argparse
 import configparser
+import os
 from pathlib import Path
 import re
 import shutil
@@ -44,8 +45,11 @@ def main():
         path = Path(file.name)
         config.write(file)
     try:
+        child_env = os.environ.copy()
+        # Do not let stale BK370 shell flags override this profile.
+        child_env.pop("PLATFORMIO_BUILD_FLAGS", None)
         return subprocess.call(command + ["run", "-c", str(path), "-e", args.profile,
-                                         "-t", "upload", "--upload-port", args.port], cwd=ROOT)
+                                         "-t", "upload", "--upload-port", args.port], cwd=ROOT, env=child_env)
     finally:
         path.unlink(missing_ok=True)
 

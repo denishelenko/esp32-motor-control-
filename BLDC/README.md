@@ -4,7 +4,7 @@ Standalone BLDC firmware with the Fold web UI. The source was originally adapted
 
 ## First USB upload
 
-Copy `secrets.example.h` to `secrets.local.h` inside BLDC and set your Wi-Fi and OTA credentials. For existing installations, the repository-root secrets.local.h is an optional fallback; local BLDC credentials take precedence.
+Use the shared `secrets.local.h` in the repository root for all motor projects. BLDC ignores any copy inside its own folder.
 
 From BLDC/:
 
@@ -32,3 +32,5 @@ Profiles: main (AP), main_ota (home Wi-Fi), main_usb (AP via USB), main_ota_usb 
 - Local WebSocket UI and Main OTA retained. BLDC Remote not validated/implemented; existing pair UI compatibility is not a validated two-node system.
 - `src/` and `boards/` are tracked. `.pio/`, legacy `.generated/`, local credential headers and temporary USB configuration files are ignored. Edit `src/` directly.
 - Previous generated version built successfully on the user's machine. This standalone migration has not yet been compiled or hardware-tested here. `previews/BLDC_Fold.html` is an offline mock of the UI, not connected to hardware.
+
+Wi-Fi diagnostics: `pio device monitor --port COM11 --baud 115200`, then press RESET/EN. Boot reports STA/AP, SSID, connection status and disconnect reason every 5 seconds until an IP is obtained. BLDC local Main no longer requires the old BK370 MAC. Radio remains disabled until its own Main/Remote MACs are explicitly configured via BLDC_MAIN_MAC / BLDC_REMOTE_MAC (in bldc.local.h). A configured mismatching MAC keeps operation blocked but permits network diagnostics. The motion calibration lock is unchanged.
