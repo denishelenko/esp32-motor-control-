@@ -1,0 +1,4 @@
+.pio/
+.generated/
+boards/
+bldc.local.h

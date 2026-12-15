@@ -1,0 +1,4 @@
+#include <Arduino.h>
+#include <BK370Carriage.h>
+void setup(){bk370::begin<1>();}
+void loop(){bk370::tick<1>();}
