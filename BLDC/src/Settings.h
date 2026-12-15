@@ -40,8 +40,8 @@ constexpr const MotorSettings (&motorSettingsFor(bool carriage2))[2] {
 constexpr double NominalCountsPerWheel = BLDC_ENCODER_COUNTS_PER_TURN;
 constexpr float NominalWheelRpm = 0.f;
 constexpr uint8_t ServoPin=1, StrobePin=40, GreenPin=39, RedPin=2;
-#if BLDC_ROLE != 1
-#error BLDC currently supports only Main
+#if BLDC_ROLE != 0 && BLDC_ROLE != 1
+#error BLDC supports Single or Main
 #endif
 constexpr uint16_t ServoTravel90Ms = 350;
 constexpr uint16_t ServoOpenDwellMs = 1200;

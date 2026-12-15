@@ -15,5 +15,5 @@
 #include <MainOtaSettings.h>
 #include <BldcCarriage.h>
 
-void setup() { bldc::begin<1>(); }
-void loop() { bldc::tick<1>(); }
+void setup() { bldc::begin<BLDC_ROLE>(); }
+void loop() { bldc::tick<BLDC_ROLE>(); }

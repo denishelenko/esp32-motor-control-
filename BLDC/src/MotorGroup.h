@@ -1,6 +1,5 @@
 #pragma once
 #include "MotionTypes.h"
-#include "WheelBalance.h"
 #include "MotorOutput.h"
 #include "DshotPair.h"
 #include "SpeedProfile.h"
@@ -74,10 +73,10 @@ class MotorGroup {
     p.phase=softStopping_?5:reversalWaiting_?3:waiting_?4:uint8_t(finalPhase_);
     p.fault=uint8_t(fault);p.faultMotor=faultMotor;
     p.requestedKmh=mode==Mode::WheelTest?1.f:presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
-    p.saturationRef=wheelBalance_.saturationReference();
+    p.saturationRef=0.f;
     for(unsigned i=0;i<2;++i){p.raw[i]=count[i];p.relative[i]=countFromReference(i);p.speedKmh[i]=wheelMps(i)*3.6f;
       p.rpm[i]=NAN;
-      p.effectiveKmh[i]=effectiveTargetKmh_[i];p.trimKmh[i]=wheelBalance_.trim(i)*3.6f;
+      p.effectiveKmh[i]=effectiveTargetKmh_[i];p.trimKmh[i]=0.f;
       p.pi[i]=integral_[i];p.pwm[i]=applied[i];}
     return p;
   }
@@ -227,7 +226,7 @@ class MotorGroup {
   bool referenceInsideLimits() const {
     const float l=leftCentreEstimate(),r=rightCentreEstimate();
     return centered&&calibrated()&&encodersReady&&std::isfinite(l)&&std::isfinite(r)&&
-        r-l<wheelMismatchLimit()&&l>=low_&&r<=high_;
+        l>=low_&&r<=high_;
   }
   bool resetEligible() const {
     if(!faulted()||!hardwareReady_||requiresRecenter())return false;
@@ -262,8 +261,8 @@ class MotorGroup {
       low_=-g.outer();high_=g.outer();
     }
     fault=MotorFault::None;faultMotor=0;target=position;
-    for(auto& check:feedback_)check.reset();
-    wheelBalance_.reset();feedbackSuspectMask_=0;
+    centreFeedback_.reset();
+    feedbackSuspectMask_=0;
     log("ENCODER","calibration prepared; reference valid=%d; no automatic motion",centered);
     return true;
   }
@@ -312,12 +311,12 @@ class MotorGroup {
     for (unsigned i = 0; i < 2; ++i) {
       origin_[i] = sampledCounts_[i] = count[i];
       countsPerSecond[i] = integral_[i] = 0;
-      feedback_[i].update(0, count[i], now);
+      centreFeedback_.reset();
     }
     sampledAt_ = now;
     speedSampleSeconds_ = 0;
     waiting_ = false;
-    wheelBalance_.reset();
+    
     centered = true;
     endpointWarnActive_=false;
     surveyed_ = false;
@@ -347,11 +346,11 @@ class MotorGroup {
        !refreshEncoders(now)||!pairQuiet(now))return false;
     if(centered&&calibrated()) {
       const float l=leftCentreEstimate(),r=rightCentreEstimate();
-      if(!std::isfinite(l)||!std::isfinite(r)||r-l>=wheelMismatchLimit()||
+      if(!std::isfinite(l)||!std::isfinite(r)||
          l<low_||r>high_)return false;
     }
     if(!resetFault(now))return false;
-    for(auto& check:feedback_)check.reset();
+    centreFeedback_.reset();
     feedbackSuspectMask_=0;
     log("FEEDBACK","Operator verified position; fault cleared, origins preserved; new command required");
     return true;
@@ -361,18 +360,15 @@ class MotorGroup {
     if (mode != Mode::Idle || applied[0] || applied[1] || now - faultAt_ < 500 || !hardwareReady_ ||
         !refreshEncoders(now) || !wheelsQuiet(now, ReferenceQuietMs) || now - lastPowered_ < ReferenceQuietMs) return false;
     if (!resetReady(now)) return false;
-    if (fault == MotorFault::WheelMismatch && centered &&
-        fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
-              float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) return false;
     if (fault == MotorFault::TrackOverrun && centered &&
         (leftCentreEstimate() < low_ || rightCentreEstimate() > high_)) return false;
     if(!esc_.healthy())return false;
     log("FAULT", "cleared %s after motor outputs and encoders became quiet", motorFaultMessage(fault));
     fault = MotorFault::None;
     faultMotor = 0;
-    for(auto& check:feedback_)check.reset();
+    centreFeedback_.reset();
     feedbackSuspectMask_=0;
-    wheelBalance_.reset();
+    
     return true;
   }
   void setSpeed(uint8_t kmh) {
@@ -481,7 +477,7 @@ class MotorGroup {
     }
     if (applied[0] || applied[1]) lastPowered_ = now;
     softStopping_ = false;
-    rampedTargetMps_=0;speedCapGuard_.reset();
+    rampedTargetMps_=0;brakingStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
     mode = Mode::Idle;
     targetCentiKmh = 0;
     waiting_ = false;
@@ -491,7 +487,7 @@ class MotorGroup {
     feedbackSuspectMask_=0;endpoint_.reset();
     finalPhase_ = FinalPhase::Drive;
     for (unsigned i = 0; i < 2; ++i) {
-      integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);feedback_[i].reset();
+      integral_[i]=0;effectiveTargetKmh_[i]=0;write(i,0,now);centreFeedback_.reset();
     }
     if((requiresRecenter()||fault==MotorFault::EncoderRead||fault==MotorFault::Reversed)&&centered&&(!side_||runtimeShared_)) {
       centered=surveyed_=false;stopPending_=false;
@@ -510,7 +506,7 @@ class MotorGroup {
     if (pairCorridor_) speedCapMps=min(speedCapMps,PairTestMaxMps);
     if (mode==Mode::Jog && calibrationJog_) speedCapMps=min(speedCapMps,CalibrationJogMps);
     if (!refreshEncoders(now)) { stop(now, "encoder read error"); return; }
-    for(auto& check:feedback_)check.update(applied[0],count[0],now);
+    centreFeedback_.update(applied[0],count[0],now);
     const uint32_t sampleMs = now - sampledAt_;
     const bool freshSpeed = sampleMs >= 20;
     if (freshSpeed) {
@@ -555,7 +551,7 @@ class MotorGroup {
     if (runtimeShared_ && !surveyed_) updateRuntimeZone(now);
     const float overrunM = side_ && !runtimeShared_ ? SharedOverrunM : 0.0f;
     if(positionKnown&&endpointWarnActive_&&!faulted()&&!referenceInsideLimits()) {
-      latch((rightCentreEstimate()-leftCentreEstimate()>=wheelMismatchLimit())?MotorFault::WheelMismatch:MotorFault::TrackOverrun);
+      latch(MotorFault::TrackOverrun);
       endpointWarnActive_=false;stop(now,"endpoint position outside safe geometry");return;
     }
     if (positionKnown && !faulted() && !manualCalibration &&
@@ -565,18 +561,6 @@ class MotorGroup {
       latch(MotorFault::TrackOverrun);
       stop(now, "track boundary overrun");
       return;
-    }
-    if(runtimeShared_&&positionKnown&&mode!=Mode::WheelTest&&
-        (!std::isfinite(wheel[0]-wheel[1])||fabsf(wheel[0]-wheel[1])>=SharedWheelFaultM)) {
-      if(!faulted()) {
-        log("ENCODER","shared geometry M1=%+.3f M2=%+.3f delta=%+.1f cm limit=20 cm",
-            double(wheel[0]),double(wheel[1]),double((wheel[0]-wheel[1])*100.f));
-        log("ENCODER","M1/M2 ticks=%lld/%lld PWM=%d/%d speed=%.2f/%.2f km/h",
-            (long long)count[0],(long long)count[1],applied[0],applied[1],
-            double(wheelMps(0)*3.6f),double(wheelMps(1)*3.6f));
-      }
-      latch(MotorFault::WheelMismatch);
-      stop(now,"shared wheel geometry >= 20 cm");return;
     }
     if (!permit || faulted()) { stop(now, "interlock"); return; }
     if (mode == Mode::Idle) return;
@@ -590,20 +574,16 @@ class MotorGroup {
     if (softStopping_) {
       const int sign=int8_t(direction_);
       const float room=sign>0 ? high_-rightAxleCentre : leftAxleCentre-low_;
-      if (!positionKnown || fabsf(wheel[0]-wheel[1])>0.5f) {
-        if (positionKnown) latch(MotorFault::WheelMismatch);
-        stop(now, "soft stop · encoder interlock"); return;
+      if (!positionKnown) {
+        stop(now, "soft stop · position unavailable"); return;
       }
       if (room<=SoftStopReserveM || now-softStopAt_>=SoftStopMaxMs ||
           (isfinite(speedCapMps) && max(fabsf(wheelMps(0)),fabsf(wheelMps(1)))>=speedCapMps)) {
         stop(now, "soft stop · safety limit"); return;
       }
-      for (unsigned i=0;i<2;++i) {
-        int64_t progress;
-        if (feedback_[i].sample(count[i],now,progress) && progress<=0) {
-          latch(progress<0 ? MotorFault::Reversed : MotorFault::NoFeedback,i+1);
-          stop(now, "soft stop · motor feedback fault"); return;
-        }
+      int64_t progress;
+      if (centreFeedback_.sample(count[0],now,progress) && progress<=0) {
+        stop(now, "soft stop · central feedback unavailable"); return;
       }
       const float actual=max(sign*wheelMps(0),sign*wheelMps(1));
       if (sign*wheelMps(0)<-.10f || sign*wheelMps(1)<-.10f ||
@@ -630,12 +610,7 @@ class MotorGroup {
       return;
     }
     if (mode == Mode::WheelTest) {
-      if (positionKnown && fabsf(wheel[0] - wheel[1]) > 0.5f) {
-        latch(MotorFault::WheelMismatch);
-        stop(now, "encoders disagree");
-      } else {
-        serviceWheelTest(now, freshSpeed);
-      }
+      serviceWheelTest(now, freshSpeed);
       return;
     }
     if (reversalWaiting_) {
@@ -663,17 +638,6 @@ class MotorGroup {
     const float boundaryLeft = manualCalibration&&positionKnown?
         calibrationRoom(wheel[0],wheel[1],physicalLimit,sign):
         (sign > 0 ? high_ - rightAxleCentre : leftAxleCentre - low_);
-    const bool nearEdge=positionKnown && boundaryLeft<=decelDm/10.f;
-    if (centered && calibrated() && fabsf(wheel[0] - wheel[1]) >= wheelMismatchLimit()) {
-      log("FAULT", "M1=%+.3f m M2=%+.3f m difference=%+.3f m PWM=%d/%d",
-          wheel[0], wheel[1], wheel[0] - wheel[1], applied[0], applied[1]);
-      const unsigned ahead = int8_t(direction_)*(wheel[0]-wheel[1])>0 ? 0 : 1;
-      log("FAULT", "goal=%.2f preset=%.1f M1=%.2f M2=%.2f", fabsf(targetCentiKmh)/100.f,presetKmh(speed),fabsf(wheelMps(0))*3.6f,fabsf(wheelMps(1))*3.6f);
-      log("SLIP", "M%u leads M%u %s%s; slip?",ahead+1,2-ahead,directionName(),nearEdge?" edge":"");
-      latch(MotorFault::WheelMismatch, ahead+1);
-      stop(now, "encoders disagree");
-      return;
-    }
     if (positionKnown && boundaryLeft <= stopLeadM() &&
         (mode == Mode::Timed || mode == Mode::Jog)) { stop(now, "track limit"); return; }
 
@@ -712,7 +676,7 @@ class MotorGroup {
         return;
       }
 
-      if(endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
+      if(BLDC_ENABLE_RADIO && endpoint_.active())endpointMissing=endpoint_.sample(now,count,applied,finalPhase_!=FinalPhase::Brake);
       const bool precision=precisionActive(sign);
       const float toward=std::max({0.f,sign*wheelMps(0),sign*wheelMps(1)});
       const bool linked=linkedFineApproach();
@@ -732,7 +696,7 @@ class MotorGroup {
       }
     }
     const bool creeping = finalPhase_ == FinalPhase::Creep;
-    if(endpoint_.active() && ordinaryPositionCommand()) {
+    if(BLDC_ENABLE_RADIO && endpoint_.active() && ordinaryPositionCommand()) {
       const uint8_t missing=endpointMissing;
       if(missing) {
         // Read both channels before classifying a final-approach timeout.
@@ -746,11 +710,10 @@ class MotorGroup {
       }
     }
     int64_t progress;
-    if(feedback_[0].sample(count[0],now,progress)&&progress<=0){
-      if(progress<0 || !endpoint_.active() || !ordinaryPositionCommand()){
-        latch(progress<0?MotorFault::Reversed:MotorFault::NoFeedback);
-        stop(now,"central encoder feedback fault");return;
-      }
+    if(centreFeedback_.sample(count[0],now,progress)&&progress<=0){
+      log("WARN","Central feedback: %s",progress<0?"reverse motion":"no progress");
+      stop(now,progress<0?"central encoder direction warning":"central encoder no progress; new command required");
+      return;
     }
     if (now - lastPowered_ < 100) return;
     if (now - lastUpdate_ < 20) return;
@@ -784,6 +747,11 @@ class MotorGroup {
       return std::min({limitMps,.10f,std::sqrt(2.f*PairBrakeMps2*std::max(0.f,distance-stopLeadM()))});
     }
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
+    if(positionKnown&&positioning&&!BLDC_ENABLE_RADIO) {
+      const auto plan=adaptivePlan(limitMps);
+      return std::min(plan.demand(remaining,elapsed/1000.f,startMps,tuning.startDs/10.f),
+                      plan.safeSpeed(boundaryLeft-.04f));
+    }
     if(positionKnown&&adaptiveOrdinaryTravel()) {
       const auto plan=adaptivePlan(limitMps);
       // Time-based acceleration; target and track envelopes remain independent.
@@ -853,6 +821,11 @@ class MotorGroup {
       rampedTargetMps_=0;integral_[0]=integral_[1]=0;
       targetCentiKmh=0;effectiveTargetKmh_[0]=effectiveTargetKmh_[1]=0;write(0,0,now);return !faulted();
     }
+    // Once the distance envelope starts falling, do not accelerate again.
+    if(!BLDC_ENABLE_RADIO && positionCommand()) {
+      if(targetMps+0.001f<rampedTargetMps_) brakingStarted_=true;
+      if(brakingStarted_)targetMps=std::min(targetMps,rampedTargetMps_);
+    }
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+std::max(.15f,tuning.accelDkmh/36.f)*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
@@ -862,6 +835,11 @@ class MotorGroup {
     float duty=encoderSpeedDuty(targetMps,sign*sharedFilteredMps_[0],cap,
       applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_[0],
       mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond);
+    // First nonzero command is DShot 80; subsequent commands use PI.
+    if(targetMps>0.f && cap>=1.f/1023.f && !startupOutputSeen_) {
+      if(!applied[0])duty=1.f/1023.f;
+      else startupOutputSeen_=true;
+    }
     integral_[1]=integral_[0];effectiveTargetKmh_[0]=effectiveTargetKmh_[1]=sign*targetMps*3.6f;
     write(0,sign*int(std::lround(duty*1023.f)),now);
     if(faulted()){stop(now,"DShot output fault");return false;}
@@ -950,14 +928,16 @@ class MotorGroup {
     const bool known=centered&&calibrated()&&encodersReady&&hardwareReady_&&!faulted();
     const float l=leftCentreEstimate(),r=rightCentreEstimate();
     const bool bounds=std::isfinite(l)&&std::isfinite(r)&&l>=low_&&r<=high_;
-    const bool agree=std::isfinite(l)&&std::isfinite(r)&&r-l<wheelMismatchLimit();
+    const bool agree=std::isfinite(l)&&std::isfinite(r);
     const bool bothMoved=endpoint_.active()&&int8_t(direction_)*endpoint_.travel(0,count[0])>0&&
         int8_t(direction_)*endpoint_.travel(1,count[1])>0;
     // Never turn a pair corridor failure or unilateral feedback loss into a warning.
     if(!pairCorridor_&&endpointCanWarn(missing,known,bounds,agree,bothMoved)){
       endpointWarnSerial_=nextRecoverySerial(endpointWarnSerial_);endpointWarnActive_=true;
       log("WARN","endpoint stopped short; reference retained; new command required");
-    } else if(!agree&&known)latch(MotorFault::WheelMismatch,motor);
+    } else if(!BLDC_ENABLE_RADIO && known && bounds) {
+      log("WARN","BLDC target incomplete; new command required");
+    } else if(!agree&&known)latch(MotorFault::TrackOverrun);
     else if(missing)latch(MotorFault::NoFeedback,motor);
     else latch(MotorFault::TargetNotReached,motor);
     stop(now,reason);
@@ -992,7 +972,7 @@ class MotorGroup {
     }
     if (finalPhase_ == FinalPhase::Creep) return false;
     if (now - brakeAt_ < BrakeQuietMs || now - lastEncoderChange_ < BrakeQuietMs) return true;
-    if (mode == Mode::Park && fabsf(remaining) > tolerance) {
+    if (BLDC_ENABLE_RADIO && mode == Mode::Park && fabsf(remaining) > tolerance) {
       if (parkCorrections_ >= ParkCorrectionLimit) {
         stop(now, "park correction limit");
         return true;
@@ -1004,7 +984,7 @@ class MotorGroup {
       log("PARK", "correction=%u remaining=%+.3f m", parkCorrections_, target - position);
       return true;
     }
-    if (remaining > tolerance && (mode == Mode::Park || mode == Mode::Survey)) {
+    if (BLDC_ENABLE_RADIO && remaining > tolerance && (mode == Mode::Park || mode == Mode::Survey)) {
       finalPhase_ = FinalPhase::Creep;
       brakeAt_ = now;
       log("BRAKE", "wheels stopped short; creep remaining=%.3f m", remaining);
@@ -1087,6 +1067,7 @@ class MotorGroup {
     count[0]=count[1]=current;encodersReady=true;return true;
   }
   void latch(MotorFault reason, uint8_t motor = 0) {
+    if(reason==MotorFault::WheelMismatch)return;
     if (faulted()) return;
     fault = reason;
     faultMotor = motor;
@@ -1102,12 +1083,6 @@ class MotorGroup {
     // The coordinator grants a calibration permit before the next motor tick.
     if (!ready() || (!permitted_ && !manual) ||
         (!manual && ((!side_ && !centered) || (runtimeShared_ && (!centered || !surveyed_))))) return false;
-    if (centered && fabsf(float(count[0] - origin_[0]) * metersPerCount_[0] -
-                          float(count[1] - origin_[1]) * metersPerCount_[1]) >= wheelMismatchLimit()) {
-      latch(MotorFault::WheelMismatch);
-      stop(now, "encoders disagree before start");
-      return false;
-    }
     const bool reversing = direction != direction_;
     if (mode != Mode::Idle && !waiting_) stop(now, "replaced");
     reversalWaiting_ = reversing && (now - lastPowered_ < ReferenceQuietMs || !wheelsQuiet(now, ReferenceQuietMs));
@@ -1120,16 +1095,16 @@ class MotorGroup {
     started_ = now;
     segmentStartM_ = position;
     resetSync();
-    rampedTargetMps_=0;speedCapGuard_.reset();
+    rampedTargetMps_=0;brakingStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
     duration_ = duration;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
-    wheelBalance_.reset();
+    
     diagnostics_.reset();
     feedbackSuspectMask_=0;endpoint_.reset();endpointReport_=EndpointReport{};endpointWarnActive_=false;
     for (unsigned i = 0; i < 2; ++i) {
       integral_[i] = 0; effectiveTargetKmh_[i]=0;sharedFilteredMps_[i]=wheelMps(i);
-      feedback_[i].reset();
+      centreFeedback_.reset();
     }
     return true;
   }
@@ -1215,7 +1190,7 @@ class MotorGroup {
     if(!esc_.command(val)){latch(MotorFault::PwmOutput);esc_.command(0);}
     if(!val||faulted()){
       applied[0]=applied[1]=0;
-      for(auto& check:feedback_)check.update(0,count[0],now);
+      centreFeedback_.update(0,count[0],now);
     }
   }
   uint8_t testMotor_ = 0, testCorrections_ = 0;
@@ -1257,14 +1232,13 @@ class MotorGroup {
   const uint8_t hardPwmCeiling_;
   bool limitLogged_=false;
   uint32_t encoderRetryAt_[2]{};
-  MotorFeedbackCheck feedback_[2];
+  MotorFeedbackCheck centreFeedback_;
   EndpointProgress endpoint_;
   EndpointSpeedBalance endpointBalance_;
   EndpointReport endpointReport_;
   uint32_t endpointWarnSerial_=0;
   bool endpointWarnActive_=false;
   uint8_t feedbackSuspectMask_=0;
-  WheelBalance wheelBalance_;
   SpeedCapGuard speedCapGuard_;
   SyncMetrics sync_;
   int64_t syncOrigin_[2]{};
@@ -1273,6 +1247,7 @@ class MotorGroup {
   int64_t origin_[2]{};
   int64_t sampledCounts_[2]{};
   float integral_[2]{}, sharedFilteredMps_[2]{},rampedTargetMps_=0;
+  bool brakingStarted_=false, startupOutputSeen_=false;
   bool hardwareReady_ = false, permitted_ = false, waiting_ = false, pwmReady_[2]{};
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
