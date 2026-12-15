@@ -9,9 +9,11 @@ Motion is disabled by default; build and bench verification are mandatory before
 - 500 ms minimum zero interval before reversal plus direction command frames and settling; actual reversal may take longer.
 - Matek INA228/238 R0002, addresses 0x45/0x44/0x41; ESC feed only. 8.192 A is a software threshold, not sensor saturation.
 - Latest BK370 Fold UI and WebSocket/OTA reused. Local state exposes central encoder and limit mask. Radio protocol isolated from BK370; no BLDC remote profile yet. Dual-node features not validated.
-- BLDC_ENABLE_MOTION=0, reference speed unknown, 15% initial adjustable DShot ceiling (80–1000; 100% = 1000). Verify hardware, direction, current, stop distance and effective wheel circumference on a restrained bench before enabling. No assumption of safe stopping at a physical switch.
+- BLDC_ENABLE_MOTION=0, reference speed unknown, 80% initial adjustable DShot ceiling (80–1000; 100% = 1000). Verify hardware, direction, current, stop distance and effective wheel circumference on a restrained bench before enabling. No assumption of safe stopping at a physical switch.
 - 6S voltage thresholds are provisional; software undervoltage policy remains disabled as in source BK370. Hardware BMS is required.
 
 Offline preview: `previews/BLDC_Fold.html` is extracted from the firmware WebUi.h, with mock telemetry, no WebSocket connection or hardware commands. Download and open locally. It is not a hardware test.
 
-DShot scale: 0 = STOP; 1% = 80; 100% = 1000. A shared PI output is mapped monotonically from 0..1023 internal units. The physical throttle command is never above 1000. The Settings panel permits changing the common ceiling while stationary, within the compiled hard limit; default 15%, RAM only, broadcast to all clients. Existing acceleration and start/finish/cruise speed settings remain. The separate bench motion lock and measured reference-speed requirement remain unchanged.
+DShot scale: 0 = STOP; 1% = 80; 100% = 1000. A shared PI output is mapped monotonically from 0..1023 internal units. The physical throttle command is never above 1000. The Settings panel permits changing the common ceiling while stationary, within the compiled hard limit; range 0–100%, default 80% (DShot 814), RAM only, broadcast to all clients. Existing acceleration and start/finish/cruise speed settings remain. The separate bench motion lock and measured reference-speed requirement remain unchanged.
+
+The DShot panel is the last panel inside Settings. A 0% ceiling inhibits motion; increasing the ceiling does not start motion.

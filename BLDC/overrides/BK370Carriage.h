@@ -2071,7 +2071,7 @@ class Firmware {
         notifyClient("DShot: спочатку зупиніть каретку.");return;
       }
       const int percent=d["percent"].as<int>();
-      if(percent<1||percent>local_.hardDshotPercent()||!local_.setDshotLimit(uint8_t(percent),now)){
+      if(percent<0||percent>local_.hardDshotPercent()||!local_.setDshotLimit(uint8_t(percent),now)){
         notifyClient("DShot: обмеження не змінено; перевірте діапазон та нерухомість.");return;
       }
       notifyClient("Обмеження DShot застосовано.");

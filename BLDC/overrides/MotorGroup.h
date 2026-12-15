@@ -29,7 +29,7 @@ class MotorGroup {
   uint16_t dshotLimit() const {return bldcDshotValue(bldcDutyCeiling(maxPwm));}
   uint16_t dshotOutput() const {return bldcDshotValue(unsigned(abs(esc_.applied())));}
   bool setDshotLimit(uint8_t percent,uint32_t now) {
-    if(percent<1||percent>hardPwmCeiling_||mode!=Mode::Idle||softStopping_||
+    if(percent>hardPwmCeiling_||mode!=Mode::Idle||softStopping_||
        esc_.applied()||applied[0]||applied[1]||!wheelsQuiet(now,ReferenceQuietMs))return false;
     maxPwm=percent;
     integral_[0]=integral_[1]=0;
@@ -222,7 +222,7 @@ class MotorGroup {
   MotionTuning tuning{};
   float wheelMps(unsigned i) const { return countsPerSecond[i] * metersPerCount_[i]; }
   uint8_t limitMask() const {return esc_.limitMask();}
-  bool ready() const { return !esc_.limitMask() && BLDC_ENABLE_MOTION && hardwareReady_ && encodersReady && calibrated() && speedCalibrated() && esc_.ready() && !faulted(); }
+  bool ready() const { return maxPwm>0 && !esc_.limitMask() && BLDC_ENABLE_MOTION && hardwareReady_ && encodersReady && calibrated() && speedCalibrated() && esc_.ready() && !faulted(); }
   bool wheelsQuiet(uint32_t now, uint32_t duration) const {
     return encodersReady && now - lastEncoderChange_ >= duration;
   }
