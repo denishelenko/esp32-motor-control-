@@ -503,7 +503,7 @@ class Firmware {
     String header; header.reserve(2100);char line[512];
     snprintf(line,sizeof(line),"BLDC last run | version=2 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
     snprintf(line,sizeof(line),"command=%u; dir=%d; value=%u; speedPreset=%.1f; requestedMetres=%.4f; requestedDurationMs=%lu; trackM=%.4f; startPositionM=%.4f\n",unsigned(r->command.op),int(r->command.direction),unsigned(r->command.value),double(presetKmh(r->command.speed)),double(r->command.metres),(unsigned long)r->command.duration,double(r->trackLength),double(r->startPosition));header+=line;
-    snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu; positionDeadbandMm=%.1f\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup(),double(WheelBalance::PositionDeadbandM*1000));header+=line;
+    snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup());header+=line;
     snprintf(line,sizeof(line),"Result: %s; fault=%u; faultMotor=%u; peakGapCm=%.3f; peakSpeedGapKmh=%.3f; startRelativeGapCm=%+.3f; minBatchV=%.3f; peakA=%.3f\n",r->reason,unsigned(r->finalFault),unsigned(r->finalFaultMotor),double(r->peakGapM*100),double(r->peakSpeedGapKmh),double(r->startRelativeGapM*100),double(r->minVoltage),double(r->peakCurrent));header+=line;
     for(unsigned i=0;i<2;++i){snprintf(line,sizeof(line),"M%u: countsPerM=%.4f; ticksPerTurn=%.4f; referenceCps=%.3f; startRaw=%lld; firstTickMs=%ld; firstTickPwm=%.2f%%; peakRPM=%.1f; peakPWM=%.2f%%; sampledPwm99Ms=%lu\n",i+1,double(r->countsPerM[i]),double(r->ticksPerTurn[i]),double(r->referenceCps[i]),(long long)r->startRaw[i],r->firstTickMs[i]==UINT32_MAX?-1L:long(r->firstTickMs[i]),double(r->firstTickPwm[i])*100/1023,double(r->peakRpm[i]),double(r->peakPwm[i]),(unsigned long)r->saturatedMs[i]);header+=line;}
     if(r->endpoint.valid) {
@@ -2272,28 +2272,8 @@ class Firmware {
         strcmp(type,"stop") && strcmp(type,"brake")) {
       notifyClient("Очікуємо підтвердження режиму від обох кареток.");return;
     }
-    if (local_.status(now).mode == Mode::WheelTest && strcmp(type, "stop") && strcmp(type, "brake")) {
-      notifyClient("Триває перевірка колеса. За потреби натисніть СТОП.");
-      return;
-    }
     if (!strcmp(type, "wheel_test")) {
-      const int motor = d["motor"] | 0;
-      if (runtimeShared_ || selected != 1 || motor < 1 || motor > 2 || !(d["stand"] | false) ||
-          motionActive(now) || !local_.wheelTestReady(now)) {
-        notifyClient("Перевірка колеса недоступна. Закріпіть каретку, підніміть колеса й зупиніть приводи.");
-        return;
-      }
-      Command test;
-      test.op = Op::WheelTest;
-      test.value = uint8_t(motor);
-      test.direction = 1;
-      test.speed = 1; // Fixed wheel-test speed, not an operator preset.
-      if (!local_.execute(test, now)) {
-        notifyClient("Перевірку не запущено. Перевірте енкодери й запас відстані до краю.");
-        return;
-      }
-      notice_ = "";
-      lease_.acquire(client, now, false);
+      notifyClient("BLDC: незалежний тест моторів недоступний.");
       return;
     }
     const bool requestingLink = !strcmp(type, "link");

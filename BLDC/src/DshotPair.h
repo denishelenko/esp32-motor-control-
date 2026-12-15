@@ -107,7 +107,7 @@ class DshotPair {
         if(actual_.load()!=0)zeroAt=now;
       } else if(sign!=direction || pending) {
         if(pending!=sign){pending=sign;dirFrames=0;direction=0;}
-        if(now-zeroAt>=500) {
+        if(now-zeroAt>=500 || direction==0 && zeroAt==boot) {
           if(dirFrames<10) {
             a=((sign>0)!=bool(BLDC_M1_REVERSE))?20:21;
             b=((sign>0)!=bool(BLDC_M2_REVERSE))?20:21;
