@@ -105,15 +105,12 @@ class Firmware {
     WiFi.setSleep(false);
     const String mac = WiFi.macAddress();
     log("WIFI", "station MAC=%s", mac.c_str());
-    if constexpr(Role!=0&&!MixedGan) {
+    if constexpr(Role!=0&&!MixedGan&&BLDC_ENABLE_RADIO) {
       uint8_t actual[6]{}, unset[6]{};
-      const bool configured=memcmp(roleMac(Role==2),unset,6)!=0;
-      identityOk_=!configured||(esp_wifi_get_mac(WIFI_IF_STA,actual)==ESP_OK&&memcmp(actual,roleMac(Role==2),6)==0);
-      if(!configured)log("BOOT","BLDC local mode; no fixed MAC configured");
-      log("BOOT","logical K%d physical=%u swapped=%d MAC match=%d",Role,
-          unsigned(physicalNumber(Role==2)),SwapCarriageRoles,identityOk_);
-      if(!identityOk_)log("FAULT","Wrong hardware role profile; motion and radio blocked; OTA recovery available");
-    }
+      const bool configured=memcmp(roleMac(Role==2),unset,6)!=0&&memcmp(roleMac(Role!=2),unset,6)!=0;
+      identityOk_=configured&&esp_wifi_get_mac(WIFI_IF_STA,actual)==ESP_OK&&memcmp(actual,roleMac(Role==2),6)==0;
+      if(!identityOk_)log("FAULT","BLDC radio identity invalid; operation blocked; OTA recovery available");
+    } else log("BOOT","Local mode; fixed MAC not required");
     if constexpr (HomeWifi) {
       WiFi.setAutoReconnect(true);
       if (StationSsid[0]) {
@@ -260,11 +257,9 @@ class Firmware {
       });
       if constexpr (!HomeWifi) log("WEB", "http://%s.local/ or http://192.168.4.1/", deviceName_.c_str());
     }
-    if constexpr (Role != 0) {
-      const uint8_t unset[6]{};
-      if(identityOk_&&memcmp(roleMac(Role==2),unset,6)!=0)startRadio();
-      else log("RADIO","Disabled until BLDC MAC addresses are configured");
-    }
+    if constexpr (Role != 0 && BLDC_ENABLE_RADIO) {
+      if(identityOk_)startRadio();
+    } else log("RADIO","ESP-NOW disabled; local Wi-Fi active");
   }
 
   void tick() {
@@ -729,6 +724,7 @@ class Firmware {
     if constexpr (Role != 2) clients=socket_.connectedClients();
     networkDiag_.serialize(d, HomeWifi, boot_, clients);
     d["role"]=Role; d["mixed"]=MixedGan; d["identity_ok"]=identityOk_;
+    d["fixed_mac_required"]=bool(BLDC_ENABLE_RADIO)&&Role!=0&&!MixedGan;
     if constexpr (Role != 0) {
       const uint32_t now=millis();
       const bool online=diagnosticRadioOnline(now);

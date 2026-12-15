@@ -13,6 +13,10 @@
 #ifndef BLDC_ENCODER_COUNTS_PER_TURN
 #define BLDC_ENCODER_COUNTS_PER_TURN 100.f
 #endif
+// ESP-NOW is opt-in. Local Wi-Fi needs no fixed MAC.
+#ifndef BLDC_ENABLE_RADIO
+#define BLDC_ENABLE_RADIO 0
+#endif
 // Count one rising edge of A per encoder period.
 #ifndef BLDC_ENCODER_DECODE_X4
 #define BLDC_ENCODER_DECODE_X4 false

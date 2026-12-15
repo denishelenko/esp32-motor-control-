@@ -75,7 +75,7 @@ constexpr char SSID[] = MC_AP_SSID;
 constexpr char RemoteSSID[] = MC_AP_SSID "-Remote";
 constexpr char Password[] = MC_WIFI_PASSWORD;
 static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASSWORD (8–63 chars) in secrets.local.h");
-// Enter the station MAC (printed on boot) of each board. Single ignores these.
+// Used only when BLDC_ENABLE_RADIO is enabled.
 // Optional BLDC radio identities. Unconfigured means local Main only.
 #ifndef BLDC_MAIN_MAC
 #define BLDC_MAIN_MAC {0,0,0,0,0,0}
