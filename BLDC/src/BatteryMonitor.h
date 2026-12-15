@@ -299,7 +299,7 @@ class BatteryMonitor {
       const int32_t raw=matekChip_==0x228?(u&0x80000?int32_t(u)-1048576:int32_t(u)):int32_t(int16_t(sh));
       const float voltage=matekChip_==0x228?float(vb>>4)*0.0001953125f:float(vb)*0.003125f;
       const bool busValid=busRead&&voltage>=5.f&&voltage<=32.f;
-      const bool shuntValid=shuntRead&&busValid;
+      const bool shuntValid=shuntRead;
       const bool clipped=shuntValid&&(matekChip_==0x228?(raw==524287||raw==-524288):(raw==32767||raw==-32768));
       const float current=shuntValid?raw*(matekChip_==0x228?0.000000078125f:0.00000125f)/ShuntOhms:0.f;
       const uint16_t bus=busValid?uint16_t(std::lround(voltage*800.f)):0;
@@ -309,7 +309,7 @@ class BatteryMonitor {
       updateCurrentProtection(now, shuntValid, clipped, current);
       ++batch_.attempts;
       if(!busRead)++batch_.busIoErrors;
-      else if(!busValid){++batch_.busRangeErrors;batch_.badBusRaw=bus;}
+      else if(!busValid){++batch_.busRangeErrors;batch_.badBusRaw=uint16_t(vb);}
       if(ShuntOhms>0&&!shuntValid)++batch_.shuntIoErrors;
       if (busValid) {
         batch_.busRaw = bus;
@@ -380,7 +380,7 @@ class BatteryMonitor {
     return true;
   }
   bool initMatek(){
-    for(uint8_t addr:{uint8_t(0x45),uint8_t(0x44),uint8_t(0x41)}){
+    for(uint8_t addr:{uint8_t(0x45),uint8_t(0x44),uint8_t(0x41),uint8_t(0x40),uint8_t(0x42),uint8_t(0x43),uint8_t(0x46),uint8_t(0x47),uint8_t(0x48),uint8_t(0x49),uint8_t(0x4A),uint8_t(0x4B),uint8_t(0x4C),uint8_t(0x4D),uint8_t(0x4E),uint8_t(0x4F)}){
       uint32_t vendor,id,cfg,adc;
       if(!readMatek(addr,0x3e,2,vendor)||vendor!=0x5449||!readMatek(addr,0x3f,2,id))continue;
       if((id>>4)!=0x228&&(id>>4)!=0x238)continue;
