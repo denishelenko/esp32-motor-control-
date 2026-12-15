@@ -17,3 +17,5 @@ Offline preview: `previews/BLDC_Fold.html` is extracted from the firmware WebUi.
 DShot scale: 0 = STOP; 1% = 80; 100% = 1000. A shared PI output is mapped monotonically from 0..1023 internal units. The physical throttle command is never above 1000. The Settings panel permits changing the common ceiling while stationary, within the compiled hard limit; range 0–100%, default 80% (DShot 814), RAM only, broadcast to all clients. Existing acceleration and start/finish/cruise speed settings remain. The separate bench motion lock and measured reference-speed requirement remain unchanged.
 
 The DShot panel is the last panel inside Settings. A 0% ceiling inhibits motion; increasing the ceiling does not start motion.
+
+Build dependency discovery: PlatformIO/main.cpp explicitly includes the Arduino ESP32 framework libraries used by the generated headers. `lib_ldf_mode = deep+` enables conditional dependency scanning. Run `pio run -e main_ota -t clean` before rebuilding after this change.
