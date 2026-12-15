@@ -436,6 +436,7 @@ class MotorGroup {
     if (mode != Mode::Jog || direction_ != direction || calibrationJog_!=slow) {
       if (!start(Mode::Jog, direction, now, 650, slow)) return false;
       calibrationJog_=slow;
+      jogPressAt_=now; jogFirstOutputAt_=0; jogOutputStarted_=false;
       target = direction == Direction::Right ? high_ : low_;
       log("MOVE", "START %s jog from=%+.3f m calibration=%d", directionName(), position,slow);
     }
@@ -502,6 +503,9 @@ class MotorGroup {
     speedCapMps=std::min(speedCapMps,selectedSpeedCapMps());
     if(!esc_.healthy()){latch(MotorFault::PwmOutput);stop(now,"DShot fault");return;}
     applied[0]=applied[1]=esc_.applied();
+    if(mode==Mode::Jog && !jogOutputStarted_ && applied[0] && ((applied[0]>0)==(direction_==Direction::Right))) {
+      jogFirstOutputAt_=now; jogOutputStarted_=true;
+    }
     if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
     if (pairCorridor_) speedCapMps=min(speedCapMps,PairTestMaxMps);
     if (mode==Mode::Jog && calibrationJog_) speedCapMps=min(speedCapMps,CalibrationJogMps);
@@ -852,7 +856,8 @@ class MotorGroup {
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+std::max(.15f,tuning.accelDkmh/36.f)*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
-    const float cap=std::min(pwmCeiling(0),pwmCeiling(1))*scale;
+    float cap=std::min(pwmCeiling(0),pwmCeiling(1))*scale;
+    if(mode==Mode::Jog)cap=std::min(cap,float(jogDutyCap(now))/1023.f);
     // Encoder-only PI; no estimated full-throttle speed or feed-forward.
     float duty=encoderSpeedDuty(targetMps,sign*sharedFilteredMps_[0],cap,
       applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_[0],
@@ -1197,9 +1202,15 @@ class MotorGroup {
     return mark;
   }
   float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
+  unsigned jogDutyCap(uint32_t now) const {
+    const bool held=now-jogPressAt_>=ManualJogLowMs;
+    const bool powered=jogOutputStarted_&&now-jogFirstOutputAt_>=ManualJogLowMs;
+    return held&&powered?ManualJogHighDuty:ManualJogLowDuty;
+  }
   void write(unsigned,int val,uint32_t now){
     if(faulted()||esc_.limitMask())val=0;
-    const int ceiling=int(bldcDutyCeiling(maxPwm));
+    int ceiling=int(bldcDutyCeiling(maxPwm));
+    if(mode==Mode::Jog)ceiling=std::min(ceiling,int(jogDutyCap(now)));
     val=std::clamp(val,-ceiling,ceiling);
     if(!esc_.command(val)){latch(MotorFault::PwmOutput);esc_.command(0);}
     if(!val||faulted()){
@@ -1269,6 +1280,8 @@ class MotorGroup {
   IndependentProgramGate linkedGate_;
   float linkedScale_=1.f,linkedNormTarget_=0.f;
   uint32_t started_ = 0, duration_ = 0, lastEncoderChange_ = 0, jogAt_ = 0;
+  uint32_t jogPressAt_=0, jogFirstOutputAt_=0;
+  bool jogOutputStarted_=false;
   uint32_t lastPowered_ = 0, lastUpdate_ = 0, waitAt_ = 0, telemetryAt_ = 0;
   uint32_t sampledAt_ = 0;
   uint32_t finalStartedAt_ = 0, brakeAt_ = 0;

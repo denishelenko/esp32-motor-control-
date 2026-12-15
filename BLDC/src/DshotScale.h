@@ -9,6 +9,19 @@ constexpr uint16_t bldcDshotValue(unsigned duty) {
 constexpr unsigned bldcDutyCeiling(unsigned percent) {
   return percent>=100?1023:percent*1023/100;
 }
+// Largest internal duty not exceeding a raw DShot ceiling.
+constexpr unsigned bldcDutyForDshotCap(uint16_t cap) {
+  unsigned duty=0;
+  for(unsigned i=1;i<=1023;++i){
+    if(bldcDshotValue(i)>cap)break;
+    duty=i;
+  }
+  return duty;
+}
+constexpr uint32_t ManualJogLowMs=500;
+constexpr unsigned ManualJogLowDuty=bldcDutyForDshotCap(100);
+constexpr unsigned ManualJogHighDuty=bldcDutyForDshotCap(200);
+static_assert(bldcDshotValue(ManualJogLowDuty)==100 && bldcDshotValue(ManualJogHighDuty)==200);
 constexpr bool bldcDshotScaleValid() {
   for(unsigned i=1;i<=1023;++i)
     if(bldcDshotValue(i)<80||bldcDshotValue(i)>1000||
