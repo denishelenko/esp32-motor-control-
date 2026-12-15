@@ -4,8 +4,8 @@ Build: `pio run -d BLDC -e main` or `pio run -d BLDC -e main_ota`. USB build: ma
 Motion is disabled by default; build and bench verification are mandatory before firmware upload. No physical tests or compilation have been performed.
 - GPIO: ESC 4/5, central encoder A42/B41, Matek SDA8/SCL9, servo 1, LED MOSFET 40, green 39, red 2, NC limit inputs 18/21 (INPUT_PULLUP).
 - 23 mm / 100 actual counts per turn, 1383.956 counts/m; PCNT A rising edge by default. Verify exactly 100 on a physical revolution.
-- Same DShot magnitude on both ESC channels; reversed physical rotation is configurable. One speed feedback loop; no independent motor RPM or wheel slip measurement. DShot 0 requests stop, not guaranteed braking.
-- NC opening stops both ESC channels and latches an interlock. Opening may be a broken wire; no automatic edge coordinate or automatic restart. Close both switches and explicitly establish a physical reference before resuming.
+- Same DShot magnitude on both ESC channels; reversed physical rotation is configurable. One speed feedback loop from the central encoder; the selected speed preset is also a measured-speed ceiling. No independent motor RPM or wheel slip measurement. DShot 0 requests stop, not guaranteed braking. Hardware and braking limits remain in force.
+- Limit switches are disabled by default (BLDC_ENABLE_LIMIT_SWITCHES=0). Disconnected GPIO18/21 are ignored. When enabled after hardware verification, NC opening stops both ESC channels and latches an interlock. Opening may be a broken wire; automatic edge-coordinate correction is deferred until the switch geometry and fault policy are validated. No automatic restart.
 - 500 ms minimum zero interval before reversal plus direction command frames and settling; actual reversal may take longer.
 - Matek INA228/238 R0002, addresses 0x45/0x44/0x41; ESC feed only. 8.192 A is a software threshold, not sensor saturation.
 - Latest BK370 Fold UI and WebSocket/OTA reused. Local state exposes central encoder and limit mask. Radio protocol isolated from BK370; no BLDC remote profile yet. Dual-node features not validated.

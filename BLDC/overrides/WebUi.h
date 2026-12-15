@@ -644,7 +644,7 @@ function redraw(){
  const c=active(),p=Number(c.position)||0,centreTarget=Number(c.target)||0;
  const limit=$("bldcLimits");
  limit.hidden=!c.centralEncoder;
- limit.textContent=c.centralEncoder?(c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · рух заблокований до калібрування":""):"";
+ limit.textContent=c.centralEncoder?(c.limitsEnabled===false?"Кінцевики вимкнені":c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · рух заблокований до калібрування":""):"";
 
  $("wheelTestPanel").hidden=selected!==1||c.centralEncoder===true;
  $("wheelTest1").disabled=$("wheelTest2").disabled=!connected||!wheelTestReady||!c.ready||!!c.moving;

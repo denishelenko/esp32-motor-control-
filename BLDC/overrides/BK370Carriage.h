@@ -2691,6 +2691,7 @@ class Firmware {
     obj["online"] = online;
     if(!carriage2){
       obj["centralEncoder"]=true;obj["centreTicks"]=s.count[0];
+      obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION;
     }

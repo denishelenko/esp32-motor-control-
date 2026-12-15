@@ -20,6 +20,10 @@
 #ifndef BLDC_ENCODER_DECODE_X4
 #define BLDC_ENCODER_DECODE_X4 false
 #endif
+// Keep disabled until both NC switches are connected and tested.
+#ifndef BLDC_ENABLE_LIMIT_SWITCHES
+#define BLDC_ENABLE_LIMIT_SWITCHES 0
+#endif
 constexpr uint8_t BLDC_LIMIT_LEFT_PIN=18, BLDC_LIMIT_RIGHT_PIN=21;
 #ifndef BLDC_ENCODER_REVERSE
 #define BLDC_ENCODER_REVERSE false

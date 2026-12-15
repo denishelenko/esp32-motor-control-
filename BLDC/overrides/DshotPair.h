@@ -9,8 +9,10 @@ class DshotPair {
  public:
   bool begin() {
     active_=this;
-    pinMode(BLDC_LIMIT_LEFT_PIN,INPUT_PULLUP);
-    pinMode(BLDC_LIMIT_RIGHT_PIN,INPUT_PULLUP);
+    if constexpr(BLDC_ENABLE_LIMIT_SWITCHES){
+      pinMode(BLDC_LIMIT_LEFT_PIN,INPUT_PULLUP);
+      pinMode(BLDC_LIMIT_RIGHT_PIN,INPUT_PULLUP);
+    }
     for(unsigned i=0;i<2;++i) {
       rmt_tx_channel_config_t c{};
       c.gpio_num=gpio_num_t(i?5:4);
@@ -29,12 +31,17 @@ class DshotPair {
     }
     return true;
   }
-  uint8_t limitMask() const {
+  uint8_t rawLimitMask() const {
+    if constexpr(!BLDC_ENABLE_LIMIT_SWITCHES)return 0;
     return (digitalRead(BLDC_LIMIT_LEFT_PIN)==HIGH?1:0) |
-           (digitalRead(BLDC_LIMIT_RIGHT_PIN)==HIGH?2:0) | latchedLimit_.load();
+           (digitalRead(BLDC_LIMIT_RIGHT_PIN)==HIGH?2:0);
+  }
+  uint8_t limitMask() const {
+    if constexpr(!BLDC_ENABLE_LIMIT_SWITCHES)return 0;
+    return rawLimitMask() | latchedLimit_.load();
   }
   bool clearLimit() {
-    if(digitalRead(BLDC_LIMIT_LEFT_PIN)==HIGH||digitalRead(BLDC_LIMIT_RIGHT_PIN)==HIGH)return false;
+    if(rawLimitMask())return false;
     desired_=0;latchedLimit_=0;return true;
   }
   bool healthy() const { return healthy_ && !failed_; }
@@ -83,12 +90,13 @@ class DshotPair {
     for(;;) {
       const uint32_t now=millis();
       if(now-boot>=2500 && zeroFrames>=1000) armed_=true;
-      const uint8_t limits=(digitalRead(BLDC_LIMIT_LEFT_PIN)==HIGH?1:0) |
-                           (digitalRead(BLDC_LIMIT_RIGHT_PIN)==HIGH?2:0);
-      if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
+      if constexpr(BLDC_ENABLE_LIMIT_SWITCHES){
+        const uint8_t limits=rawLimitMask();
+        if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
+      }
       int cmd=desired_.load();
       if(cmd && now-stamp_.load()>120) {desired_=0;failed_=true;cmd=0;}
-      if(!armed_||failed_||shutdown_||latchedLimit_.load()||!BLDC_ENABLE_MOTION)cmd=0;
+      if(!armed_||failed_||shutdown_||(BLDC_ENABLE_LIMIT_SWITCHES && latchedLimit_.load())||!BLDC_ENABLE_MOTION)cmd=0;
       uint16_t a=0,b=0;int applied=0;
       const int sign=(cmd>0)-(cmd<0);
       if(actual_.load()!=0 && sign!=direction)zeroAt=now;

@@ -490,6 +490,7 @@ class MotorGroup {
   }
   void tick(uint32_t now, bool permit, float speedCapMps = INFINITY,float trackingCapMps=INFINITY) {
     permitted_ = permit;
+    speedCapMps=std::min(speedCapMps,presetKmh(speed)/3.6f);
     if(!esc_.healthy()){latch(MotorFault::PwmOutput);stop(now,"DShot fault");return;}
     applied[0]=applied[1]=esc_.applied();
     if (side_) speedCapMps=min(speedCapMps,SharedMaxKmh/3.6f);
@@ -869,7 +870,9 @@ class MotorGroup {
     progressDifference=0;
     const float dt=speedSampleSeconds_;
     speedSampleSeconds_=0;
+    // Only the central measuring wheel is physical feedback.
     const float measured=wheelMps(0);
+    targetMps=std::min(targetMps,speedCapMps);
     if(dt>0)sharedFilteredMps_[0]+=dt/(.08f+dt)*(measured-sharedFilteredMps_[0]);
     sharedFilteredMps_[1]=sharedFilteredMps_[0];
     const float scale=speedCapGuard_.update(fabsf(measured),fabsf(sharedFilteredMps_[0]),speedCapMps,updateSeconds);

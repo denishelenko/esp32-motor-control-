@@ -640,7 +640,7 @@ function redraw(){
  const c=active(),p=Number(c.position)||0,centreTarget=Number(c.target)||0;
  const limit=$("bldcLimits");
  limit.hidden=!c.centralEncoder;
- limit.textContent=c.centralEncoder?(c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · рух заблокований до калібрування":""):"";
+ limit.textContent=c.centralEncoder?(c.limitsEnabled===false?"Кінцевики вимкнені":c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · рух заблокований до калібрування":""):"";
 
  $("wheelTestPanel").hidden=selected!==1||c.centralEncoder===true;
  $("wheelTest1").disabled=$("wheelTest2").disabled=!connected||!wheelTestReady||!c.ready||!!c.moving;
@@ -1297,7 +1297,7 @@ window.addEventListener("blur",()=>{if(pathPlaying)globalStop()});document.addEv
 setConnected(false);pathUi();
 
 const simDefaults={ledMode:"green",ledMuted:false,ledSuppressed:false,online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:100,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:true,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:2,decelM:1.5,holdM:.1,accelM:2,finalM:.10,startTime:.3,accelRate:10,decelRate:4,balancePct:50,stopM:.015,accelShare:30,brakeShare:20,brakeEstimate:.8,reactionMs:160,boundaryFactor:.8,approachGain:.9,hasIna226:true,currentLimitA:8.192,currentConfirmMs:500,servoAutoStrobe:false,servoAutoCycle:false,maxSpeed:1.9,lightTest:0,powerReason:"none",outputPwm:20,volts:11.86,amps:2.1,watts:24.9,charge:81,enc1:0,enc2:0,wheelSpeed1:1.2,wheelSpeed2:1.2,wheelPwm1:20,wheelPwm2:20,targetKmh:5,mode:"програма"};
-const demoK1={...simDefaults,centralEncoder:true,limitMask:0,motionLocked:true,online:true,ready:false,powered:false,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:15,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreTicks:0,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
+const demoK1={...simDefaults,centralEncoder:true,limitsEnabled:false,limitMask:0,motionLocked:true,online:true,ready:false,powered:false,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:15,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreTicks:0,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
 const demoK2={...demoK1,centralEncoder:false,online:false,ready:false,centered:false,canZero:false};
 const demoState={type:"state",boot:1,uptimeMs:123000,carriages:[demoK1,demoK2],linked:false,nodeOnline:false,trackConfirmed:true,soloReady:true,trackLengths:[19,19],railM:9.5,limitM:9.3584195,wheelbaseM:.283161,sharedAvailable:false,sharedMode:false,wheelTestReady:false,ui:{selected:1,drafts:[{},{}],metricPresets:[5,5]},autonomous:false};
 ws={readyState:1,send(){},close(){}};
