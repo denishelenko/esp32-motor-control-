@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
-#include <driver/pulse_cnt.h>
+#include <driver/gpio.h>
+#include <hal/gpio_ll.h>
+#include <soc/gpio_struct.h>
 #include "Settings.h"
 #include "MotorOutput.h"
 #include "MotorFeedback.h"
@@ -26,54 +28,67 @@ inline const char *motorFaultMessage(MotorFault fault) {
 class Encoder {
  public:
   bool begin(const MotorSettings &cfg) {
-    pinMode(cfg.encoderA, INPUT);
-    pinMode(cfg.encoderB, INPUT);
-    pcnt_unit_config_t unit{};
-    unit.low_limit = -30000;
-    unit.high_limit = 30000;
-    unit.flags.accum_count = true;
-    if (pcnt_new_unit(&unit, &unit_) != ESP_OK) return false;
-    pcnt_glitch_filter_config_t filter{};
-    filter.max_glitch_ns = 1000;
-    if (pcnt_unit_set_glitch_filter(unit_, &filter) != ESP_OK) return false;
-    if constexpr (BLDC_ENCODER_DECODE_X4) {
-      if (!channel(cfg.encoderA,cfg.encoderB,false) || !channel(cfg.encoderB,cfg.encoderA,true)) return false;
-    } else {
-      pcnt_chan_config_t c{};
-      c.edge_gpio_num=cfg.encoderA; c.level_gpio_num=cfg.encoderB;
-      pcnt_channel_handle_t h=nullptr;
-      if(pcnt_new_channel(unit_,&c,&h)!=ESP_OK ||
-         pcnt_channel_set_edge_action(h,PCNT_CHANNEL_EDGE_ACTION_DECREASE,PCNT_CHANNEL_EDGE_ACTION_HOLD)!=ESP_OK ||
-         pcnt_channel_set_level_action(h,PCNT_CHANNEL_LEVEL_ACTION_KEEP,PCNT_CHANNEL_LEVEL_ACTION_INVERSE)!=ESP_OK) return false;
-    }
-    if (pcnt_unit_add_watch_point(unit_, unit.low_limit) != ESP_OK ||
-        pcnt_unit_add_watch_point(unit_, unit.high_limit) != ESP_OK ||
-        pcnt_unit_enable(unit_) != ESP_OK ||
-        pcnt_unit_clear_count(unit_) != ESP_OK ||
-        pcnt_unit_start(unit_) != ESP_OK) return false;
+    if (ready_) return true;
+    if (!GPIO_IS_VALID_GPIO(cfg.encoderA) || !GPIO_IS_VALID_GPIO(cfg.encoderB) ||
+        cfg.encoderA == cfg.encoderB) return false;
+    a_ = static_cast<gpio_num_t>(cfg.encoderA);
+    b_ = static_cast<gpio_num_t>(cfg.encoderB);
     sign_ = cfg.reverseEncoder ? -1 : 1;
+    gpio_config_t input{};
+    input.pin_bit_mask = (1ULL << cfg.encoderA) | (1ULL << cfg.encoderB);
+    input.mode = GPIO_MODE_INPUT;
+    input.pull_up_en = GPIO_PULLUP_DISABLE;
+    input.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    input.intr_type = GPIO_INTR_DISABLE;
+    if (gpio_config(&input) != ESP_OK) return false;
+    const esp_err_t service = gpio_install_isr_service(0);
+    if (service != ESP_OK && service != ESP_ERR_INVALID_STATE) return false;
+    if (gpio_isr_handler_add(a_, onA, this) != ESP_OK) return false;
+    if constexpr (BLDC_ENCODER_DECODE_X4) {
+      if (gpio_isr_handler_add(b_, onB, this) != ESP_OK) {
+        gpio_isr_handler_remove(a_);
+        return false;
+      }
+    }
+    if (gpio_set_intr_type(a_, BLDC_ENCODER_DECODE_X4 ? GPIO_INTR_ANYEDGE : GPIO_INTR_POSEDGE) != ESP_OK ||
+        (BLDC_ENCODER_DECODE_X4 && gpio_set_intr_type(b_, GPIO_INTR_ANYEDGE) != ESP_OK)) {
+      gpio_isr_handler_remove(a_);
+      if constexpr (BLDC_ENCODER_DECODE_X4) gpio_isr_handler_remove(b_);
+      return false;
+    }
+    ready_ = true;
     return true;
   }
   bool read(int64_t &result) const {
-    int value;
-    if (!unit_ || pcnt_unit_get_count(unit_, &value) != ESP_OK) return false;
-    result = int64_t(value) * sign_;
+    if (!ready_) return false;
+    portENTER_CRITICAL(&mux_);
+    result = count_;
+    portEXIT_CRITICAL(&mux_);
     return true;
   }
  private:
-  bool channel(int edge, int level, bool swap) {
-    pcnt_chan_config_t cfg{};
-    cfg.edge_gpio_num = edge;
-    cfg.level_gpio_num = level;
-    pcnt_channel_handle_t handle;
-    return pcnt_new_channel(unit_, &cfg, &handle) == ESP_OK &&
-      pcnt_channel_set_edge_action(handle,
-        swap ? PCNT_CHANNEL_EDGE_ACTION_INCREASE : PCNT_CHANNEL_EDGE_ACTION_DECREASE,
-        swap ? PCNT_CHANNEL_EDGE_ACTION_DECREASE : PCNT_CHANNEL_EDGE_ACTION_INCREASE) == ESP_OK &&
-      pcnt_channel_set_level_action(handle, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE) == ESP_OK;
+  static void IRAM_ATTR onA(void *arg) {
+    auto *self = static_cast<Encoder *>(arg);
+    const bool b = gpio_ll_get_level(&GPIO, self->b_);
+    const bool a = BLDC_ENCODER_DECODE_X4 ? gpio_ll_get_level(&GPIO, self->a_) : true;
+    self->add(a == b ? -1 : 1);
   }
-  pcnt_unit_handle_t unit_ = nullptr;
+  static void IRAM_ATTR onB(void *arg) {
+    auto *self = static_cast<Encoder *>(arg);
+    const bool a = gpio_ll_get_level(&GPIO, self->a_);
+    const bool b = gpio_ll_get_level(&GPIO, self->b_);
+    self->add(a == b ? 1 : -1);
+  }
+  void IRAM_ATTR add(int delta) {
+    portENTER_CRITICAL_ISR(&mux_);
+    count_ += delta * sign_;
+    portEXIT_CRITICAL_ISR(&mux_);
+  }
+  gpio_num_t a_ = GPIO_NUM_NC, b_ = GPIO_NUM_NC;
+  mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+  volatile int64_t count_ = 0;
   int8_t sign_ = 1;
+  bool ready_ = false;
 };
 
 class ServoOutput {
