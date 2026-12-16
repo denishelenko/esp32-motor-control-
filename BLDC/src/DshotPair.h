@@ -4,11 +4,16 @@
 #include <driver/rmt_tx.h>
 #include <driver/rmt_encoder.h>
 #include "BldcConfig.h"
-namespace bk370 {
+#include "DshotScale.h"
+namespace bldc {
 class DshotPair {
  public:
   bool begin() {
     active_=this;
+    if constexpr(BLDC_ENABLE_LIMIT_SWITCHES){
+      pinMode(BLDC_LIMIT_LEFT_PIN,INPUT_PULLUP);
+      pinMode(BLDC_LIMIT_RIGHT_PIN,INPUT_PULLUP);
+    }
     for(unsigned i=0;i<2;++i) {
       rmt_tx_channel_config_t c{};
       c.gpio_num=gpio_num_t(i?5:4);
@@ -27,8 +32,21 @@ class DshotPair {
     }
     return true;
   }
+  uint8_t rawLimitMask() const {
+    if constexpr(!BLDC_ENABLE_LIMIT_SWITCHES)return 0;
+    return (digitalRead(BLDC_LIMIT_LEFT_PIN)==HIGH?1:0) |
+           (digitalRead(BLDC_LIMIT_RIGHT_PIN)==HIGH?2:0);
+  }
+  uint8_t limitMask() const {
+    if constexpr(!BLDC_ENABLE_LIMIT_SWITCHES)return 0;
+    return rawLimitMask() | latchedLimit_.load();
+  }
+  bool clearLimit() {
+    if(rawLimitMask())return false;
+    desired_=0;latchedLimit_=0;return true;
+  }
   bool healthy() const { return healthy_ && !failed_; }
-  bool ready() const { return healthy() && armed_ && !shutdown_; }
+  bool ready() const { return healthy() && armed_ && !shutdown_ && !limitMask(); }
   int applied() const { return actual_.load(); }
   bool command(int val) {
     if(val==0) { desired_=0; return true; }
@@ -73,9 +91,13 @@ class DshotPair {
     for(;;) {
       const uint32_t now=millis();
       if(now-boot>=2500 && zeroFrames>=1000) armed_=true;
+      if constexpr(BLDC_ENABLE_LIMIT_SWITCHES){
+        const uint8_t limits=rawLimitMask();
+        if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
+      }
       int cmd=desired_.load();
       if(cmd && now-stamp_.load()>120) {desired_=0;failed_=true;cmd=0;}
-      if(!armed_||failed_||shutdown_||!BLDC_ENABLE_MOTION)cmd=0;
+      if(!armed_||failed_||shutdown_||(BLDC_ENABLE_LIMIT_SWITCHES && latchedLimit_.load())||!BLDC_ENABLE_MOTION)cmd=0;
       uint16_t a=0,b=0;int applied=0;
       const int sign=(cmd>0)-(cmd<0);
       if(actual_.load()!=0 && sign!=direction)zeroAt=now;
@@ -85,7 +107,7 @@ class DshotPair {
         if(actual_.load()!=0)zeroAt=now;
       } else if(sign!=direction || pending) {
         if(pending!=sign){pending=sign;dirFrames=0;direction=0;}
-        if(now-zeroAt>=500) {
+        if(now-zeroAt>=500 || (direction==0 && zeroAt==boot)) {
           if(dirFrames<10) {
             a=((sign>0)!=bool(BLDC_M1_REVERSE))?20:21;
             b=((sign>0)!=bool(BLDC_M2_REVERSE))?20:21;
@@ -94,7 +116,7 @@ class DshotPair {
         }
       } else {
         const unsigned duty=unsigned(abs(cmd));
-        a=b=uint16_t(70+(duty-1)*1977/1022);
+        a=b=bldcDshotValue(duty);
         applied=cmd;
       }
       if(!send(a,b)){failed_=true;desired_=0;actual_=0;break;}
@@ -110,6 +132,7 @@ class DshotPair {
   rmt_channel_handle_t channels_[2]{};
   rmt_encoder_handle_t encoders_[2]{};
   std::atomic<bool> healthy_{false},failed_{false},armed_{false},shutdown_{false};
+  std::atomic<uint8_t> latchedLimit_{0};
   std::atomic<int> desired_{0},actual_{0};
   std::atomic<uint32_t> stamp_{0};
 };

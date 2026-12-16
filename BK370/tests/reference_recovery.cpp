@@ -31,10 +31,18 @@ int main(){
  encoderOk[1]=true;tick(error,801);assert(!error.canZero(1150));tick(error,1151);assert(error.zero(1151));
  std::cout<<"PASS read failure cannot be hidden by reference reset\n";
  prepare(); MotorGroup hard;hard.begin(0,false);tick(hard,350);assert(hard.zero(350));
- for(auto f:{MotorFault::EncoderRead,MotorFault::PwmOutput,MotorFault::NoFeedback,MotorFault::Reversed}){
+ for(auto f:{MotorFault::EncoderRead,MotorFault::PwmOutput,MotorFault::Reversed}){
   hard.fault=f;assert(!hard.canZero(1000));assert(!hard.zero(1000));assert(hard.fault==f);
  }
- std::cout<<"PASS hardware and feedback faults are not cleared by zero\n";
+ std::cout<<"PASS hardware and reversal faults are not cleared by zero\n";
+ for(auto f:{MotorFault::NoFeedback,MotorFault::TargetNotReached,MotorFault::WheelMismatch}){
+  hard.fault=f;hard.faultMotor=2;
+  assert(hard.canZero(1000)&&hard.zero(1000));
+  assert(hard.ready()&&hard.centered&&hard.faultMotor==0);
+  assert(hard.countFromReference(0)==0&&hard.countFromReference(1)==0);
+  assert(hard.mode==Mode::Idle&&!hard.applied[0]&&!hard.applied[1]);
+ }
+ std::cout<<"PASS recoverable motor faults permit a stationary reference reset\n";
  prepare();pwmOk=false;MotorGroup badPwm;badPwm.begin(0,false);tick(badPwm,350);
  assert(!badPwm.canZero(350)&&!badPwm.zero(350)&&!badPwm.ready());
  std::cout<<"PASS failed PWM initialization blocks re-reference\n";

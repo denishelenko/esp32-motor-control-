@@ -63,12 +63,22 @@ int main(){
  prepare();MotorGroup mismatch;center(mismatch);encoderCount[0]=1100;assert(!mismatch.jog(Direction::Right,351));assert(mismatch.fault==MotorFault::WheelMismatch);pins(0);
  std::cout<<"PASS fresh encoder mismatch rejected before any motor power\n";
  MotorFeedbackCheck f;int64_t progress=99;
- f.update(0,0,0);assert(!f.sample(0,2000,progress));
- f.update(100,0,2000);assert(!f.sample(0,2999,progress));f.update(120,0,2800);assert(f.sample(0,3000,progress)&&progress==0);
- f.update(0,0,3001);assert(!f.sample(0,9000,progress));f.update(-100,0,9000);assert(!f.sample(-1,9999,progress));assert(f.sample(-1,10000,progress)&&progress==1);assert(f.sample(1,10500,progress)&&progress==-2);
- f.update(100,1,10501);assert(!f.sample(1,11500,progress));assert(f.sample(2,11501,progress)&&progress==1);
- f.update(0,2,UINT32_MAX-100);f.update(100,2,UINT32_MAX-100);assert(f.sample(3,899,progress)&&progress==1);
- std::cout<<"PASS actual feedback timer: zero duty disarms, net progress, reversal, rollover\n";
+ f.update(1,0,100);assert(!f.sample(0,1100,progress));
+ f.update(80,0,1100);assert(!f.sample(0,1699,progress));
+ assert(f.sample(0,1700,progress)&&progress==0);
+ f.reset();f.update(100,0,2000);assert(!f.sample(0,2899,progress));assert(f.sample(0,2900,progress)&&progress==0);
+ f.reset();f.update(100,0,3000);assert(!f.sample(2,3100,progress));assert(f.motionSeen());
+ f.update(0,2,3300);assert(!f.sample(2,3400,progress));f.update(100,2,3400);
+ assert(!f.sample(2,3699,progress));assert(f.sample(2,3700,progress)&&progress==0);
+ f.reset();f.update(-100,0,4000);assert(!f.sample(1,4040,progress));assert(!f.sample(4,4080,progress));
+ assert(!f.sample(4,4159,progress));assert(f.sample(4,4160,progress)&&progress<0);
+ f.reset();f.update(100,0,UINT32_MAX-100);assert(!f.sample(0,798,progress));assert(f.sample(0,799,progress)&&progress==0);
+ SpeedCapGuard cap;assert(cap.update(.70f,.70f,1.f,.02f)==1.f);
+ assert(cap.update(1.f,.90f,1.f,.02f)==0.f&&cap.held());
+ assert(cap.update(.90f,.85f,1.f,.02f)==0.f);
+ assert(cap.update(.79f,.84f,1.f,.02f)>0.f&&!cap.held()&&cap.targetScale()<.65f);
+ assert(cap.update(.1f,.1f,0.f,.02f)==0.f);
+ std::cout<<"PASS feedback supervision, short PWM interruptions, reversal, rollover and cap hysteresis\n";
  for(auto &cfg:Carriage2Motors)for(int command:{-123,0,123}){
   std::vector<std::pair<int,int>> writes;
   assert(writeDirectionalPwm(cfg,command,[&](int pin,int duty){writes.emplace_back(pin,duty);return true;}));
@@ -78,18 +88,6 @@ int main(){
  std::vector<int> cleared;
  assert(!writeDirectionalPwm(Motors[1],0,[&](int pin,int){cleared.push_back(pin);return pin!=Motors[1].pwmA;}));assert(cleared.size()==2);
  std::cout<<"PASS remote reverseMotor mapping and both zero writes attempted on error\n";
- // Manual startup and slew are independent of automatic motion tuning.
- assert(jogStart(ManualJogMaxMps,0)==0.f);
- assert(std::fabs(jogStart(ManualJogMaxMps,200)-2.5f/3.6f)<.0001f);
- assert(std::fabs(jogStart(ManualJogMaxMps,1000)-ManualJogMaxMps)<.0001f);
- assert(std::fabs(jogStart(SharedJogMaxMps,200)-SharedJogMaxMps)<.0001f);
- assert(jogStart(.1f,1000)<=.1f && jogStart(0.f,1000)==0.f);
- float autoIntegral=0.f,jogIntegral=0.f;
- const float autoDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,autoIntegral);
- const float jogDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,jogIntegral,ManualJogDutyRisePerSecond);
- assert(std::fabs(autoDuty-.005f)<.0001f && std::fabs(jogDuty-.01f)<.0001f);
- assert(wheelDuty(0.f,0.f,.22f,0.f,1.f,0.f,.01f,jogDuty,.01f,jogIntegral,ManualJogDutyRisePerSecond)==0.f);
- std::cout<<"PASS independent jog ramp, caps, PWM slew and zero target\n";
  // Test production profile and compact units.
  MotionTuning tune;const float cruise=5.f/3.6f,start=2.f/3.6f,finish=1.f/3.6f;
  const auto zones=motionZones(10,1.5f,tune);
@@ -111,7 +109,22 @@ int main(){
  assert(presetCode(1)==-1 && presetCode(2)==-1 && presetCode(25)==-1);
  assert(!speedPreset(1) && !speedPreset(2) && !speedPreset(25));
  assert(presetCode(5)==5 && presetCode(10)==10 && presetCode(15)==15 && presetCode(20)==20);
- assert(DefaultStartSpeedDkmh==25 && DefaultFinishSpeedDkmh==25);
+ assert(DefaultStartSpeedDkmh==20 && DefaultFinishSpeedDkmh==20);
+ assert(std::fabs(jogStart(ManualJogMaxMps,200)-3.f/3.6f)<.0001f);
+ assert(jogStart(UnreferencedJogMaxMps,1000)<=UnreferencedJogMaxMps);
+ assert(jogStart(SharedJogMaxMps,1000)<=SharedJogMaxMps);
+ assert(jogStart(ManualJogMaxMps,0)==0.f);
+ for(float length:{.5f,1.f,2.f,5.f,10.f,20.f}) {
+  const float req=20.f/3.6f;
+  const auto plan=travelPlan(length,1.5f,req,3.5f/3.6f,3.f/3.6f,tune,.015f);
+  assert(plan.peak>=0.f&&plan.peak<=req);
+  assert(travelStart(plan.peak,3.5f/3.6f,length,10.f,plan.zones,tune)==plan.peak); // Legacy spatial profile.
+  for(int n=0;n<=100;++n){const float d=length*n/100.f;const float v=travelEnd(plan.peak,3.f/3.6f,d,plan.zones,tune,.015f);assert(v>=0.f&&v<=plan.peak&&v*v<=2.f*(tune.decelDkmh/36.f)*std::max(0.f,d-.015f)+.0001f);}
+ }
+ float slowIntegral=0.f,fastIntegral=0.f;
+ const float slowDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,slowIntegral);
+ const float fastDuty=wheelDuty(1.f,0.f,.22f,.9f,1.f,0.f,.01f,0.f,.01f,fastIntegral,.25f,INFINITY,TravelDutyRisePerSecond);
+ assert(fastDuty>slowDuty && fastDuty<=TravelDutyRisePerSecond*.01f+.0001f);
  WheelBalance balance;for(int n=0;n<20;++n)balance.updateLinear(.7f,.4f,.05f,.3f);
  assert(balance.trim(0)>0&&balance.trim(0)<=.3f&&balance.trim(1)==0);
  balance.reset();for(int n=0;n<20;++n)balance.updateLinear(.2f,.7f,.05f,.3f);

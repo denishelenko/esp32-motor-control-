@@ -23,7 +23,13 @@ roles = {
     'remote_shared_no_ina226': '-DBK_ROLE=2 -DBK_SHARED_CABLE -DBK_NO_INA226',
 }
 profiles = {name for base in roles for name in (base, base + '_ota')}
-assert {s[4:] for s in ini.sections() if s.startswith('env:')} == profiles
+swapped = {'main_swapped_ota', 'remote_swapped_ota'}
+assert {s[4:] for s in ini.sections() if s.startswith('env:')} == profiles | swapped
+for role, target in [('main', 'remote'), ('remote', 'main')]:
+    section = ini[f'env:{role}_swapped_ota']
+    assert section['extends'] == f'env:{role}_ota'
+    assert section['build_flags'] == '${env:' + role + '_ota.build_flags} -DBK370_SWAP_ROLES'
+    assert section['upload_port'] == '${ota_targets.' + target + '}'
 assert ini['env']['upload_protocol'] == 'espota'
 assert ini['env']['upload_flags'] == '--port=3232'
 assert ini['env']['extra_scripts'] == 'pre:ota_upload.py'
@@ -102,7 +108,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'SCons': sco
 
 usb = runpy.run_path(str(root / 'usb_upload.py'))['usb_config']
 original = (root / 'platformio.ini').read_bytes()
-for profile in profiles:
+for profile in profiles | swapped:
     config = usb(profile)
     assert config['env']['upload_protocol'] == 'esptool'
     assert config['env:' + profile]['upload_protocol'] == 'esptool'
@@ -118,4 +124,4 @@ except ValueError:
     pass
 else:
     raise AssertionError('Invalid profile accepted')
-print('PASS: 20 paired profiles, OTA paths, shared password, USB configuration')
+print('PASS: 22 profiles, reversed roles, OTA paths, shared password, USB configuration')

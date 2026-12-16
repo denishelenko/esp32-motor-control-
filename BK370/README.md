@@ -92,7 +92,7 @@ M1 — праве колесо, M2 — ліве. Силові виходи MDD3A
 
 - `MotorFeedbackCheck`: перша перевірка відліків через 1000 мс, далі 500 мс; відсутність приросту або протилежний знак — fault. `DriveDiagnostics` повідомляє про стійке відставання (~250 мс), біля межі позначка edge. Це діагностика, не дозвіл на повторний запуск заблокованого привода.
 - Розбіжність коліс понад 50 см, небезпечне положення, відсутність валідного живлення та помилка PWM — зупинка. Реверс після нульового PWM і 350 мс без нових відліків; до 2 с очікування. Центрування доступне окремо від ready після нерухомості; не скасовує незалежні помилки.
-- INA226: 8 А default і максимальний налаштовуваний поріг, мінімум 0,5 А. Перше валідне вимірювання від порога або насичення фіксує аварію; двигуни й серво зупиняються, програма скасовується. Скидання тільки вручну після 1 с блокування та 500 мс нормального струму. Поріг не є миттєвим апаратним обмежувачем струму. `InaMeasuresBatteryFeed=true` тільки для прямої батарейної гілки; при стабілізованій моторній шині оцінка заряду за цією напругою некоректна. Заряд оцінюється лінійно від 9,0 до 12,4 В. За 10,0 В або нижче діє попередження. Межа 5 км/год застосовується в робочих прошивках Main / Remote.
+- INA226: 8 А default і максимальний налаштовуваний поріг, мінімум 0,5 А. Аварія за струмом фіксується після 500 мс послідовних валідних ненасичених вимірювань від порога. Значення нижче порога, пропущений/невалідний відлік або пауза понад 40 мс починають відлік заново. Насичення INA226 (приблизно 8,192 А для R010) зупиняє приводи одразу: реальний струм невідомий. Двигуни й серво зупиняються, програма скасовується. Скидання тільки вручну після 1 с блокування та 500 мс нормального струму. Поріг не є миттєвим апаратним обмежувачем струму. `InaMeasuresBatteryFeed=true` тільки для прямої батарейної гілки; при стабілізованій моторній шині оцінка заряду за цією напругою некоректна. Заряд оцінюється лінійно від 9,0 до 12,4 В. За 10,0 В або нижче діє попередження. Межа 5 км/год застосовується в робочих прошивках Main / Remote.
 - Стендове калібрування: закріпити каретку, підняти колеса, визначити відліки на оберт, знак кожного енкодера, реальну швидкість та діагностичний PWM; внести `countsPerWheelTurn`/`countsPerMeter`, `maxCountsPerSecond`, `dutyMultiplier` в `Settings.h` за результатом вимірювань. Номінальні значення не є підтвердженою калібровкою. Ручні параметри руху в RAM; після reboot повертаються стандартні. NVS зараз зберігає hostname, не всі калібрування.
 - `TrackCalibrationPlan.h` розраховує геометрію за підтвердженими межами; автоматичного пошуку країв немає. Нерухомий енкодер при високому PWM не доводить досягнення кінця троса.
 
@@ -518,3 +518,50 @@ python tools/wifi_range_test.py --host carriage-01.local --distance 10 --seconds
 - Three consecutive low-voltage batches still latch protection; 8 A and invalid/stale measurement protection are unchanged.
 - The 9 V pack threshold does not guarantee that each series cell remains above its individual safe discharge limit. Use only a verified balanced pack with suitable cell-level protection; do not rely on an assumed BMS pack cutoff.
 - The charge percentage remains the original voltage estimate, independent of the calibration cutoff.
+
+### Перестановка Main / Remote (OTA)
+
+Зупиніть обидві каретки та фізично зафіксуйте їх. Профілі `main_swapped_ota` і `remote_swapped_ota` змінюють логічний порядок, а не апаратні калібрування. Обидві плати мають отримати узгоджені профілі. MAC-адреси у Settings.h залишаються прив'язаними до фізичних кареток. Невідповідність MAC блокує рух та ESP-NOW, але залишає OTA для відновлення.
+
+| Профіль | Фізична плата | Роль | OTA за замовчуванням |
+|---|---|---|---|
+| main_ota | 1 | K1 | motor-control.local |
+| remote_ota | 2 | K2 | carriage-01.local |
+| main_swapped_ota | 2 | K1 | carriage-01.local |
+| remote_swapped_ota | 1 | K2 | motor-control.local |
+
+Зворотний порядок (з каталогу BK370):
+
+```bash
+pio run -e remote_swapped_ota -t upload
+pio run -e main_swapped_ota -t upload
+```
+
+Повернення:
+
+```bash
+pio run -e remote_ota -t upload
+pio run -e main_ota -t upload
+```
+
+Збережені hostname залишаються за фізичними платами. Після перестановки сайт відкривається за адресою carriage-01.local. Після обох OTA перезапустіть плати, позначте фізичний центр і перевірте напрямки моторів на закріпленому стенді. Спільний режим використовує нові логічні K1/K2: розташуйте каретки відповідно до їхніх зон. Не використовуйте старий і новий порядок одночасно. Калібрування в Settings.h продовжують редагуватися за фізичним номером. Окремий стендовий firmware motor_calibration_ota не змінено. Заміна місць не виконується на ходу.
+
+### Fold7 / LED / servo
+
+Approved preview: `previews/BK370_Fold7_FINAL.html`. Main uses the approved markup/CSS with real WebSocket transport; Remote uses Main as coordinator. Normal programs no longer cycle servo. Manual servo positions support 0 <= close < open <= 180 (check mechanical limits before physical tests). Angle changes are accepted only while stationary. The existing safety stops still close or disable the servo. PairServo Open alone enables automatic strobe until close/abort; muted and critical power override all outputs. Default green after reboot, red/green steady, 12 V strobe 4 Hz. LED preferences are per-carriage and volatile; linked mode changes both selected outputs, mute is per node. A separate radio revision/ack avoids overwriting motion commands. Both normal/swapped nodes must use matching firmware (radio profile bit 32). Physical testing is required; the UI has commanded/estimated servo position, no angle sensor.
+
+### Recovery / endpoint warning
+
+Ordinary endpoint shortfall with valid, agreeing, in-bounds odometry is a non-latching warning. The current run stops; no automatic retry, no centre reset. A simultaneous two-wheel endpoint stall is a warning only when both channels demonstrated forward progress in the endpoint zone and geometry is valid. Unilateral feedback loss, invalid odometry and safety faults still stop and latch. Existing PWM, current, boundary and shared spacing limits remain. A new endpoint warning stops synchronized motion on both nodes once. Top recovery controls use firmware-advertised eligibility; hardware or power recovery never automatically starts motion. First press of a quick jog direction on a recenter-required fault only prepares manual calibration; release and press again to move under visual supervision. Radio profile bit 64 is required on both BK370 nodes. No physical test implied.
+
+### INA226: 500 ms overcurrent confirmation
+
+`OverCurrentConfirmMs=500` applies to valid unclipped shunt samples only. ADC saturation remains an immediate trip; with R010 the measurement range is only about ±8.192 A. The 100 ms graph batch is not used to time overloads. Missing-current and low-voltage guards, reset hold (1000 ms), normal-current recovery (500 ms), PWM caps and radio format are unchanged. Current magnitude, including negative regenerative readings, is checked. A single input shunt cannot enforce individual motor-channel limits. Do not change ShuntOhms in software unless the actual hardware is changed and calibrated; verify independent driver and supply protection before physical tests. Host test: `g++ -std=c++17 -Isrc tests/current_trip_window.cpp -o current_trip_window && ./current_trip_window`.
+
+Current event log (`/logs`, including forwarded K2 events): `INA peak 8.100A 198ms n=2 t=12345` reports the longest completed short above-limit interval in the 100 ms publication batch (n = count; t = last qualifying sample uptime in ms). `INA trip 8.100A dt=500ms t=12845` reports actual observed continuous exceedance; `INA clip 8.192A obs=0ms t=12345` is immediate ADC saturation, obs = preceding observed above-limit span including the clipped sample, not the physical duration of saturation. A single sample has zero observed span, not a proven zero physical duration. Invalid or missing samples break the window. No wall-clock synchronization is assumed. Radio packet and last-run CSV formats remain unchanged.
+
+### Runtime current confirmation
+
+Manual calibration: select K1 or K2, set current limit (0.5–8 A) and confirmation duration (integer 500–10000 ms), then Apply. The confirmed hardware setting is displayed and synchronized to browsers. Settings are volatile; default 8 A / 500 ms after reboot. Enter the duration manually. A separate input-current guard trips after 3000 ms of continuous valid samples at or above 6 A, regardless of the configured threshold or duration. It does not measure individual motor current or guarantee safe driver operation. Changes require stationary motors, quiet encoders, closed/disabled servo, valid power and no active trip. ADC clipping still stops immediately; the limit of R010 is approximately ±8.192 A. The delay does not affect voltage or missing-sample protections. Radio profile bit 128 added; update both BK370 nodes together. No LED changes.
+
+Manual confirmation range: 500–10000 ms, default 500 ms. Preset buttons removed. High-current guard: 6 A input current magnitude for 3000 ms of consecutive samples; ADC clipping still trips immediately. This guard is a conservative supplemental software limit, not a per-channel current limiter. MDD3A is rated 3 A continuous and 5 A peak (<5 s) per channel; verify independent protection before loaded testing. Both nodes should run the updated firmware. No LED changes.

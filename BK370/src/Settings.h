@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <initializer_list>
 #include "MainOtaSettings.h"
+#include "RuntimeSharedGeometry.h"
+#include "RoleMapping.h"
 
 namespace bk370 {
 struct MotorSettings {
@@ -38,7 +40,10 @@ constexpr double NominalCountsPerWheel = 11.0 * 9.3 * 4.0;
 constexpr float NominalWheelRpm = 1452.0f;
 constexpr uint8_t ServoPin = 21, StrobePin = 16;
 
-#if BK_ROLE == 2
+#if defined(BK370_SWAP_ROLES) && (defined(BK_MIXED_GAN) || defined(BK_SHARED_CABLE) || (BK_ROLE != 1 && BK_ROLE != 2))
+#error Swapped roles require the normal two-BK370 firmware
+#endif
+#if (BK_ROLE == 2 && !defined(BK370_SWAP_ROLES)) || (BK_ROLE == 1 && defined(BK370_SWAP_ROLES))
 constexpr uint8_t GreenPin = 18, RedPin = 17;
 #else
 constexpr uint8_t GreenPin = 17, RedPin = 18;
@@ -49,11 +54,16 @@ constexpr uint16_t ServoClosedDwellMs = 2000;
 constexpr uint16_t MinServoDwellMs = 100, MaxServoDwellMs = 10000;
 constexpr uint8_t SdaPin = 8, SclPin = 9, InaAddress = 0x40;
 constexpr float ShuntOhms = 0.010f; // R010. Verify the installed shunt.
-constexpr float MotorOverCurrentTripA = 8.0f; // Total current through this INA226, not per motor.
-constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.0f;
+constexpr float MotorOverCurrentTripA = 8.192f; // Total current through this INA226, not per motor.
+constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.192f;
+constexpr uint32_t OverCurrentConfirmMs = 500;
+constexpr uint32_t MinOverCurrentConfirmMs = 500, MaxOverCurrentConfirmMs = 10000;
+constexpr uint32_t HighCurrentGuardUa = 6000000U, HighCurrentGuardMs = 3000U;
 constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 // True when the motor supply is wired directly to the 3S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at 12 V.
+// Software undervoltage policy; hardware BMS remains mandatory.
+constexpr bool EnableBatteryVoltageProtection = false;
 constexpr uint16_t EmptyMv = 9600, FullMv = 12400;
 constexpr uint16_t CutoffMv = 10000, LowBatteryMv = 10000, RecoveryMv = 10200;
 constexpr uint16_t ShutdownMv = 9600;
@@ -73,6 +83,9 @@ static_assert(sizeof(Password) >= 9 && sizeof(Password) <= 64, "Set MC_WIFI_PASS
 // Enter the station MAC (printed on boot) of each board. Single ignores these.
 constexpr uint8_t MainMac[6] = {0x7C, 0x4F, 0xAD, 0x21, 0xDD, 0x44};
 constexpr uint8_t RemoteMac[6] = {0xCC, 0x68, 0xC7, 0x83, 0xBB, 0xA0};
+constexpr const uint8_t* roleMac(bool logical2) {
+  return physicalCarriage2(logical2)?RemoteMac:MainMac;
+}
 constexpr float TrackHalfLengthM = 9.5f;
 constexpr float MinTrackLengthM = 1.0f, MaxTrackLengthM = 100.0f;
 constexpr float OuterWheelLimitM = 9.5f;
@@ -94,9 +107,9 @@ static_assert(WheelbaseMm >= 0 && SharedOuterM > SharedInnerM &&
               OuterWheelLimitM <= TrackHalfLengthM, "Wheel limits must fit within the track");
 constexpr float SharedOverrunM = 0.08f;
 constexpr float SharedSurveyMps = 0.30f;
-// Independent manual speed limits; raise only after cable tests.
-constexpr float SharedJogMaxMps = 0.30f;
+constexpr float SharedJogMaxMps = 5.f / 3.6f;
 constexpr float ManualJogMaxMps = 5.f / 3.6f;
+constexpr float UnreferencedJogMaxMps = 0.30f;
 constexpr uint32_t ParkIdleDelayMs = 5 * 60 * 1000;
 constexpr float ParkToleranceM = 0.005f;
 constexpr uint8_t ParkCorrectionLimit = 3;
@@ -114,11 +127,12 @@ constexpr uint8_t DriverPwmCeilingPercent = 100;
 constexpr uint8_t UnmonitoredPwmCeilingPercent = 35;
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
 constexpr float DriverDutyRisePerSecond = .50f;
-constexpr float ManualJogDutyRisePerSecond = 1.0f;
+constexpr float ManualJogDutyRisePerSecond = 1.f;
+constexpr float TravelDutyRisePerSecond = 1.5f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
 constexpr uint32_t RampDownMs = 450;
-constexpr uint8_t DefaultStartSpeedDkmh = 25, DefaultFinishSpeedDkmh = 25;
+constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 20;
 constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
 constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;

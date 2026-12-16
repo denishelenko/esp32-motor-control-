@@ -1,4 +1,6 @@
-.pio/
-.generated/
-boards/
-bldc.local.h
+# Local build output and overrides
+/.pio/
+/.generated/
+/bldc.local.h
+/secrets.local.h
+/.bldc_usb_*.ini
