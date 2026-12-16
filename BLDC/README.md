@@ -19,7 +19,7 @@ pio run -e main_ota
 pio run -e main_ota -t upload --upload-port motor-control.local
 ```
 
-Profiles: main (AP), main_ota (home Wi-Fi), main_usb (AP via USB), main_ota_usb (home Wi-Fi via USB). The USB script retains the framework dependency check and skips OTA authentication while using esptool.
+The only PlatformIO profile is main_ota (home Wi-Fi). Initial USB flashing is available through usb_upload.py. The USB script retains the framework dependency check and skips OTA authentication while using esptool.
 
 ## Hardware and behavior
 

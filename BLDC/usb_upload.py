@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parent
 def usb_config(profile, port, name):
     config = configparser.ConfigParser(interpolation=None)
     config.read(ROOT / "platformio.ini", encoding="utf-8")
-    if profile not in ("main", "main_ota"):
-        raise ValueError("Choose main or main_ota")
+    if profile != "main_ota":
+        raise ValueError("Choose main_ota")
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", name):
         raise ValueError("Invalid name: use lowercase letters, digits and hyphens")
     section = config["env:" + profile]
@@ -30,7 +30,7 @@ def usb_config(profile, port, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=["main", "main_ota"])
+    parser.add_argument("profile", choices=["main_ota"])
     parser.add_argument("--port", required=True, help="USB serial port, e.g. COM11")
     parser.add_argument("--name", default="motor-control", help="Persistent hostname")
     args = parser.parse_args()
