@@ -380,6 +380,10 @@ class Carriage {
   uint8_t hardDshotPercent() const {return motors.hardPwmCeiling();}
   uint16_t dshotLimit() const {return motors.dshotLimit();}
   uint16_t dshotOutput() const {return motors.dshotOutput();}
+  bool encoderReverse() const {return motors.encoderReverse();}
+  bool setEncoderReverse(bool reverse,uint32_t now){
+    return !servo.enabled&&!servo.moving(now)&&motors.setEncoderReverse(reverse,now);
+  }
   bool setDshotLimit(uint8_t percent,uint32_t now){
     return !motors.pairCorridor()&&!servo.moving(now)&&motors.setDshotLimit(percent,now);
   }

@@ -2092,6 +2092,15 @@ class Firmware {
       } else notifyClient("Триває парний сценарій. Для переривання натисніть СТОП.");
       return;
     }
+    if(!strcmp(type,"bldc_encoder_reverse")){
+      if constexpr(!MixedGan && Role==0 && !BLDC_ENABLE_RADIO){
+        if(selected==1&&pending_.op==Op::Idle&&!calJogNode_&&!calJogSettling_&&
+           !motionActive(now)&&d["reverse"].is<bool>()&&local_.setEncoderReverse(d["reverse"].as<bool>(),now)){
+          notifyClient("Напрямок енкодера збережено. Позначте поточне місце заново.");return;
+        }
+      }
+      notifyClient("Енкодер: зміна недоступна; зупиніть каретку та перевірте налаштування.");return;
+    }
     if(!strcmp(type,"bldc_dshot_limit")){
       if(selected!=1||pending_.op!=Op::Idle||calJogNode_||calJogSettling_||
          pairCorridorActive()||motionActive(now)||!d["percent"].is<int>()){
@@ -2712,6 +2721,10 @@ class Firmware {
     obj["online"] = online;
     if(!carriage2){
       obj["centralEncoder"]=true;obj["centreTicks"]=s.count[0];
+      if constexpr(!MixedGan && Role==0 && !BLDC_ENABLE_RADIO) {
+        obj["encoderReverse"]=local_.encoderReverse();
+        obj["encoderReverseAvailable"]=true;
+      }
       obj["centreEncoderM"]=double(s.count[0])/CentreCountsPerM;
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();

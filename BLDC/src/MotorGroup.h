@@ -1,4 +1,5 @@
 #pragma once
+#include <Preferences.h>
 #include "MotionTypes.h"
 #include "MotorOutput.h"
 #include "DshotPair.h"
@@ -90,6 +91,12 @@ class MotorGroup {
       wheelTurnMetres_[i]=WheelCircumferenceMm/1000.f;
     }
     encodersReady=encoder_.begin(Motors[0]);
+    Preferences prefs;
+    if (prefs.begin("bldc-encoder", true)) {
+      encoderReverse_=prefs.getBool("reverse", BLDC_ENCODER_REVERSE);
+      prefs.end();
+    }
+    if(encodersReady) encoder_.setReverse(encoderReverse_);
     const bool output=esc_.begin();
     pwmReady_[0]=pwmReady_[1]=output; hardwareReady_=encodersReady&&output;
     if(!encodersReady)latch(MotorFault::EncoderRead);
@@ -97,6 +104,33 @@ class MotorGroup {
     lastEncoderChange_=lastPowered_=sampledAt_=millis();
     log("BLDC","central encoder DShot300 enable=%d diameter=%.2f ticks/turn=%.1f",
        int(BLDC_ENABLE_MOTION),double(WheelDiameterMm),double(BLDC_ENCODER_COUNTS_PER_TURN));
+  }
+  bool encoderReverse() const { return encoderReverse_; }
+  bool setEncoderReverse(bool reverse,uint32_t now) {
+    if(!encodersReady||runtimeShared_||side_||pairCorridor_||!refreshEncoders(now)||
+       !pairQuiet(now)||now-lastPowered_<ReferenceQuietMs) return false;
+    if(reverse==encoderReverse_) return true;
+    Preferences prefs;
+    if(!prefs.begin("bldc-encoder",false)) return false;
+    const bool saved=prefs.putBool("reverse",reverse)==1;
+    prefs.end();
+    if(!saved) return false;
+    encoder_.setReverse(reverse);
+    encoderReverse_=reverse;
+    int64_t current=0;
+    encoder_.read(current);
+    for(unsigned i=0;i<2;++i){
+      count[i]=sampledCounts_[i]=current;
+      origin_[i]=0;
+      countsPerSecond[i]=integral_[i]=sharedFilteredMps_[i]=0;
+    }
+    centered=surveyed_=stopPending_=false;
+    position=target=referenceM_=0;
+    sampledAt_=lastEncoderChange_=now;
+    speedSampleSeconds_=0;
+    centreFeedback_.reset();
+    log("ENCODER","reverse=%d; reference invalidated",int(reverse));
+    return true;
   }
   bool calibrated() const {
     return countsPerMeter_[0] > 0 && countsPerMeter_[1] > 0;
@@ -1206,6 +1240,7 @@ class MotorGroup {
   const MotorSettings *settings_ = Motors;
   float countsPerMeter_[2]{}, metersPerCount_[2]{}, wheelTurnMetres_[2]{};
   Encoder encoder_;
+  bool encoderReverse_=BLDC_ENCODER_REVERSE;
   DshotPair esc_;
   const uint8_t hardPwmCeiling_;
   bool limitLogged_=false;

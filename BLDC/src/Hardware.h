@@ -59,6 +59,12 @@ class Encoder {
     ready_ = true;
     return true;
   }
+  void setReverse(bool reverse) {
+    portENTER_CRITICAL(&mux_);
+    const int8_t next = reverse ? -1 : 1;
+    if (sign_ != next) { sign_ = next; count_ = 0; }
+    portEXIT_CRITICAL(&mux_);
+  }
   bool read(int64_t &result) const {
     if (!ready_) return false;
     portENTER_CRITICAL(&mux_);
