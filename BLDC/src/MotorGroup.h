@@ -729,8 +729,11 @@ class MotorGroup {
       const bool precision=precisionActive(sign);
       const float toward=std::max(0.f,sign*centreMps());
       const bool linked=linkedFineApproach();
-      const bool boundarySafetyCut=linked?PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
-          (precision||segment_.active())&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning);
+      // Separate local working points use planned C-D, not a predictive hard cut.
+      const bool plannedWorkingMove=explicitWorkingSpan()&&segment_.active()&&ordinaryPositionCommand();
+      const bool boundarySafetyCut=!plannedWorkingMove&&(linked?
+          PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
+          (precision||segment_.active())&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning));
       if(boundarySafetyCut&&finalPhase_==FinalPhase::Drive) {
         boundarySafetyCutStarted_=true;
         log("BRAKE","physical boundary safety cut x=%+.3f goal=%+.3f room=%.3f speed=%.2f",
