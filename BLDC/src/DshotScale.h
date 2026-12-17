@@ -19,15 +19,15 @@ constexpr unsigned bldcDutyForDshotCap(uint16_t cap) {
   return duty;
 }
 constexpr uint32_t ManualJogRampMs=1000;
-constexpr unsigned ManualJogStartDuty=bldcDutyForDshotCap(80);
-constexpr unsigned ManualJogHighDuty=bldcDutyForDshotCap(200);
+constexpr unsigned ManualJogStartDuty=bldcDutyForDshotCap(120);
+constexpr unsigned ManualJogHighDuty=bldcDutyForDshotCap(250);
 // Continuous ramp from the first applied output.
 constexpr unsigned manualJogDuty(uint32_t elapsedMs) {
   const uint32_t t=elapsedMs<ManualJogRampMs?elapsedMs:ManualJogRampMs;
   return ManualJogStartDuty+(ManualJogHighDuty-ManualJogStartDuty)*t/ManualJogRampMs;
 }
-static_assert(bldcDshotValue(manualJogDuty(0))==80 &&
-              bldcDshotValue(manualJogDuty(ManualJogRampMs))==200 &&
+static_assert(bldcDshotValue(manualJogDuty(0))==120 &&
+              bldcDshotValue(manualJogDuty(ManualJogRampMs))==250 &&
               manualJogDuty(499)<=manualJogDuty(500));
 constexpr bool bldcDshotScaleValid() {
   for(unsigned i=1;i<=1023;++i)
