@@ -27,7 +27,7 @@
 #endif
 constexpr uint8_t BLDC_LIMIT_LEFT_PIN=18, BLDC_LIMIT_RIGHT_PIN=21;
 #ifndef BLDC_ENCODER_REVERSE
-#define BLDC_ENCODER_REVERSE true
+#define BLDC_ENCODER_REVERSE false
 #endif
 #ifndef BLDC_M1_REVERSE
 #define BLDC_M1_REVERSE false

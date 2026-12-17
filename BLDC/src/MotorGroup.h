@@ -93,7 +93,7 @@ class MotorGroup {
     encodersReady=encoder_.begin(Motors[0]);
     Preferences prefs;
     if (prefs.begin("bldc-encoder", true)) {
-      encoderReverse_=prefs.getBool("reverse", BLDC_ENCODER_REVERSE);
+      encoderReverse_=prefs.getBool("reverse_v2", BLDC_ENCODER_REVERSE);
       prefs.end();
     }
     if(encodersReady) encoder_.setReverse(encoderReverse_);
@@ -112,7 +112,7 @@ class MotorGroup {
     if(reverse==encoderReverse_) return true;
     Preferences prefs;
     if(!prefs.begin("bldc-encoder",false)) return false;
-    const bool saved=prefs.putBool("reverse",reverse)==1;
+    const bool saved=prefs.putBool("reverse_v2",reverse)==1;
     prefs.end();
     if(!saved) return false;
     encoder_.setReverse(reverse);
@@ -1189,9 +1189,7 @@ class MotorGroup {
   }
   float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
   unsigned jogDutyCap(uint32_t now) const {
-    const bool held=now-jogPressAt_>=ManualJogLowMs;
-    const bool powered=jogOutputStarted_&&now-jogFirstOutputAt_>=ManualJogLowMs;
-    return held&&powered?ManualJogHighDuty:ManualJogLowDuty;
+    return manualJogDuty(jogOutputStarted_?now-jogFirstOutputAt_:0U);
   }
   void write(unsigned,int val,uint32_t now){
     if(faulted()||esc_.limitMask())val=0;
