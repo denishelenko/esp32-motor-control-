@@ -1,8 +1,6 @@
 #pragma once
 #include <Arduino.h>
 #include <driver/gpio.h>
-#include <hal/gpio_ll.h>
-#include <soc/gpio_struct.h>
 #include "Settings.h"
 #include "MotorOutput.h"
 #include "MotorFeedback.h"
@@ -37,7 +35,7 @@ class Encoder {
     gpio_config_t input{};
     input.pin_bit_mask = (1ULL << cfg.encoderA) | (1ULL << cfg.encoderB);
     input.mode = GPIO_MODE_INPUT;
-    input.pull_up_en = GPIO_PULLUP_DISABLE;
+    input.pull_up_en = GPIO_PULLUP_ENABLE;
     input.pull_down_en = GPIO_PULLDOWN_DISABLE;
     input.intr_type = GPIO_INTR_DISABLE;
     if (gpio_config(&input) != ESP_OK) return false;
@@ -73,19 +71,20 @@ class Encoder {
     return true;
   }
  private:
-  static void IRAM_ATTR onA(void *arg) {
+  // Non-IRAM GPIO ISR service.
+  static void onA(void *arg) {
     auto *self = static_cast<Encoder *>(arg);
-    const bool b = gpio_ll_get_level(&GPIO, self->b_);
-    const bool a = BLDC_ENCODER_DECODE_X4 ? gpio_ll_get_level(&GPIO, self->a_) : true;
+    const bool b = gpio_get_level(self->b_);
+    const bool a = BLDC_ENCODER_DECODE_X4 ? gpio_get_level(self->a_) : true;
     self->add(a == b ? -1 : 1);
   }
-  static void IRAM_ATTR onB(void *arg) {
+  static void onB(void *arg) {
     auto *self = static_cast<Encoder *>(arg);
-    const bool a = gpio_ll_get_level(&GPIO, self->a_);
-    const bool b = gpio_ll_get_level(&GPIO, self->b_);
+    const bool a = gpio_get_level(self->a_);
+    const bool b = gpio_get_level(self->b_);
     self->add(a == b ? 1 : -1);
   }
-  void IRAM_ATTR add(int delta) {
+  void add(int delta) {
     portENTER_CRITICAL_ISR(&mux_);
     count_ += delta * sign_;
     portEXIT_CRITICAL_ISR(&mux_);
