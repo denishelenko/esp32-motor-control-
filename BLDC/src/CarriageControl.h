@@ -56,6 +56,7 @@ class Carriage {
           !s.calibrated?"encoder calibration invalid":s.servo?"servo active":
           (cmd.op==Op::SpeedProfile||cmd.op==Op::Zero)&&!quiet?"carriage not stationary":
           cmd.op==Op::SpeedProfile?"invalid profile or NVS write failed":
+          (cmd.op==Op::Target||cmd.op==Op::Program||cmd.op==Op::Start)&&motors.targetRejectReason()?motors.targetRejectReason():
           cmd.op==Op::Target?"invalid target or motion interlock":"invalid command or incompatible mode";
       log("CMD_REJECT","reason=%s op=%u mode=%u fault=%u motor=%u power=%u ready=%u center=%u cal=%u servo=%u quiet=%u",
           lastReject_,unsigned(cmd.op),unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(sharedPower(now).reason),
@@ -223,7 +224,11 @@ class Carriage {
   void tick(uint32_t now, bool linkOk, float externalCapMps=INFINITY, bool sharedLightLink=false,float trackingCapMps=INFINITY) {
     traceServoBeforeStop_ = servo.enabled;
     traceLinkOk_=linkOk;
-    if constexpr (UseIna226) battery.tick(now);
+    if constexpr(UseIna226) {
+      const uint32_t began=micros();
+      battery.tick(now);
+      maxPowerUs_=std::max(maxPowerUs_,uint32_t(micros()-began));
+    }
     const bool strictPower=powerAllowed(now);
     bool power=strictPower;
     if constexpr(UseIna226) {
@@ -390,6 +395,17 @@ class Carriage {
   float commandLowM() const {return motors.commandLowM();}
   float commandHighM() const {return motors.commandHighM();}
   DshotFault dshotFault() const {return motors.dshotFault();}
+  const TravelSegment& travelSegment() const {return motors.travelSegment();}
+  const char* outputCause() const {return motors.outputCause();}
+  const char* profileStatus() const {return motors.profileStatus();}
+  float planRequestedKmh() const {return motors.planRequestedKmh();}
+  float segmentSpeedCeilingKmh() const {return motors.segmentSpeedCeilingKmh();}
+  uint32_t maxEncoderUs() const {return motors.maxEncoderUs();}
+  uint32_t maxNvsUs() const {return motors.maxNvsUs();}
+  uint32_t maxRmtUs() const {return motors.maxRmtUs();}
+  uint32_t maxDshotGapMs() const {return motors.maxDshotGapMs();}
+  uint32_t maxCommandGapMs() const {return motors.maxCommandGapMs();}
+  uint32_t maxPowerUs() const {return maxPowerUs_;}
   const char* lastFaultReset() const {return lastFaultReset_;}
   const char* lastResetDshotCause() const {return dshotFaultText(lastResetDshot_);}
   uint32_t lastFaultResetAt() const {return lastFaultResetAt_;}
@@ -485,7 +501,7 @@ class Carriage {
     digitalWrite(pin, on);
   }
   LastRunTrace *trace_=nullptr;
-  uint32_t traceStopSequence_=0;
+  uint32_t traceStopSequence_=0,maxPowerUs_=0;
   const char* lastFaultReset_=nullptr;
   uint32_t lastFaultResetAt_=0;
   DshotFault lastResetDshot_=DshotFault::None;

@@ -8,7 +8,6 @@ namespace bldc {
 struct PrecisionApproach {
   static constexpr float ZoneM=.80f, FinalZoneM=.30f, EdgeReserveM=.15f;
   static constexpr float MinMovingMps=.25f, BrakeEstimateMps2=.8f, ReactionSeconds=.16f;
-  static constexpr uint32_t FreezeIntegralMs=100;
   static float reserve(float low,float high) {
     return std::min(EdgeReserveM,std::max(0.f,high-low)*.25f);
   }
@@ -24,13 +23,6 @@ struct PrecisionApproach {
     const float at=BrakeEstimateMps2*ReactionSeconds;
     const float available=std::max(0.f,room-margin-.04f);
     return .80f*std::max(0.f,std::sqrt(at*at+2.f*BrakeEstimateMps2*available)-at);
-  }
-  static float approachSpeed(float remaining) {
-    return std::sqrt(MinMovingMps*MinMovingMps+.90f*std::max(0.f,remaining-FinalZoneM));
-  }
-  // Continuous envelope; endpoint activation must not change the speed cap.
-  static float travelCap(float remaining,float room,float margin) {
-    return std::min(approachSpeed(std::min(remaining,room)),boundarySpeed(room,margin));
   }
   // Calibrated model for independent travel only.
   static float stoppingDistance(float speed,const MotionTuning& t) {
@@ -54,15 +46,6 @@ struct PrecisionApproach {
   }
   static bool targetBrake(float remaining,float speed,float tolerance,float lead) {
     return remaining<=std::max(lead,std::min(tolerance,stoppingDistance(speed)));
-  }
-  static bool overspeed(float speed,float target) {
-    return speed>std::max(target*1.5f,target+.10f);
-  }
-  static float recoveryDuty(float normal,float previous,float ceiling,float dt) {
-    return std::min(ceiling,std::max(normal,previous+.25f*std::clamp(dt,0.f,.05f)));
-  }
-  static float integralSample(float sample,uint32_t noProgressMs) {
-    return noProgressMs>=FreezeIntegralMs?0.f:sample;
   }
 };
 }

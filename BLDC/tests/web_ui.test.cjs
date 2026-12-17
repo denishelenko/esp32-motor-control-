@@ -65,11 +65,17 @@ function browser(single = true) {
         button.dataset.recoveryMark = String(mark);
         return button;
     });
+    const leds = ['green','red','strobe'].map(mode => {
+        const button = new Element();
+        button.dataset.ledMode = mode;
+        return button;
+    });
     let confirmation = false;
     const document = {
         getElementById: item,
         querySelector: select,
-        querySelectorAll: selector => selector === '[data-recovery-mark]' ? marks : [],
+        querySelectorAll: selector => selector === '[data-recovery-mark]' ? marks :
+            selector === '[data-led-mode]' ? leds : [],
         createElement: () => new Element(),
         addEventListener: (event, handler) => listen(documentEvents, event, handler),
         hidden: false,
@@ -95,7 +101,7 @@ function browser(single = true) {
     });
     receive(data);
     return {
-        item, data, receive, messages, sockets, marks,
+        item, data, receive, messages, sockets, marks, leds,
         approveCalibration: () => { confirmation = true; },
         windowEvent: event => windowEvents.get(event).forEach(handler => handler()),
         documentEvent: (event, hidden) => { document.hidden = hidden; documentEvents.get(event).forEach(handler => handler()); },
@@ -241,4 +247,32 @@ test('lost calibration removes the position and opens the mark panel', () => {
     assert.equal(tab.item('node1').hidden, true);
     assert.equal(tab.item('markRecovery').hidden, false);
     assert.equal(tab.item('centreRawTicks').textContent, '0');
+});
+
+test('the run display uses A–D and the phase supplied by the controller', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    c.segment = { a: -4, b: -3, c: 2, d: 4, phase: 2, peakKmh: 5, ceilingKmh: 10 };
+    tab.receive(tab.data);
+    assert.equal(tab.item('activeSegment').hidden, false);
+    assert.match(tab.item('activeSegment').textContent, /A -4\.000 м.*B -3\.000 м.*C 2\.000 м.*D 4\.000 м.*B–C.*10\.0 км\/год/);
+    c.segment.phase = 3;
+    tab.receive(tab.data);
+    assert.match(tab.item('activeSegment').textContent, /C–D · сповільнення/);
+    delete c.segment;
+    tab.receive(tab.data);
+    assert.equal(tab.item('activeSegment').hidden, true);
+});
+
+test('servo, red and green LED and strobe keep their normal WebSocket commands', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    c.localLedControl = true;
+    tab.receive(tab.data);
+    for(const [index,mode] of ['green','red','strobe'].entries()) {
+        tab.leds[index].onclick();
+        assert.deepEqual(tab.messages.at(-1), { type: 'light_mode', carriage: 1, mode });
+    }
+    tab.item('servoToggle').onclick();
+    assert.deepEqual(tab.messages.at(-1), { type: 'servo', carriage: 1, enabled: true });
 });

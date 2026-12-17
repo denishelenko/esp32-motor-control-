@@ -407,7 +407,7 @@ main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:1
 <section class="calibrationPanel" id="markRecovery" hidden><p><strong>Позначити поточне місце як:</strong></p>
  <div class="manual"><button type="button" data-recovery-mark="-1">Лівий край</button><button type="button" data-recovery-mark="0">Центр</button><button type="button" data-recovery-mark="1">Правий край</button></div>
  <p class="runMeta" id="markRecoveryHint"></p></section>
-<p class="runMeta">Вибрана точка <output id="targetMetres">—</output></p>
+<p class="runMeta">Вибрана точка <output id="targetMetres">—</output></p><p class="runMeta" id="activeSegment" hidden></p>
 <section id="initialTrack" hidden><form id="initialTrackForm"><label for="initialTrackLength">Спочатку вкажіть довжину троса, м</label><div class="initialTrackRow"><input id="initialTrackLength" type="number" inputmode="decimal" min="1" max="100" step="0.1" required/><button id="initialTrackApply" type="submit">Підтвердити</button></div><p id="initialTrackSolo" hidden>Якщо K2 не підключена, підтверджуйте лише коли на тросі фізично знаходиться одна каретка K1.</p></form></section><div id="quickCalibration" hidden><p id="quickCalibrationTitle">Центр не позначено</p><div class="manual"><button id="quickLeft" type="button">Вліво</button><button id="quickZero" type="button">Позначити поточне місце</button><button id="quickRight" type="button">Вправо</button></div></div><div id="unknownRailMarkers" hidden><span>Позиція ще невідома:</span><span id="unknownMarker1" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K1 ?</span><span id="unknownMarker2" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K2 ?</span></div><div class="railWrap"><div class="rail" id="rail"></div><span class="nodeMarker" hidden="" id="node1"><strong>K1</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><span class="nodeMarker" hidden="" id="node2"><strong>K2</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><div class="centre"></div><i aria-label="вибрана точка" class="targetDot" id="targetDot" style="left:50%"></i><input aria-label="Координата центра каретки" class="target" id="target" step="any" type="range" value="0"/><div class="ticks"></div></div><div class="automation fold-automation"><div id="speedControls">
 <p class="sectionTitle" id="speedLabel">км/год</p>
 <div aria-labelledby="speedLabel" class="speed" id="speedPresets" role="group"><button data-speed="5" type="button">5</button><button data-speed="7.5" type="button">7,5</button><button data-speed="10" type="button">10</button><button data-speed="15" type="button">15</button><button data-speed="20" type="button">20</button></div>
@@ -701,8 +701,18 @@ function redraw(){
   renderDraft(key,key,value);
  }
  $("adaptiveEstimate").textContent=adaptiveEstimate(ramp??c,c);
+ const segment=c.segment;
+ $("activeSegment").hidden=!segment;
+ if(segment) {
+   const phase=["Підготовка","A–B · розгін","B–C · набір або утримання","C–D · сповільнення"][segment.phase]||"";
+   const marks=["a","b","c","d"].map(k=>k.toUpperCase()+" "+formatTarget(segment[k]));
+   const ceiling=Number.isFinite(segment.ceilingKmh)?" · межа "+segment.ceilingKmh.toFixed(1)+" км/год":"";
+   $("activeSegment").textContent=marks.join(" · ")+" · "+phase+ceiling;
+ }
  $("rampStatus").textContent=!c.online?"Каретка офлайн.":ramp?(selected===2&&pendingSetting==="ramp"?"Очікуємо підтвердження каретки.":"Натисни «Застосувати»."):
-   "Застосований профіль зберігається після перезавантаження. Змінюйте його після зупинки.";
+   (c.profileStatus||"Змінюйте профіль після зупинки.");
+ if(c.profileStatus&&ramp&&rampFields.some(key=>String(c[key])!==String(ramp[key])))
+  $("rampStatus").textContent+=" "+c.profileStatus;
  const timing=servoTimingDraft[selected-1];
  if(timing&&timing.openMs===c.servoOpenMs&&timing.closedMs===c.servoClosedMs)servoTimingDraft[selected-1]=null;
  const pendingTiming=servoTimingDraft[selected-1];
@@ -1094,25 +1104,12 @@ $("mirrorCable").onchange=event=>send({type:"mirror_cable",enabled:event.target.
 $("pairProgram").onclick=()=>{if(!sharedPairAvailable)return;pairSelected=true;redraw()};
 all("[data-speed]").forEach(b=>b.onclick=()=>send({type:"speed",speed:Number(b.dataset.speed)}));
 function adaptiveEstimate(t,c){
- if(linked||pairRunning||pairCorridor||legacyShared)return "Синхронні та парні режими: окремі захищені профілі.";
- const a=Number(t.accelRate)/3.6,b=Math.min(Number(t.decelRate)/3.6,shared?.8:Number(t.brakeEstimate));
- const r=shared?.25:Number(t.reactionMs)/1000,f=shared?Math.min(.8,Number(t.boundaryFactor)):Number(t.boundaryFactor);
- const margin=Number(t.stopM),start=Number(t.startKmh)/3.6,ramp=Number(t.startTime),share=Number(t.brakeShare)/100,accelShare=Number(t.accelShare)/100;
- const req=Math.min(Number(c.speed)||5,shared?15:20)/3.6;
- if(![a,b,r,f,margin,start,ramp,share,accelShare,req].every(Number.isFinite)||a<=0||b<=0||f<=0||req<=0)return "";
- function plan(L){
-  const startup=(1/(1-Math.exp(-2))-.5)*Math.min(start,req)*ramp,u=Math.max(0,L-margin-startup);
-  const A=.5/a+.5/(b*f*f),B=r/f;
-  const v=Math.min(req,2*u/(Math.sqrt(B*B+4*A*u)+B),Math.sqrt(2*a*Math.min(L*accelShare,Math.max(0,L-Math.max(margin,L*share)-startup))));
-  const stop=margin+v/f*r+(v/f)**2/(2*b);
-  return [v*3.6,Math.min(L,Math.max(L*share,stop))];
- }
- const L=Number(trackLengths[selected-1])||19,long=plan(L);
- const nominal=L*share;
- return "Розгін: перші "+(accelShare*100).toFixed(0)+"%. Штатне гальмування: останні "+(share*100).toFixed(0)+"% кожного переміщення (2 м → "+(2*share).toFixed(2)+" м; "+L.toFixed(1)+" м → "+nominal.toFixed(2)+" м). "+
- "За поточною фізичною моделлю оцінка піку на "+L.toFixed(1)+" м: "+long[0].toFixed(1)+" км/год. "+
- (long[1]>nominal+.01?"Захисна зона може бути більшою: близько "+long[1].toFixed(2)+" м.":"Задана зона покриває розрахункову зупинку.")+
- " Це не вимірювання фактичного гальмівного шляху.";
+ if(linked||pairRunning||pairCorridor||legacyShared)return "Синхронні та парні режими мають окремі профілі.";
+ const accel=Number(t.accelShare),brake=Number(t.brakeShare);
+ if(!Number.isFinite(accel)||!Number.isFinite(brake))return "";
+ return "B · орієнтир розгону після "+accel+"% шляху. На B–C каретка може далі набирати швидкість. "+
+   "C · початок сповільнення щонайменше за "+brake+"% до D. Прошивка може почати сповільнення раніше за розрахунком запасу. "+
+   "Стеля короткого ходу: до 3 м — 5 км/год, на 5 м — 10 км/год.";
 }
 $("dshotPercent").oninput=()=>{
  dshotDraft=$("dshotPercent").validity.valid?$("dshotPercent").valueAsNumber:null;

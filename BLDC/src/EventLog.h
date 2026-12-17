@@ -20,12 +20,15 @@ class EventLog {
 
   uint8_t carriage() const { return carriage_; }
   uint32_t latest() const { return last_; }
+  uint32_t maxAppendUs() const { return maxAppendUs_; }
 
   void append(const char *line) {
+    const uint32_t began=micros();
     char *slot = lines_[last_ % EventLogCapacity];
     snprintf(slot, EventLineSize, "%s", line);
     ++last_;
     print(slot);
+    maxAppendUs_=max(maxAppendUs_,uint32_t(micros()-began));
   }
 
   void print(const char *line) {
@@ -53,7 +56,7 @@ class EventLog {
     }
   }
   uint8_t carriage_ = 1;
-  uint32_t last_ = 0;
+  uint32_t last_ = 0,maxAppendUs_=0;
   char lines_[EventLogCapacity][EventLineSize]{};
 };
 
@@ -74,7 +77,9 @@ inline void log(const char *event, const char *format = "", ...) {
       !strcmp(event,"POWER") || !strcmp(event,"WIFI") || !strcmp(event,"RADIO") || !strcmp(event,"NET") || !strcmp(event,"WARN") ||
       !strcmp(event,"SHARED") || !strcmp(event,"PAIR") || !strcmp(event,"ENCODER") ||
       !strcmp(event,"TRACK") || !strcmp(event,"UI") || !strcmp(event,"LED") ||
-      !strcmp(event,"ENDPOINT") || !strcmp(event,"FEEDBACK")) eventLog.append(line);
+      !strcmp(event,"ENDPOINT") || !strcmp(event,"FEEDBACK") || !strcmp(event,"PLAN") ||
+      !strcmp(event,"PROGRAM") || !strcmp(event,"BRAKE") || !strcmp(event,"SPEED_CAP") ||
+      !strcmp(event,"CMD_REJECT") || !strcmp(event,"LIMIT") || !strcmp(event,"RESET")) eventLog.append(line);
   else eventLog.print(line);
 }
 }

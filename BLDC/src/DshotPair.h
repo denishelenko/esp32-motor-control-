@@ -69,6 +69,9 @@ class DshotPair {
         dshotTaskLate(now,lastFrame_)&&fault_.compare_exchange_strong(expected,DshotFault::TaskStalled))desired_=0;
   }
   DshotFault fault() const {return fault_;}
+  uint32_t maxFrameUs() const {return maxFrameUs_;}
+  uint32_t maxFrameGapMs() const {return maxFrameGapMs_;}
+  uint32_t maxCommandGapMs() const {return maxCommandGapMs_;}
   bool healthy() const { return healthy_&&fault()==DshotFault::None; }
   bool shutdownLatched() const {return shutdown_;}
   bool timeoutResetReady() const {
@@ -99,7 +102,12 @@ class DshotPair {
     if(val==0) { desired_=0; return true; }
     if(!BLDC_ENABLE_MOTION || !ready() || abs(val)>1023) return false;
     // Encode mode and signed duty in one atomic command.
-    stamp_=millis();
+    const uint32_t now=millis();
+    if(desired_.load()) {
+      const uint32_t gap=now-stamp_.load();
+      if(gap>maxCommandGapMs_.load())maxCommandGapMs_=gap;
+    }
+    stamp_=now;
     desired_=manual?(val>0?val+2048:val-2048):val;
     return true;
   }
@@ -199,9 +207,14 @@ class DshotPair {
         }
       }
       if(trackStop_) { a=b=0; applied=0; }
+      const uint32_t began=micros();
       const auto result=send(a,b);
+      const uint32_t duration=micros()-began;
+      if(duration>maxFrameUs_.load())maxFrameUs_=duration;
       if(result!=DshotFault::None){fault_=result;desired_=0;actual_=0;break;}
-      lastFrame_=millis();
+      const uint32_t completed=millis();
+      const uint32_t gap=completed-lastFrame_.exchange(completed);
+      if(gap>maxFrameGapMs_.load())maxFrameGapMs_=gap;
       if(!a&&!b&&fault()==DshotFault::CommandTimeout&&zeroProof_<100)++zeroProof_;
       actual_=applied;
       if(!a&&!b&&!armed_)++zeroFrames;
@@ -219,6 +232,6 @@ class DshotPair {
   std::atomic<unsigned> zeroProof_{0};
   std::atomic<uint8_t> latchedLimit_{0};
   std::atomic<int> desired_{0},actual_{0};
-  std::atomic<uint32_t> stamp_{0},lastFrame_{0};
+  std::atomic<uint32_t> stamp_{0},lastFrame_{0},maxFrameUs_{0},maxFrameGapMs_{0},maxCommandGapMs_{0};
 };
 }

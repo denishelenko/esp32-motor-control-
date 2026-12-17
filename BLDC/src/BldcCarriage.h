@@ -508,7 +508,7 @@ class Firmware {
     d["hasIna"]=UseIna226;d["reason"]=r->reason;
     if(local_.lastFaultReset())d["resetResult"]=local_.lastFaultReset();
     String header; header.reserve(2100);char line[512];
-    snprintf(line,sizeof(line),"BLDC last run | version=4 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
+    snprintf(line,sizeof(line),"BLDC last run | version=5 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
     snprintf(line,sizeof(line),"command=%u; dir=%d; value=%u; speedPreset=%.1f; requestedMetres=%.4f; requestedDurationMs=%lu; trackM=%.4f; startPositionM=%.4f\n",unsigned(r->command.op),int(r->command.direction),unsigned(r->command.value),double(presetKmh(r->command.speed)),double(r->command.metres),(unsigned long)r->command.duration,double(r->trackLength),double(r->startPosition));header+=line;
     snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup());header+=line;
     snprintf(line,sizeof(line),"Result: %s; fault=%u; minBatchV=%.3f; peakA=%.3f\n",
@@ -516,6 +516,12 @@ class Firmware {
     if(local_.dshotFault()!=DshotFault::None) {
       snprintf(line,sizeof(line),"DShot fault: %s\n",dshotFaultText(local_.dshotFault()));header+=line;
     }
+    snprintf(line,sizeof(line),"Timing maxima since boot: loopMs=%lu wsMs=%lu jsonUs=%lu encoderUs=%lu powerTickUs=%lu nvsUs=%lu rmtFrameUs=%lu logAppendUs=%lu\n",
+        (unsigned long)networkDiag_.maxLoopGap,(unsigned long)networkDiag_.maxWsServiceMs,(unsigned long)maxJsonUs_,
+        (unsigned long)local_.maxEncoderUs(),(unsigned long)local_.maxPowerUs(),(unsigned long)local_.maxNvsUs(),
+        (unsigned long)local_.maxRmtUs(),(unsigned long)eventLog.maxAppendUs());header+=line;
+    snprintf(line,sizeof(line),"DShot timing maxima: commandGapMs=%lu completedFrameGapMs=%lu\n",
+        (unsigned long)local_.maxCommandGapMs(),(unsigned long)local_.maxDshotGapMs());header+=line;
     if(local_.lastFaultReset()) {
       snprintf(line,sizeof(line),"Latest reset attempt (boot ms %lu): %s %s\n",
           (unsigned long)local_.lastFaultResetAt(),local_.lastResetDshotCause(),local_.lastFaultReset());header+=line;
@@ -542,6 +548,7 @@ class Firmware {
     header+="MotorFault: 0=none 1=encoder_read 2=dshot_output 3=no_feedback 4=reversed 5=wheel_mismatch 6=track_overrun 7=target_not_reached.\n";
     header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=RadioCorrection 3=ReversalWait 4=SegmentWait. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
     header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position is encoder-derived, not absolute.\n";
+    header+="Segment phase: 0=none 1=A-B 2=B-C 3=C-D. Output cause records the controller action, not an ESC measurement.\n";
     header+=LastRunTrace::CsvHeader;d["header"]=header;
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
   }
@@ -743,6 +750,16 @@ class Firmware {
     unsigned clients=0;
     if constexpr (Role != 2) clients=socket_.connectedClients();
     networkDiag_.serialize(d, HomeWifi, boot_, clients);
+#if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
+    d["max_state_json_us"]=maxJsonUs_;
+    d["max_encoder_us"]=local_.maxEncoderUs();
+    d["max_power_tick_us"]=local_.maxPowerUs();
+    d["max_nvs_us"]=local_.maxNvsUs();
+    d["max_rmt_frame_us"]=local_.maxRmtUs();
+    d["max_dshot_completed_frame_gap_ms"]=local_.maxDshotGapMs();
+    d["max_dshot_command_gap_ms"]=local_.maxCommandGapMs();
+    d["max_log_append_us"]=eventLog.maxAppendUs();
+#endif
     d["role"]=Role; d["mixed"]=MixedGan; d["identity_ok"]=identityOk_;
     d["fixed_mac_required"]=bool(BLDC_ENABLE_RADIO)&&Role!=0&&!MixedGan;
     if constexpr (Role != 0) {
@@ -2673,7 +2690,7 @@ class Firmware {
     if (local && !local_.execute(localCommand, now)) {
       notifyClient(referenceCommand ?
           "Каретка 1: мітку не змінено. Зупиніть колеса та перевірте енкодери й етап калібрування." :
-          "K1: команда відхилена; причина у журналі CMD_REJECT");
+          local_.lastReject());
       if (synchronized) stopBoth(now, "local rejected command");
       return;
     }
@@ -2763,6 +2780,17 @@ class Firmware {
       }
       const float physicalLimit=trackCentreLimit(local_.trackLength(),HalfWheelbaseM);
       obj["trackMinM"]=-physicalLimit;obj["trackMaxM"]=physicalLimit;
+      obj["requestedKmh"]=local_.planRequestedKmh();
+      obj["profileStatus"]=local_.profileStatus();
+      obj["outputCause"]=local_.outputCause();
+      const auto& segment=local_.travelSegment();
+      if(segment.active()) {
+        auto plan=obj["segment"].to<JsonObject>();
+        plan["a"]=segment.a;plan["b"]=segment.b();plan["c"]=segment.c();plan["d"]=segment.d;
+        plan["phase"]=unsigned(segment.phase());
+        plan["peakKmh"]=segment.model.peak*3.6f;
+        plan["ceilingKmh"]=local_.segmentSpeedCeilingKmh();
+      }
       obj["targetMinM"]=ceilf(local_.commandLowM()*1000.f)/1000.f;
       obj["targetMaxM"]=floorf(local_.commandHighM()*1000.f)/1000.f;
       obj["trackOverrun"]=s.fault==MotorFault::TrackOverrun;
@@ -3009,7 +3037,9 @@ class Firmware {
     serializeStatus(a.add<JsonObject>(), local_.status(now), networkReady(), HomeWifi && networkReady() ? int8_t(WiFi.RSSI()) : -127);
     if constexpr (Role == 1) serializeStatus(a.add<JsonObject>(), remoteState_, online && remoteHandshake_, remoteRssi_, true);
     String msg;
+    const uint32_t jsonAt=micros();
     serializeJson(d, msg);
+    maxJsonUs_=std::max(maxJsonUs_,uint32_t(micros()-jsonAt));
     networkDiag_.broadcast(now);
     const uint32_t sendAt=millis();
     socket_.broadcastTXT(msg);
@@ -3021,6 +3051,7 @@ class Firmware {
   Carriage<UseIna226> local_;
 #endif
   NetworkDiagnostics networkDiag_;
+  uint32_t maxJsonUs_=0;
   NetworkHistory<Role==2?(MixedGan?1:300):600> networkHistory_;
   uint32_t networkSampleAt_ = 0;
   WebServer server_{80};

@@ -4,7 +4,7 @@ Standalone BLDC firmware with the Fold web UI. The source was originally adapted
 
 ## First USB upload
 
-Copy `BLDC/secrets.example.h` to `BLDC/secrets.local.h` and set the local credentials. If migrating an existing installation, transfer the required values from the former root file without committing them. The firmware and OTA uploader both use the BLDC-local file.
+Use one shared `secrets.local.h` in the repository root. Start from the root `secrets.example.h` if needed. The firmware and OTA uploader both read the root file. If migrating from the previous BLDC-local layout, transfer the values to the root file and keep only that copy. The file is ignored by Git.
 
 From BLDC/:
 
@@ -35,7 +35,7 @@ The only PlatformIO profile is main_ota (home Wi-Fi). Initial USB flashing is av
 
 Wi-Fi diagnostics: `pio device monitor --port COM11 --baud 115200`, then press RESET/EN. Boot reports STA/AP, SSID, connection status and disconnect reason every 5 seconds until an IP is obtained. Local BLDC ignores all fixed MAC settings by default (BLDC_ENABLE_RADIO=0), even if legacy addresses are present. ESP-NOW is opt-in via BLDC_ENABLE_RADIO=1 and requires both BLDC_MAIN_MAC and BLDC_REMOTE_MAC in bldc.local.h. Radio identity mismatch blocks operation only in that opt-in profile; network diagnostics remain available. The optional motion lock is independent of speed calibration.
 
-The speed loop retains existing PI gains and DShot slew limits. They have not been tuned on the actual BLDC hardware. Independent wheel tests are disabled. The run report records the requested speed preset, profile demand, central encoder speed and separate DShot commands.
+The speed loop retains the PI gains. Normal automatic DShot reductions are also slew-limited when the measured speed stays close to demand. Speed limiting, output cut and emergency STOP take priority. They have not been tuned on the actual BLDC hardware. Independent wheel tests are disabled. The run report records the requested speed preset, profile demand, central encoder speed and separate DShot commands.
 
 Local LED control (BLDC_ENABLE_RADIO=0): no fixed MAC or K2 dependency. Manual red/green/strobe commands bypass motion leases, pair state and path playback; pressing a mode unmutes the LEDs and disables servo auto-strobe until explicitly enabled again. Servo auto-cycle remains a separate control. Overcurrent protection still stops the ESC and servo but does not suppress LEDs. Critical battery shutdown/deep sleep still turns outputs off. Web status reports commanded GPIO levels (not measured voltage). Green is initialized immediately at boot.
 
@@ -56,12 +56,16 @@ Single carriage is the default build (BLDC_ROLE=0), with no K2 handshake or fixe
 
 Скидання тайм-ауту DShot дозволене після того, як задача підтвердила 100 успішних пар нульових кадрів. Помилки ініціалізації, передавання або очікування завершення RMT і помилка запуску задачі вимагають перевірки та перезапуску. Захист Matek, кінцевики та зв’язок перевіряються окремо. У /logs2 наведено причину DShot і результат останньої спроби скидання.
 
-Локальний автопрохід використовує AdaptiveTravel та спільний PI. SpeedCapGuard обмежує швидкість незалежно від профілю. Поля завершальної швидкості та сервісна корекція після зупинки лишаються для сумісних профілів, зокрема радіорежимів. Stock main_ota використовує локальну конфігурацію.
+Локальний автопрохід використовує AdaptiveTravel та спільний PI. SpeedCapGuard обмежує швидкість незалежно від профілю. Поля завершальної швидкості та сервісна корекція після зупинки лишаються для сумісних профілів, зокрема радіорежимів. Профіль main_ota читає спільний secrets.local.h у корені репозиторію.
+
+Для кожного автопроходу в пам’яті зберігається план A–D. A і D — координати початку та цілі, B — орієнтир розгону. Ділянка B–C допускає подальший набір або утримання швидкості. У C починається спад запиту до D. Розрахунок бере більшу з номінальної зони та дистанції гальмування за поточною моделлю. Після завершення реверсу план перебудовується від фактичного місця зупинки. Обмеження швидкості й фізичний TrackOverrun діють окремо. Короткі відрізки в межах запасу зупинки й одного відліку відхиляються. Для досяжних коротких відрізків план зменшує очікуваний пік. Стеля ходу до 3 м становить 5 км/год. Після 3 м вона зростає на 2,5 км/год за додатковий метр. На 5 м стеля становить 10 км/год, на 6 м — 12,5 км/год, на 7 м — 15 км/год. Завжди діє менше із заданої швидкості, цієї стелі та поточних захисних обмежень. Розрахований досяжний пік може бути нижчим.
+
+У NVS зберігається профіль версії 2 з контрольною сумою. Прошивка читає й перевіряє запис перед зміною активних значень. Раніше збережену структуру версії 1 можна прочитати до першого нового збереження. Пошкоджений чи несумісний запис не застосовується. /logs2 показує фазу A–D, причину вихідної команди та максимальні затримки від завантаження. Ці максимуми не є виміром фактичного гальмівного шляху.
 
 ## Правила розробки
 
 1. BLDC є незалежним проєктом.
-2. Усі внутрішні залежності, конфігурації, тести та вебресурси BLDC знаходяться в BLDC.
+2. Внутрішні залежності, тести та вебресурси знаходяться в BLDC. Єдиний виняток — спільний ігнорований secrets.local.h у корені репозиторію.
 3. Під час збірки не використовуйте файли BK370.
 4. Під час розробки BLDC не змінюйте BK370.
 5. WebUi.h і previews/BLDC_Fold.html оновлюйте в одному коміті.

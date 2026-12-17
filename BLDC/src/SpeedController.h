@@ -7,8 +7,8 @@ namespace bldc {
 // Hard limit stays immediate; hysteresis and slower recovery prevent repeated bursts.
 class SpeedCapGuard {
  public:
-  void reset(){held_=false;targetScale_=1.f;}
-  float update(float raw,float filtered,float cap,float dt) {
+  constexpr void reset(){held_=false;targetScale_=1.f;}
+  constexpr float update(float raw,float filtered,float cap,float dt,float approachBand=INFINITY) {
     if(!std::isfinite(raw)||!std::isfinite(filtered)||std::isnan(cap)||cap<=0) {
       held_=true;targetScale_=.60f;return 0.f;
     }
@@ -19,21 +19,21 @@ class SpeedCapGuard {
       held_=false;
     }
     targetScale_=std::min(1.f,targetScale_+.10f*std::clamp(dt,0.f,.10f));
-    return std::clamp((cap-filtered)/(cap*.25f),0.f,1.f);
+    return std::clamp((cap-filtered)/std::min(cap*.25f,approachBand),0.f,1.f);
   }
   float targetScale() const {return targetScale_;}
-  bool held() const {return held_;}
+  constexpr bool held() const {return held_;}
  private:
   bool held_=false;
   float targetScale_=1.f;
 };
 // Common PI feedback in m/s; feed-forward is deliberately zero.
-inline float encoderSpeedDuty(float target,float measured,float ceiling,
+constexpr float encoderSpeedDuty(float target,float measured,float ceiling,
                               float sampleSeconds,float applied,float updateSeconds,
-                              float& integral,float riseRate) {
+                              float& integral,float riseRate,float fallRate=INFINITY) {
   if(!std::isfinite(target)||!std::isfinite(measured)||!std::isfinite(ceiling)||
      !std::isfinite(sampleSeconds)||!std::isfinite(applied)||!std::isfinite(updateSeconds)||
-     !std::isfinite(integral)||!std::isfinite(riseRate)||riseRate<0||
+     !std::isfinite(integral)||!std::isfinite(riseRate)||riseRate<0||std::isnan(fallRate)||fallRate<0||
      sampleSeconds<0||updateSeconds<0||target<=0||ceiling<=0) {
     integral=0;return 0;
   }
@@ -41,9 +41,10 @@ inline float encoderSpeedDuty(float target,float measured,float ceiling,
   const float base=SpeedKp*error;
   const float slew=std::clamp(applied+riseRate*updateSeconds,0.f,ceiling);
   integral=std::clamp(integral,-ceiling,ceiling);
+  const float floor=std::isfinite(fallRate)?std::min(slew,std::max(0.f,applied-fallRate*updateSeconds)):0.f;
   const float next=base+integral;
-  if((error>0&&next<slew)||(error<0&&next>0))
+  if((error>0&&next<slew)||(error<0&&next>floor))
     integral=std::clamp(integral+SpeedKi*error*sampleSeconds,-ceiling,ceiling);
-  return std::clamp(base+integral,0.f,slew);
+  return std::clamp(base+integral,floor,slew);
 }
 }

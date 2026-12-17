@@ -17,7 +17,8 @@ struct DriveTracePoint {
   int16_t pwm[2]{};
   uint16_t mv=0, voltageTrip=0, voltageMin=0;
   uint32_t powerAgeMs=0;
-  uint8_t mode=0, program=0, phase=0, fault=0, faultMotor=0, powerReason=0, powerFlags=0;
+  uint8_t mode=0, program=0, phase=0, segmentPhase=0, fault=0, faultMotor=0, powerReason=0, powerFlags=0;
+  const char* outputCause="idle";
   int8_t direction=0;
   bool positionValid=false, encoderValid=false, currentValid=false, voltageValid=false, servo=false, linkOk=false;
 };
@@ -112,11 +113,11 @@ class LastRunTrace {
     if(haveBeforeStop && i==0){section="pre_stop";return beforeStop;}
     section="post_stop";return afterStop;
   }
-  static constexpr const char *CsvHeader="section,ms,mode,program,phase,dir,centreRawTicks,positionValid,positionM,targetM,encoderValid,actualKmh,dshotEsc1,dshotEsc2,requestedKmh,profileKmh,pi,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,linkOk,servo\n";
+  static constexpr const char *CsvHeader="section,ms,mode,program,phase,segmentPhase,outputCause,dir,centreRawTicks,positionValid,positionM,targetM,encoderValid,actualKmh,dshotEsc1,dshotEsc2,requestedKmh,profileKmh,pi,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,linkOk,servo\n";
   int csvRow(char *buf,size_t capacity,size_t i) const {
     const char *section; const auto &p=row(i,section);
-    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%d,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
-      section,(unsigned long)(p.at-startedAt),unsigned(p.mode),unsigned(p.program),unsigned(p.phase),int(p.direction),
+    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%u,%s,%d,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
+      section,(unsigned long)(p.at-startedAt),unsigned(p.mode),unsigned(p.program),unsigned(p.phase),unsigned(p.segmentPhase),p.outputCause,int(p.direction),
       (long long)p.raw,int(p.positionValid),double(p.position),double(p.target),int(p.encoderValid),
       double(p.speedKmh),unsigned(bldcDshotValue(unsigned(abs(p.pwm[0])))),unsigned(bldcDshotValue(unsigned(abs(p.pwm[1])))),
       double(p.requestedKmh),double(p.profileKmh),double(p.pi),int(p.voltageValid),p.mv/1000.,p.voltageMin/1000.,

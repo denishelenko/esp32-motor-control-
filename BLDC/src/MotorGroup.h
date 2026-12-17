@@ -5,6 +5,8 @@
 #include "SpeedProfile.h"
 #include "AdaptiveTravel.h"
 #include "SpeedController.h"
+#include "MotionProfile.h"
+#include "MotionProgram.h"
 #include "LastRunTrace.h"
 #include "PositionTicks.h"
 #include "SharedPairSequence.h"
@@ -60,13 +62,25 @@ class MotorGroup {
   const EndpointReport& endpointReport() const{return endpointReport_;}
   uint32_t endpointWarning() const{return endpointWarnActive_?endpointWarnSerial_:0;}
   int traceDirection() const {return int8_t(direction_);}
+  const TravelSegment& travelSegment() const {return segment_;}
+  float segmentSpeedCeilingKmh() const {return segmentSpeedCeilingMps_*3.6f;}
+  const char* outputCause() const {return outputCause_;}
+  float planRequestedKmh() const {return segment_.active()?segmentRequestedMps_*3.6f:presetKmh(speed);}
+  const char* targetRejectReason() const {return targetRejectReason_;}
+  const char* profileStatus() const {return profileStatus_;}
+  uint32_t maxEncoderUs() const {return maxEncoderUs_;}
+  uint32_t maxNvsUs() const {return maxNvsUs_;}
+  uint32_t maxRmtUs() const {return esc_.maxFrameUs();}
+  uint32_t maxDshotGapMs() const {return esc_.maxFrameGapMs();}
+  uint32_t maxCommandGapMs() const {return esc_.maxCommandGapMs();}
   DriveTracePoint tracePoint(uint32_t now) const {
     DriveTracePoint p{}; p.at=now; p.speedAgeMs=speedSample_.age(now);
     p.position=position;p.target=target;p.positionValid=centered&&calibrated();p.encoderValid=encodersReady;
     p.mode=uint8_t(mode);p.program=program;p.direction=int8_t(direction_);
     p.phase=reversalWaiting_?3:waiting_?4:uint8_t(finalPhase_);
     p.fault=uint8_t(reportedFault());p.faultMotor=esc_.trackStopActive()?0:faultMotor;
-    p.requestedKmh=mode==Mode::WheelTest?1.f:presetKmh(speed);p.profileKmh=targetCentiKmh/100.f;
+    p.requestedKmh=planRequestedKmh();p.profileKmh=targetCentiKmh/100.f;
+    p.segmentPhase=uint8_t(segment_.phase());p.outputCause=outputCause_;
     p.raw=rawTicks_;p.speedKmh=centreMps()*3.6f;p.pi=integral_;
     p.pwm[0]=applied[0];p.pwm[1]=applied[1];
     return p;
@@ -121,14 +135,31 @@ class MotorGroup {
     if (mode!=Mode::Idle||applied[0]||applied[1]||!wheelsQuiet(millis(),ReferenceQuietMs)||
         !(rampMetres>=MinDecelDm/10.f&&rampMetres<=MaxDecelDm/10.f)||
         finish>MaxProfileSpeedDkmh||nextTuning.finalCm/100.f>=rampMetres)return false;
-    const StoredSpeedProfile profile{start,uint8_t(finish),uint8_t(lroundf(rampMetres*10.f)),nextTuning};
-    if(!validSpeedProfile(profile))return false;
+    const MotionProfile profile{start,uint8_t(finish),uint8_t(lroundf(rampMetres*10.f)),nextTuning};
+    if(!profile.valid()){
+      profileStatus_="Некоректний профіль. Діє попередній профіль.";
+      return false;
+    }
+    const uint32_t began=micros();
     Preferences prefs;
-    if(!prefs.begin("bldc-motion",false))return false;
-    const bool saved=prefs.putBytes("profile_v1",&profile,sizeof(profile))==sizeof(profile);
+    if(!prefs.begin("bldc-motion",false)){
+      profileStatus_="Запис NVS недоступний. Діє попередній профіль.";
+      maxNvsUs_=std::max(maxNvsUs_,uint32_t(micros()-began));
+      return false;
+    }
+    const MotionProfileRecord record{MotionProfileRecord::Version,profile,MotionProfileRecord::checksum(profile)};
+    MotionProfileRecord verify{};
+    const bool saved=prefs.putBytes("profile_v2",&record,sizeof(record))==sizeof(record)&&
+        prefs.getBytes("profile_v2",&verify,sizeof(verify))==sizeof(verify)&&
+        verify.valid()&&!memcmp(&verify,&record,sizeof(record));
     prefs.end();
-    if(!saved)return false;
-    applySpeedProfile(profile);
+    maxNvsUs_=std::max(maxNvsUs_,uint32_t(micros()-began));
+    if(!saved){
+      profileStatus_="NVS не підтвердив запис. Діє попередній профіль.";
+      return false;
+    }
+    applySpeedProfile(verify.profile);
+    profileStatus_="Профіль збережено в NVS.";
     log("SPEED","model b=%.1f reaction=%u factor=%.2f gain=%.1f",tuning.brakeEstimate(),tuning.reactionMs(),tuning.boundaryFactor(),tuning.approachGain());
     log("SPEED", "start=%.1f km/h finish=%.1f km/h decel=%.1f m", start / 10.0f, finish / 10.0f, decelDm / 10.0f);
     return true;
@@ -416,6 +447,7 @@ class MotorGroup {
   float commandLowM() const { return automaticLow(); }
   float commandHighM() const { return automaticHigh(); }
   bool moveTo(float metres,uint32_t now) {
+    targetRejectReason_=nullptr;
     if(independentPrecision()&&(metres<commandLowM()||metres>commandHighM()))return false;
     return beginTarget(metres,Mode::Target,now);
   }
@@ -423,6 +455,7 @@ class MotorGroup {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
     if(syncSeed && ((!independentPrecision() && !(runtimeShared_&&surveyed_&&!pairCorridor_)) || mode!=Mode::Idle ||
         !std::isfinite(syncScale) || syncScale<=0.f || syncScale>1.f)) return false;
+    if(mode==Mode::Program)stop(now,"program cancelled: replacement requested");
     linkedGate_.reset(syncSeed);
     linkedScale_=syncSeed?syncScale:1.f;
     linkedNormTarget_=runtimeShared_&&syncSeed?-1.f:0.f;
@@ -433,11 +466,9 @@ class MotorGroup {
       ladderCenterM_ = (automaticLow() + automaticHigh()) * 0.5f;
       ladderMaxRadiusM_ = min(ladderCenterM_ - automaticLow(), automaticHigh() - ladderCenterM_);
       ladderStepM_ = syncSeed ? ladderMaxRadiusM_*(2.f/LimitM) : 2.0f * distanceScale();
-      ladderMaxLevel_ = syncSeed ? uint16_t(max(0.f,ceilf(LimitM/2.f)-1.f)) :
-          uint16_t(max(0.0f, ceilf(ladderMaxRadiusM_ / ladderStepM_) - 1.0f));
-      ladderLevel_ = 0;
-      ladderAscending_ = true;
-      ladderNextRight_ = false;
+      const uint16_t maxLevel=syncSeed?uint16_t(max(0.f,ceilf(LimitM/2.f)-1.f)):
+          uint16_t(max(0.f,ceilf(ladderMaxRadiusM_/ladderStepM_)-1.f));
+      ladderStepState_.reset(maxLevel);
       ladderCentering_ = syncSeed || fabsf(position - ladderCenterM_) > TargetToleranceM;
     }
     // Establish a common logical starting point before subsequent passes.
@@ -445,7 +476,11 @@ class MotorGroup {
         (id==1?automaticHigh():(automaticLow()+automaticHigh())*.5f)) :
         id == 1 ? (position < automaticHigh() - 0.1f ? automaticHigh() : automaticLow()) :
         ladderCentering_ ? ladderCenterM_ : nextTarget();
-    if(!beginTarget(first, Mode::Program, now)) {linkedGate_.reset();return false;}
+    if(!beginTarget(first,Mode::Program,now)) {
+      linkedGate_.reset();
+      log("PROGRAM","id=%u rejected before start",unsigned(id));
+      return false;
+    }
     return true;
   }
   bool jogNeedsRelease() const { return jogNeedsRelease_; }
@@ -490,10 +525,14 @@ class MotorGroup {
   void stop(uint32_t now,const char* reason,bool recordIdle=false) {
     if(recordIdle||mode!=Mode::Idle||applied[0]||applied[1]) {
       if(endpoint_.active())logEndpoint(now,reason);
+      outputCause_=reportedFault()==MotorFault::TrackOverrun?"emergency_track":
+          !strncmp(reason,"emergency",9)?"emergency_operator":faulted()?"fault":
+          !strncmp(reason,"link:",5)?"link_stop":"stop";
       stopPoint=tracePoint(now); ++stopSequence;
       lastStopReason = reason; lastStopAt = now;
       log("STOP", "%s", reason);
       if(mode!=Mode::Idle&&!waiting_)logMoveEnd(now,reason);
+      if(mode==Mode::Program)log("PROGRAM","id=%u segment=%lu stopped: %s",unsigned(program),(unsigned long)programSegment_,reason);
     }
     if (positionCommand() && !waiting_) {
       stoppedTarget_ = target;
@@ -509,6 +548,7 @@ class MotorGroup {
     waiting_ = false;
     linkedGate_.reset();
     reversalWaiting_ = false;
+    segment_=TravelSegment{};
     endpoint_.reset();
     finalPhase_ = FinalPhase::Drive;
     integral_=0;
@@ -597,6 +637,17 @@ class MotorGroup {
       reversalWaiting_ = false;
       started_ = now;
       lastUpdate_ = now;
+      if(segment_.active()) {
+        const float room=int8_t(direction_)*(target-position);
+        if(room<=stopLeadM()+MetresPerTick) {
+          if(fabsf(target-position)<=MetresPerTick)
+            stop(now,"already at target after reversal");
+          else failEndpoint(now,"target not reached: no safe segment after reversal");
+          return;
+        }
+        segmentStartM_=position;segmentLength_=room;
+        configureAdaptiveSegment();
+      }
       log("MOVE", "reversal: central encoder quiet, starting");
     }
     const uint32_t elapsed = now - started_;
@@ -607,9 +658,10 @@ class MotorGroup {
       jogNeedsRelease_=true;
       stop(now,"timeout: maximum manual jog duration");return;
     }
+    if(segment_.active())speedCapMps=std::min(speedCapMps,segmentSpeedCeilingMps_);
     if ((mode==Mode::Timed&&elapsed>=duration_) ||
         (positionCommand()&&!waiting_&&elapsed>=((mode==Mode::Survey||mode==Mode::Park)?65000U:
-          pairCorridor_?PairPhaseTimeoutMs:segmentTimeoutMs(segmentLength_,presetKmh(speed)/3.6f)))) {
+          pairCorridor_?PairPhaseTimeoutMs:segmentTimeoutMs(segmentLength_,segment_.active()?segment_.model.peak:presetKmh(speed)/3.6f)))) {
       stop(now,mode==Mode::Timed?"complete: timed test":"timeout: segment");return;
     }
     const int sign = int8_t(direction_);
@@ -622,18 +674,16 @@ class MotorGroup {
 
     const bool positioning = positionCommand();
     const bool tickPositioning = positionKnown && ordinaryPositionCommand();
-    const auto error = tickPositioning ? targetTickError(sign) :
-        PositionTickError{sign * (target - (positionKnown ? position : position)),
-                          sign * (target - (positionKnown ? position : position))};
+    const double geometricError=sign*(double(target)-position);
+    const auto error=tickPositioning?targetTickError(sign):PositionTickError{geometricError,geometricError};
     const float remaining = float(error.actualM);
     const float controlRemaining = float(error.controlM);
     if (positioning) {
       if (!waiting_ && positionKnown && ordinaryPositionCommand() && !endpoint_.active()) {
         const float request=std::min(presetKmh(speed)/3.6f,std::min(speedCapMps,trackingCapMps));
         float plannedBrake;
-        if(adaptiveOrdinaryTravel()) {
-          const auto plan=adaptivePlan(request);
-          plannedBrake=std::max(plan.brakeZone,plan.stoppingRoom(std::max(0.f,sign*centreMps())));
+        if(segment_.active()) {
+          plannedBrake=std::max(segment_.model.brakeZone,segment_.model.stoppingRoom(std::max(0.f,sign*centreMps())));
         } else {
           const float startV=startSpeedDkmh/36.f,finishV=finishSpeedDkmh/36.f;
           const auto zones=pairCorridor_?
@@ -650,7 +700,7 @@ class MotorGroup {
       if (waiting_) {
         if (now - waitAt_ >= (program == 2 ? 350U : program == 3 ? 150U : 500U)) {
           if(linkedGate_.active() && !linkedGate_.released(programSegment_+1U)) return;
-          const float next = program == 1 ? (target == automaticHigh() ? automaticLow() : automaticHigh()) : nextTarget();
+          const float next = program==1?oppositePendulumEnd(target,automaticLow(),automaticHigh()):nextTarget();
           if (!beginTarget(next, Mode::Program, now)) stop(now, "program ended");
         }
         return;
@@ -660,7 +710,7 @@ class MotorGroup {
       const float toward=std::max(0.f,sign*centreMps());
       const bool linked=linkedFineApproach();
       const bool boundaryBrake=linked?PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
-          precision&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning);
+          (precision||segment_.active())&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning);
       if(boundaryBrake&&finalPhase_==FinalPhase::Drive) {
         boundaryBrakeStarted_=true;
         log("BRAKE","boundary reserve x=%+.3f goal=%+.3f room=%.3f speed=%.2f",
@@ -669,7 +719,7 @@ class MotorGroup {
       const bool earlyBrake=boundaryBrake || (linked?
           controlRemaining<=linkedStopLead(toward,stopLeadM(),tuning.finalCm/100.f):
           precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
-      if (servicePositionStop(remaining, controlRemaining, now,earlyBrake)) return;
+      if(servicePositionStop(remaining,controlRemaining,now,earlyBrake))return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
         return;
@@ -679,43 +729,59 @@ class MotorGroup {
     int64_t progress;
     if(centreFeedback_.sample(rawTicks_,now,progress)&&progress<=0){
       log("WARN","Central feedback: %s",progress<0?"reverse motion":"no progress");
-      stop(now,progress<0?"feedback: encoder direction reversed":"feedback: no encoder progress; new command required");
+      if(segment_.active())failEndpoint(now,progress<0?"target not reached: encoder direction reversed":
+          "target not reached: no encoder progress under DShot command");
+      else stop(now,progress<0?"feedback: encoder direction reversed":"feedback: no encoder progress; new command required");
       return;
     }
     if (now - lastPowered_ < 100) return;
     if (now - lastUpdate_ < 20) return;
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
-    const float targetMps=computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,std::min(speedCapMps,trackingCapMps));
+    const float liveCap=std::min(speedCapMps,trackingCapMps);
+    const auto previousPhase=segment_.phase();
+    const float targetMps=segment_.active()?
+        std::min(liveCap,segment_.update(controlRemaining,elapsed/1000.f,boundaryLeft-(independentPrecision()?.04f:0.f))):
+        computeTargetSpeed(sign,positioning,controlRemaining,positionKnown,boundaryLeft,elapsed,creeping,liveCap);
+    if(segment_.phase()!=previousPhase)
+      log("PLAN","phase=%u x=%+.3f demand=%.2f",unsigned(segment_.phase()),position,targetMps*3.6f);
+    if(segment_.active()&&targetMps<=0.f&&elapsed>=100) {
+      failEndpoint(now,"target not reached: speed envelope exhausted");
+      return;
+    }
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
     if(!driveCommonDshot(sign,targetMps,updateSeconds,now,speedCapMps))return;
     reportDrive(now,fabsf(targetCentiKmh)/360.f);
   }
  private:
-  struct StoredSpeedProfile {
-    uint8_t start,finish,decel;
-    MotionTuning tuning;
-  };
-  static bool validSpeedProfile(const StoredSpeedProfile& profile) {
-    return profile.start>=MinProfileSpeedDkmh&&profile.start<=MaxProfileSpeedDkmh&&
-        profile.finish>=MinProfileSpeedDkmh&&profile.finish<=MaxProfileSpeedDkmh&&
-        profile.decel>=MinDecelDm&&profile.decel<=MaxDecelDm&&
-        profile.tuning.valid()&&profile.tuning.finalCm<profile.decel*10;
-  }
-  void applySpeedProfile(const StoredSpeedProfile& profile) {
+  void applySpeedProfile(const MotionProfile& profile) {
     startSpeedDkmh=profile.start;
     finishSpeedDkmh=profile.finish;
     decelDm=profile.decel;
     tuning=profile.tuning;
   }
   void loadSpeedProfile() {
+    const uint32_t began=micros();
     Preferences prefs;
-    if(!prefs.begin("bldc-motion",true))return;
-    StoredSpeedProfile profile{};
-    const bool loaded=prefs.getBytesLength("profile_v1")==sizeof(profile)&&
-        prefs.getBytes("profile_v1",&profile,sizeof(profile))==sizeof(profile);
-    prefs.end();
-    if(loaded&&validSpeedProfile(profile))applySpeedProfile(profile);
+    if(prefs.begin("bldc-motion",true)) {
+      if(prefs.isKey("profile_v2")) {
+        MotionProfileRecord record{};
+        if(prefs.getBytesLength("profile_v2")==sizeof(record)&&
+            prefs.getBytes("profile_v2",&record,sizeof(record))==sizeof(record)&&record.valid()) {
+          applySpeedProfile(record.profile);
+          profileStatus_="Профіль відновлено з NVS.";
+        } else profileStatus_="Профіль NVS пошкоджений або несумісний. Діють типові значення.";
+      } else if(prefs.isKey("profile_v1")) {
+        MotionProfile profile{};
+        if(prefs.getBytesLength("profile_v1")==sizeof(profile)&&
+            prefs.getBytes("profile_v1",&profile,sizeof(profile))==sizeof(profile)&&profile.valid()) {
+          applySpeedProfile(profile);
+          profileStatus_="Попередній профіль відновлено з NVS.";
+        } else profileStatus_="Попередній профіль NVS пошкоджено. Діють типові значення.";
+      }
+      prefs.end();
+    }
+    maxNvsUs_=std::max(maxNvsUs_,uint32_t(micros()-began));
   }
   float computeTargetSpeed(int sign,bool positioning,float remaining,bool positionKnown,float boundaryLeft,
                            uint32_t elapsed,bool creeping,float speedCapMps) const {
@@ -735,13 +801,6 @@ class MotorGroup {
       return std::min({limitMps,.10f,std::sqrt(2.f*PairBrakeMps2*std::max(0.f,distance-stopLeadM()))});
     }
     const float startMps = startSpeedDkmh / 36.0f, finishMps = finishSpeedDkmh / 36.0f;
-    if(positionKnown&&adaptiveOrdinaryTravel()) {
-      const auto plan=adaptivePlan(limitMps);
-      // Distance-based profile with independent safety envelope.
-      const float demand=plan.demand(remaining,elapsed/1000.f,startMps,tuning.startDs/10.f);
-      const float reserve=independentPrecision()?.04f:0.f;
-      return std::min(demand,plan.safeSpeed(boundaryLeft-reserve));
-    }
     const float travelled = positioning ? max(0.0f, segmentLength_ - remaining) :
         max(0.0f, sign * (position - segmentStartM_));
     const bool travel=ordinaryPositionCommand()&&!pairCorridor_;
@@ -793,7 +852,10 @@ class MotorGroup {
     targetMps=std::min(targetMps,speedCapMps);
     if(dt>0)filteredMps_+=dt/(.08f+dt)*(measured-filteredMps_);
     const bool wasHeld=speedCapGuard_.held();
-    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),speedCapMps,updateSeconds);
+    const bool soloSegment=segment_.active()&&independentPrecision();
+    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),speedCapMps,updateSeconds,
+        soloSegment?.5f/3.6f:INFINITY);
+    if(soloSegment)targetMps=std::min(targetMps,speedCapMps-std::min(.25f/3.6f,speedCapMps*.05f));
     if(wasHeld!=speedCapGuard_.held())
       log("SPEED_CAP","%s raw=%.2f filtered=%.2f cap=%.2f km/h",
           wasHeld?"resume":"cut",fabsf(measured)*3.6f,fabsf(filteredMps_)*3.6f,speedCapMps*3.6f);
@@ -802,18 +864,25 @@ class MotorGroup {
     targetMps*=speedCapGuard_.targetScale();
     if(speedCapGuard_.held()||scale<=0){
       rampedTargetMps_=0;integral_=0;
+      outputCause_="speed_cut";
       targetCentiKmh=0;write(0,now);return !faulted();
     }
     // Every increase remains rate-limited and bounded by the current distance envelope.
-    rampedTargetMps_=std::min(targetMps,rampedTargetMps_+std::max(.15f,tuning.accelDkmh/36.f)*updateSeconds);
+    rampedTargetMps_=std::min(targetMps,rampedTargetMps_+(tuning.accelDkmh/36.f)*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
+    const float speedError=sign*filteredMps_-targetMps;
+    const bool protectiveReduction=scale<1.f||speedError>.5f/3.6f||
+        (segment_.active()&&sign*measured>targetMps+.5f/3.6f);
+    const float fallRate=segment_.active()&&!protectiveReduction?1.f:INFINITY;
+    outputCause_=scale<1.f?"speed_limit":protectiveReduction?"speed_correction":
+        segment_.phase()==SegmentPhase::CD?"profile_brake":segment_.active()?"profile_drive":"drive";
     float cap=pwmCeiling(0)*scale;
     if(mode==Mode::Jog)cap=std::min(cap,float(ManualJogHighDuty)/1023.f);
     // Encoder-only PI; no estimated full-throttle speed or feed-forward.
     float duty=encoderSpeedDuty(targetMps,sign*filteredMps_,cap,
       applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_,
-      mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond);
+      mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond,fallRate);
     // Manual starts at 120 when permitted; travel starts at 80.
     if(targetMps>0.f && cap>=1.f/1023.f && !startupOutputSeen_) {
       if(!applied[0])duty=mode==Mode::Jog?std::min(cap,float(ManualJogStartDuty)/1023.f):1.f/1023.f;
@@ -825,13 +894,10 @@ class MotorGroup {
   }
   void reportDrive(uint32_t now,float targetMps){
     if(now-telemetryAt_>=500){telemetryAt_=now;
-      log("BLDC","common command=%d goal=%.2f centre=%.2f",applied[0],targetMps*3.6f,centreMps()*3.6f);}
+      log("BLDC","DShot=%u goal=%.2f centre=%.2f %s",
+          unsigned(bldcDshotValue(unsigned(abs(applied[0])))),targetMps*3.6f,centreMps()*3.6f,outputCause_);}
   }
   bool independentPrecision() const { return !side_&&!runtimeShared_&&!pairCorridor_; }
-  bool adaptiveOrdinaryTravel() const {
-    return ordinaryPositionCommand()&&!pairCorridor_&&!linkedGate_.active()&&
-        (independentPrecision()||runtimeShared_);
-  }
   AdaptiveTravel adaptivePlan(float requested) const {
     // Shared travel retains the coordinator's conservative brake model.
     const float b=std::min(tuning.decelDkmh/36.f,
@@ -840,6 +906,15 @@ class MotorGroup {
     const float factor=runtimeShared_?std::min(.8f,tuning.boundaryFactor()):tuning.boundaryFactor();
     return planAdaptiveTravel(segmentLength_,requested,startSpeedDkmh/36.f,tuning.startDs/10.f,
         tuning.accelDkmh/36.f,b,reaction,factor,tuning.brakeShare/100.f,stopLeadM(),tuning.accelShare/100.f);
+  }
+  void configureAdaptiveSegment() {
+    segmentRequestedMps_=presetKmh(speed)/3.6f;
+    segmentSpeedCeilingMps_=std::min(segmentRequestedMps_,distanceSpeedCeilingMps(segmentLength_));
+    const auto plan=adaptivePlan(segmentSpeedCeilingMps_);
+    segment_=TravelSegment(segmentStartM_,target,plan,startSpeedDkmh/36.f,tuning.startDs/10.f);
+    log("PLAN","A=%+.4f B=%+.4f C=%+.4f D=%+.4f",segment_.a,segment_.b(),segment_.c(),segment_.d);
+    log("PLAN","requested=%.2f ceiling=%.2f peak=%.2f brake=%.3f",
+        segmentRequestedMps_*3.6f,segmentSpeedCeilingKmh(),plan.peak*3.6f,plan.brakeZone);
   }
   bool linkedMirrored() const {return runtimeShared_&&side_<0&&linkedGate_.active()&&(linkedGate_.seed()&0x80000000U);}
   float automaticLow() const { return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
@@ -889,7 +964,8 @@ class MotorGroup {
   bool servicePositionStop(float remaining, float controlRemaining, uint32_t now,bool earlyBrake=false) {
     const bool ordinary = ordinaryPositionCommand();
     const bool fine=linkedFineApproach();
-    const float tolerance = ordinary ? positionSettleTolerance() : mode == Mode::Park ? ParkToleranceM : TargetToleranceM;
+    const float tolerance=ordinary?(segment_.active()?std::min(positionSettleTolerance(),segmentLength_*.25f):
+        positionSettleTolerance()):mode==Mode::Park?ParkToleranceM:TargetToleranceM;
     const bool quietNearTarget = ordinary && remaining >= 0 &&
         remaining <= tolerance && now - started_ >= 100U &&
         now - lastEncoderChange_ >= 100U &&
@@ -905,6 +981,7 @@ class MotorGroup {
     if (finalPhase_ == FinalPhase::Drive ||
         (finalPhase_ == FinalPhase::RadioCorrection && (remaining <= tolerance || (fine&&earlyBrake)))) {
       targetCentiKmh = 0;
+      outputCause_=boundaryBrakeStarted_?"boundary_brake":"target_brake";
       finalPhase_ = FinalPhase::Brake;
       if(linkedGate_.active())rampedTargetMps_=0.f;
       lastPowered_ = brakeAt_ = now;
@@ -956,7 +1033,8 @@ class MotorGroup {
       if (remaining < -overshootTolerance || remaining > settledTolerance || mode == Mode::Target) {
         if(remaining>settledTolerance)failEndpoint(now,boundaryBrakeStarted_?
             "target not reached after boundary brake":"target not reached after target brake");
-        else stop(now, remaining < -overshootTolerance ? "target overshot" : "at target, wheels stopped");
+        else if(remaining < -overshootTolerance)failEndpoint(now,"target not reached: overshot");
+        else stop(now,"at target, wheels stopped");
         return true;
       }
     } else {
@@ -966,7 +1044,8 @@ class MotorGroup {
     if(endpoint_.active())logEndpoint(now,"segment complete");
     endpoint_.reset();
     saveStop(target, segmentStartM_, int8_t(direction_));
-    logMoveEnd(now, "segment complete");
+    logMoveEnd(now,"segment complete");
+    log("PROGRAM","id=%u segment=%lu reached D",unsigned(program),(unsigned long)programSegment_);
     waiting_ = true;
     waitAt_ = now;
     return true;
@@ -989,8 +1068,11 @@ class MotorGroup {
   }
   bool validDirection(Direction d) const { return d == Direction::Left || d == Direction::Right; }
   bool refreshEncoders(uint32_t now){
+    const uint32_t began=micros();
     int64_t current;
-    if(!encoder_.read(current)&&!encoder_.read(current)){
+    const bool read=encoder_.read(current)||encoder_.read(current);
+    maxEncoderUs_=std::max(maxEncoderUs_,uint32_t(micros()-began));
+    if(!read){
       encodersReady=false;lastEncoderChange_=now;latch(MotorFault::EncoderRead);return false;
     }
     if(!encodersReady||rawTicks_!=current)lastEncoderChange_=now;
@@ -1043,6 +1125,8 @@ class MotorGroup {
     stopPending_ = false;
     mode = modeWanted;
     targetCentiKmh = 0;
+    segment_=TravelSegment{};
+    targetRejectReason_=nullptr;
     direction_ = direction;
     started_ = now;
     segmentStartM_ = position;
@@ -1071,17 +1155,27 @@ class MotorGroup {
     }
     const float current = position;
     const bool linked=m==Mode::Program&&linkedGate_.active();
-    if (fabsf(metres - current) <= (linked?LinkedPositionToleranceM:m == Mode::Park ? ParkToleranceM : TargetToleranceM)) {
-      if(linked) {
+    const bool adaptive=(m==Mode::Target||m==Mode::Program)&&!linked&&!pairCorridor_&&
+        (independentPrecision()||runtimeShared_);
+    const float distance=fabsf(metres-current);
+    const float atTolerance=adaptive?MetresPerTick*.5f:linked?LinkedPositionToleranceM:
+        m==Mode::Park?ParkToleranceM:TargetToleranceM;
+    if(distance<=atTolerance) {
+      if(m==Mode::Program) {
         if(!start(m,metres>=current?Direction::Right:Direction::Left,now))return false;
         target=metres;segmentLength_=0.f;waiting_=true;waitAt_=now;
         ++programSegment_;
-        log("SYNC","pass=%lu already at target",(unsigned long)programSegment_);
+        log("PROGRAM","id=%u segment=%lu already at D",unsigned(program),(unsigned long)programSegment_);
         return true;
       }
       stop(now,"already at target");
       target=metres;
       return true;
+    }
+    if(adaptive&&distance<=stopLeadM()+MetresPerTick) {
+      targetRejectReason_="Відрізок коротший за запас зупинки й один відлік енкодера.";
+      log("CMD_REJECT","short move %.4f m; minimum %.4f m",distance,stopLeadM()+MetresPerTick);
+      return false;
     }
     if (!start(m, metres > current ? Direction::Right : Direction::Left, now)) return false;
     segmentStartM_ = position;
@@ -1092,11 +1186,8 @@ class MotorGroup {
         directionName(), segmentStartM_, target, segmentLength_);
     if (m == Mode::Target || m == Mode::Program) {
       const float request=presetKmh(speed)/3.6f;
-      if(adaptiveOrdinaryTravel()) {
-        const auto plan=adaptivePlan(request);
-        log("MOVE","ADAPTIVE req=%.1f nominal=%.2f estimate=%.2f brake=%.2f m (%u%%) guard=%.2f m",
-            request*3.6f,plan.nominalPeak*3.6f,plan.peak*3.6f,
-            plan.desiredBrakeZone,unsigned(tuning.brakeShare),plan.brakeZone);
+      if(adaptive) {
+        configureAdaptiveSegment();
       } else {
         const float startV=startSpeedDkmh/36.f,finishV=finishSpeedDkmh/36.f;
         const auto plan=travelPlan(segmentLength_,decelDm/10.f,request,startV,finishV,tuning,stopLeadM());
@@ -1118,17 +1209,7 @@ class MotorGroup {
       ladderCentering_ = false;
       if(runtimeShared_&&linkedGate_.active())return ladderCenterM_;
     }
-    const float radius = min(ladderMaxRadiusM_, ladderStepM_ * (ladderLevel_ + 1));
-    const float mark = ladderCenterM_ + ((ladderNextRight_!=linkedMirrored()) ? radius : -radius);
-    if (ladderNextRight_) {
-      if (ladderAscending_) {
-        if (ladderLevel_ < ladderMaxLevel_) ++ladderLevel_;
-        else { ladderAscending_ = false; if (ladderLevel_) --ladderLevel_; }
-      } else if (ladderLevel_) --ladderLevel_;
-      else { ladderAscending_ = true; if (ladderMaxLevel_) ++ladderLevel_; }
-    }
-    ladderNextRight_ = !ladderNextRight_;
-    return mark;
+    return ladderStepState_.next(ladderCenterM_,ladderStepM_,ladderMaxRadiusM_,linkedMirrored());
   }
   float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
   void write(int val,uint32_t now){
@@ -1145,16 +1226,10 @@ class MotorGroup {
       centreFeedback_.update(0,rawTicks_,now);
     }
   }
-  int8_t testSign_ = 1;
-  bool testReturning_ = false, testBraked_ = false;
   uint8_t parkCorrections_ = 0;
   uint32_t faultAt_ = 0, reversalAt_ = 0;
   bool reversalWaiting_ = false;
   int8_t lastDriveSign_=0;
-  static constexpr float SoftStopBoundaryDecelMps2=2.5f, SoftStopEndMps=.10f, SoftStopReserveM=.20f;
-  static constexpr float SoftStopBaseSeconds=.18f, SoftStopSecondsPerMps=.025f;
-  static constexpr float SoftStopMaxMps=25.f/3.6f;
-  static constexpr uint32_t SoftStopMaxMs=500;
   bool stopPending_ = false;
   uint32_t stopAt_ = 0;
   float stoppedTarget_ = 0, stoppedOrigin_ = 0;
@@ -1165,8 +1240,8 @@ class MotorGroup {
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, calibrationM_ = 0;
   float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0, ladderStepM_ = 2.0f;
-  uint16_t ladderLevel_ = 0, ladderMaxLevel_ = 0;
-  bool ladderCentering_ = false, ladderAscending_ = true, ladderNextRight_ = false;
+  LadderStep ladderStepState_;
+  bool ladderCentering_ = false;
   float segmentStartM_ = 0, segmentLength_ = 0;
   static constexpr float MetresPerTick=1.f/CentreCountsPerM;
   Encoder encoder_;
@@ -1187,6 +1262,12 @@ class MotorGroup {
   bool hardwareReady_ = false, permitted_ = false, waiting_ = false;
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
+  TravelSegment segment_;
+  float segmentRequestedMps_=0,segmentSpeedCeilingMps_=0;
+  const char* outputCause_="idle";
+  const char* targetRejectReason_=nullptr;
+  const char* profileStatus_="Діє типовий профіль.";
+  uint32_t maxEncoderUs_=0,maxNvsUs_=0;
   uint32_t programSegment_=0;
   IndependentProgramGate linkedGate_;
   float linkedScale_=1.f,linkedNormTarget_=0.f;

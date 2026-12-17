@@ -1,5 +1,9 @@
 #include "../src/DshotScale.h"
 #include "../src/PositionTicks.h"
+#include "../src/AdaptiveTravel.h"
+#include "../src/MotionProfile.h"
+#include "../src/MotionProgram.h"
+#include "../src/SpeedController.h"
 
 using namespace bldc;
 
@@ -58,3 +62,95 @@ static_assert(withinTrackCentre(-edge,19,halfWheelbase));
 static_assert(!withinTrackCentre(edge+step,19,halfWheelbase));
 static_assert(!withinTrackCentre(-edge-step,19,halfWheelbase));
 static_assert(!withinTrackCentre(NAN,19,halfWheelbase));
+
+constexpr auto longPlan=planAdaptiveTravel(10.f,2.f,.4f,.3f,1.f,.8f,.16f,.8f,.2f,.015f,.1f);
+static_assert(longPlan.peak>1.5f&&longPlan.accelZone<longPlan.length-longPlan.brakeZone);
+constexpr bool checksSegment() {
+  TravelSegment forward(-5,5,longPlan,.4f,.3f),reverse(5,-5,longPlan,.4f,.3f);
+  if(forward.b()<=forward.a||forward.c()<=forward.b()||reverse.b()>=reverse.a||reverse.c()>=reverse.b())
+    return false;
+  const float before=forward.update(9.5f,.5f,20);
+  if(before<=0||forward.phase()!=SegmentPhase::AB)return false;
+  const float between=forward.update(8.9f,1.1f,20);
+  if(between<=before||forward.phase()!=SegmentPhase::BC)return false;
+  const float later=forward.update(8.f,1.7f,20);
+  if(later<=between||forward.phase()!=SegmentPhase::BC)return false;
+  const float brake=forward.update(longPlan.brakeZone,2.f,20);
+  const float after=forward.update(longPlan.brakeZone*.5f,3.f,20);
+  return forward.phase()==SegmentPhase::CD&&after<brake&&brake<=later&&
+      forward.update(longPlan.margin,5.f,20)==0;
+}
+static_assert(checksSegment());
+
+constexpr auto tiny=planAdaptiveTravel(.03f,2.f,.4f,.3f,1.f,.8f,.16f,.8f,.2f,.015f);
+constexpr auto belowReserve=planAdaptiveTravel(.015f,2.f,.4f,.3f,1.f,.8f,.16f,.8f,.2f,.015f);
+static_assert(tiny.peak>0&&tiny.peak<longPlan.peak);
+static_assert(tiny.demand(.03f,.1f,.4f,.3f)>0);
+static_assert(belowReserve.peak==0);
+static_assert(tiny.safeSpeed(tiny.margin)==0);
+
+constexpr bool controllerChecks() {
+  SpeedCapGuard guard;
+  if(guard.update(2.f,1.99f,2.f,.02f,.5f/3.6f)!=0||!guard.held())return false;
+  if(guard.update(1.7f,1.7f,2.f,.02f,.5f/3.6f)!=0||!guard.held())return false;
+  if(guard.update(1.5f,1.5f,2.f,.02f,.5f/3.6f)<=0||guard.held())return false;
+  float integral=.08f;
+  const float slow=encoderSpeedDuty(1.f,1.05f,.8f,.02f,.4f,.02f,integral,.5f,1.f);
+  if(slow<.379f||slow>.381f||integral!=.08f)return false;
+  const float capped=encoderSpeedDuty(1.f,1.05f,.1f,.02f,.4f,.02f,integral,.5f,1.f);
+  if(capped>.1f)return false;
+  const float neutral=encoderSpeedDuty(0.f,1.05f,.8f,.02f,.4f,.02f,integral,.5f,1.f);
+  return neutral==0&&integral==0;
+}
+static_assert(controllerChecks());
+
+constexpr bool profileValidationChecks() {
+  const MotionProfile defaults{};
+  const auto crc=MotionProfileRecord::checksum(defaults);
+  MotionProfileRecord record{MotionProfileRecord::Version,defaults,crc};
+  if(!record.valid())return false;
+  record.version=3;
+  if(record.valid())return false;
+  record.version=MotionProfileRecord::Version;
+  record.profile.tuning.stopMm=25;
+  if(record.valid()||!record.profile.valid())return false;
+  record.profile.start=0;
+  record.crc=MotionProfileRecord::checksum(record.profile);
+  return !record.valid();
+}
+static_assert(profileValidationChecks());
+
+constexpr bool programChecks() {
+  LadderStep ladder;
+  ladder.reset(2);
+  constexpr float expected[]={-2,2,-4,4,-5,5,-4,4,-2,2,-4,4};
+  for(float point:expected)
+    if(ladder.next(0,2,5,false)!=point)return false;
+  ladder.reset(1);
+  return ladder.next(2,1,2,true)==3&&ladder.next(2,1,2,true)==1&&
+      oppositePendulumEnd(9,-9,9)==-9&&oppositePendulumEnd(-9,-9,9)==9;
+}
+static_assert(programChecks());
+
+// Synthetic one-inertia plant. This checks PI behavior, not a loaded carriage.
+constexpr bool syntheticSpeedLoop() {
+  constexpr float dt=.02f,target=1.4f,ceiling=.8f;
+  float speed=0,integral=0,duty=0;
+  for(unsigned i=0;i<800;++i) {
+    duty=encoderSpeedDuty(target,speed,ceiling,dt,duty,dt,integral,.5f,1.f);
+    if(duty<0||duty>ceiling)return false;
+    speed+=(4.f*duty-speed)*dt/.5f;
+  }
+  if(speed<target-.5f/3.6f||speed>target+.5f/3.6f)return false;
+  duty=encoderSpeedDuty(0,speed,ceiling,dt,duty,dt,integral,.5f,1.f);
+  return duty==0&&integral==0;
+}
+static_assert(syntheticSpeedLoop());
+
+constexpr float ceilingKmh(float metres) { return distanceSpeedCeilingMps(metres)*3.6f; }
+static_assert(ceilingKmh(2.f)<=5.f);
+static_assert(ceilingKmh(3.f)<=5.f);
+static_assert(ceilingKmh(5.f)<=10.f&&ceilingKmh(5.f)>9.99f);
+static_assert(ceilingKmh(6.f)>12.49f&&ceilingKmh(6.f)<12.51f);
+static_assert(ceilingKmh(7.f)>14.99f&&ceilingKmh(7.f)<15.01f);
+static_assert(std::min(5.f/3.6f,distanceSpeedCeilingMps(5.f))*3.6f<=5.f);
