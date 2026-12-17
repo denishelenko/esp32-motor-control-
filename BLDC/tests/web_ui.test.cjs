@@ -228,9 +228,14 @@ test('overrun shows measured coordinates and excess without clipping the marker'
     const before = tab.messages.length;
     tab.marks[0].onclick();
     assert.equal(tab.messages.length, before);
-    tab.approveCalibration();
+    assert.equal(tab.item('markConfirmPanel').hidden, false);
+    tab.item('markConfirmNo').onclick();
+    assert.equal(tab.messages.length, before);
     for (const [index, mark] of [-1, 0, 1].entries()) {
+        const count = tab.messages.length;
         tab.marks[index].onclick();
+        assert.equal(tab.messages.length, count);
+        tab.item('markConfirmYes').onclick();
         assert.deepEqual({ ...tab.messages.at(-1) }, { type: 'zero', carriage: 1, mark, verified: true });
     }
     c.canZero = false;
@@ -275,4 +280,19 @@ test('servo, red and green LED and strobe keep their normal WebSocket commands',
     }
     tab.item('servoToggle').onclick();
     assert.deepEqual(tab.messages.at(-1), { type: 'servo', carriage: 1, enabled: true });
+});
+
+test('inline calibration confirmation is cancelled after a coordinate change', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    Object.assign(c, { position: -10, trackOverrun: true, ready: false });
+    tab.receive(tab.data);
+    const before = tab.messages.length;
+    tab.marks[0].onclick();
+    assert.equal(tab.item('markConfirmPanel').hidden, false);
+    c.centreRawTicks = '123';
+    tab.receive(tab.data);
+    assert.equal(tab.item('markConfirmPanel').hidden, true);
+    tab.item('markConfirmYes').onclick();
+    assert.equal(tab.messages.length, before);
 });

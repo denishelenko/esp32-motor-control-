@@ -403,6 +403,7 @@ main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:1
 <section class="calibrationPanel" id="markRecovery" hidden><p><strong>Позначити поточне місце як:</strong></p>
  <div class="manual"><button type="button" data-recovery-mark="-1">Лівий край</button><button type="button" data-recovery-mark="0">Центр</button><button type="button" data-recovery-mark="1">Правий край</button></div>
  <p class="runMeta" id="markRecoveryHint"></p></section>
+<section class="calibrationPanel" id="markConfirmPanel" hidden><p id="markConfirmText" role="status"></p><div class="manual"><button type="button" id="markConfirmYes">Підтвердити мітку</button><button type="button" id="markConfirmNo">Скасувати</button></div></section>
 <p class="runMeta">Вибрана точка <output id="targetMetres">—</output></p><p class="runMeta" id="activeSegment" hidden></p>
 <section id="initialTrack" hidden><form id="initialTrackForm"><label for="initialTrackLength">Спочатку вкажіть довжину троса, м</label><div class="initialTrackRow"><input id="initialTrackLength" type="number" inputmode="decimal" min="1" max="100" step="0.1" required/><button id="initialTrackApply" type="submit">Підтвердити</button></div><p id="initialTrackSolo" hidden>Якщо K2 не підключена, підтверджуйте лише коли на тросі фізично знаходиться одна каретка K1.</p></form></section><div id="quickCalibration" hidden><p id="quickCalibrationTitle">Центр не позначено</p><div class="manual"><button id="quickLeft" type="button">Вліво</button><button id="quickZero" type="button">Позначити поточне місце</button><button id="quickRight" type="button">Вправо</button></div></div><div id="unknownRailMarkers" hidden><span>Позиція ще невідома:</span><span id="unknownMarker1" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K1 ?</span><span id="unknownMarker2" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K2 ?</span></div><div class="railWrap"><div class="rail" id="rail"></div><span class="nodeMarker" hidden="" id="node1"><strong>K1</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><span class="nodeMarker" hidden="" id="node2"><strong>K2</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><div class="centre"></div><i aria-label="вибрана точка" class="targetDot" id="targetDot" style="left:50%"></i><input aria-label="Координата центра каретки" class="target" id="target" step="any" type="range" value="0"/><div class="ticks"></div></div><div class="automation fold-automation"><div id="speedControls">
 <p class="sectionTitle" id="speedLabel">км/год</p>
@@ -448,6 +449,7 @@ carriageScroller.tabIndex=0;carriageScroller.setAttribute("aria-label","Каре
 carriageScroller.addEventListener("wheel",e=>{if(carriageScroller.scrollWidth<=carriageScroller.clientWidth)return;const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;carriageScroller.scrollLeft+=delta;e.preventDefault()},{passive:false});
 let lastStateAt=0,connected=false,hasState=false,lastBoot=0;
 let ws,selected=1,linked=false,drag=false,dragCarriage=0,jogTimer,jogPointer=null,jogCarriage=0,state=[];
+let pendingMark=null;
 let pendingSetting="",trackSyncNeeded=false,trackConfirmed=true,soloReady=false,soloVerifyRequired=false;
 const pendingDrafts=new Map();
 const rampDraft=[null,null], servoDraft=[null,null], servoTimingDraft=[null,null], trackDraft=[null,null], currentLimitDraft=[null,null], trackLengths=[19,19];
@@ -607,7 +609,7 @@ function setConnected(value){
  $("dot").classList.toggle("ok",value);
  $("status").textContent=value?"Сайт онлайн":"Офлайн";
  if(!value)$("mainUptime").textContent="— с";
- if(!value){stopJog();cancelTarget();}
+ if(!value){stopJog();cancelTarget();cancelMarkConfirmation();}
 }
 function metricValue(id,v,d=1,suffix=""){ $(id).textContent=Number.isFinite(v)?v.toFixed(d)+suffix:"—"; }
 function drawTelemetry(c,gan){
@@ -918,6 +920,7 @@ function redraw(){
  $("recoveryReset").disabled=localReset?!connected||!c.online:!recoverySafe||!c.recoveryReady;
  $("markRecovery").hidden=gan||(!c.trackOverrun&&positionKnown&&!c.recenterRequired);
  const markAllowed=connected&&c.online&&c.canZero&&!$("zero").disabled;
+ if(pendingMark&&!validMarkConfirmation(pendingMark))cancelMarkConfirmation();
  $("markRecoveryHint").textContent=markAllowed?"Фізично перевірте положення каретки, перш ніж вибрати мітку.":
    c.dshotFault?c.dshotFault:c.limitMask?"Спочатку перевірте кінцевики та скиньте їх блокування.":
    "Для калібрування потрібні нерухома каретка, вимкнене серво, справне живлення та зв’язок.";
@@ -1260,13 +1263,35 @@ $("zero").onclick=()=>{
  dialog.dataset.carriage=String(selected);dialog.showModal();
 };
 $("cancelMark").onclick=()=>$("referenceDialog").close();
-function confirmMark(node,mark) {
- if($("zero").disabled||node!==selected||!connected||!active().canZero)return;
- const name=mark<0?"лівий край":mark>0?"правий край":"центр";
- if(!confirm("Підтверджуєте, що каретка фізично стоїть на вибраній мітці («"+name+"»)?"))return;
- $("notice").textContent="Очікуємо підтвердження мітки K"+node+"…";
- send({type:"zero",carriage:node,mark,verified:true});
+function markContext(){
+ const c=active();
+ return JSON.stringify([lastBoot,selected,shared,splitCable,trackLengths[selected-1],c.centreRawTicks,c.position,c.centered,c.calibrated]);
 }
+function validMarkConfirmation(p){
+ const c=active();
+ return !!p&&p.node===selected&&connected&&!document.hidden&&c.online&&c.canZero&&!c.moving&&!$("zero").disabled&&performance.now()-lastStateAt<500&&p.context===markContext()&&
+   (!shared||splitCable||p.mark===0||p.mark===(selected===1?-1:1));
+}
+function cancelMarkConfirmation(){
+ pendingMark=null;
+ $("markConfirmPanel").hidden=true;
+}
+function confirmMark(node,mark) {
+ const p={node,mark,context:markContext()};
+ if(!validMarkConfirmation(p)||![-1,0,1].includes(mark))return;
+ pendingMark=p;
+ const name=mark<0?"лівий край":mark>0?"правий край":"центр";
+ $("markConfirmText").textContent="Фізично перевірте положення K"+node+": "+name+".";
+ $("markConfirmPanel").hidden=false;
+}
+$("markConfirmNo").onclick=cancelMarkConfirmation;
+$("markConfirmYes").onclick=()=>{
+ const p=pendingMark;
+ cancelMarkConfirmation();
+ if(!validMarkConfirmation(p))return;
+ $("notice").textContent="Очікуємо підтвердження мітки K"+p.node+"…";
+ send({type:"zero",carriage:p.node,mark:p.mark,verified:true});
+};
 all("[data-mark]").forEach(b=>b.onclick=()=>{
  const dialog=$("referenceDialog"),node=Number(dialog.dataset.carriage);
  dialog.close();
@@ -1348,7 +1373,7 @@ for(const [id,dir] of [["left","left"],["right","right"],["quickLeft","left"],["
  b.onpointercancel=stopJog;
  b.onlostpointercapture=stopJog;
 }
-function abandonManualInput(){stopJog();cancelTarget();if(hasState)redraw();}
+function abandonManualInput(){stopJog();cancelTarget();cancelMarkConfirmation();if(hasState)redraw();}
 window.addEventListener("blur",abandonManualInput);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)abandonManualInput();});
 setInterval(()=>{
