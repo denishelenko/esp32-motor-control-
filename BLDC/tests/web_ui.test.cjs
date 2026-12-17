@@ -161,6 +161,9 @@ test('jog sends keepalives and stops on lost capture, hidden page and stale tele
     assert.deepEqual(tab.messages.at(-1), { type: 'jog', carriage: 1, direction: 'right' });
     tab.tick(100);
     assert.equal(tab.messages.filter(message => message.direction === 'right').length, 2);
+    right.onpointerup(pointer(100));
+    assert.equal(tab.messages.at(-1).direction, 'stop');
+    right.onpointerdown(pointer(100));
     right.onlostpointercapture(pointer(100));
     assert.equal(tab.messages.at(-1).direction, 'stop');
     right.onpointerdown(pointer(100));
@@ -225,17 +228,11 @@ test('overrun shows measured coordinates and excess without clipping the marker'
     assert.match(tab.item('trackOverrun').textContent, /0\.0001 м/);
     tab.item('recoveryReset').onclick();
     assert.equal(tab.messages.at(-1).type, 'fault_reset');
-    const before = tab.messages.length;
-    tab.marks[0].onclick();
-    assert.equal(tab.messages.length, before);
-    assert.equal(tab.item('markConfirmPanel').hidden, false);
-    tab.item('markConfirmNo').onclick();
-    assert.equal(tab.messages.length, before);
     for (const [index, mark] of [-1, 0, 1].entries()) {
         const count = tab.messages.length;
         tab.marks[index].onclick();
-        assert.equal(tab.messages.length, count);
-        tab.item('markConfirmYes').onclick();
+        assert.equal(tab.messages.length, count+1);
+        assert.equal(tab.item('markConfirmPanel').hidden, true);
         assert.deepEqual({ ...tab.messages.at(-1) }, { type: 'zero', carriage: 1, mark, verified: true });
     }
     c.canZero = false;
@@ -282,17 +279,20 @@ test('servo, red and green LED and strobe keep their normal WebSocket commands',
     assert.deepEqual(tab.messages.at(-1), { type: 'servo', carriage: 1, enabled: true });
 });
 
-test('inline calibration confirmation is cancelled after a coordinate change', () => {
+test('local calibration sends one mark immediately but rejects stale or unsafe state', () => {
     const tab = browser();
     const c = tab.data.carriages[0];
     Object.assign(c, { position: -10, trackOverrun: true, ready: false });
     tab.receive(tab.data);
     const before = tab.messages.length;
     tab.marks[0].onclick();
-    assert.equal(tab.item('markConfirmPanel').hidden, false);
-    c.centreRawTicks = '123';
-    tab.receive(tab.data);
+    assert.equal(tab.messages.length, before+1);
     assert.equal(tab.item('markConfirmPanel').hidden, true);
-    tab.item('markConfirmYes').onclick();
-    assert.equal(tab.messages.length, before);
+    tab.advance(500);
+    tab.marks[1].onclick();
+    assert.equal(tab.messages.length, before+1);
+    c.canZero=false;
+    tab.receive(tab.data);
+    tab.marks[2].onclick();
+    assert.equal(tab.messages.length, before+1);
 });

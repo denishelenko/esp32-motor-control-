@@ -31,6 +31,15 @@ constexpr bool dshotTaskLate(uint32_t now,uint32_t lastFrame) {
 constexpr bool dshotOutputPermitted(bool enabled,bool armed,bool failed,bool shutdown,uint8_t limits,bool trackStop) {
   return enabled&&armed&&!failed&&!shutdown&&!limits&&!trackStop;
 }
+// Local calibration: raw DShot, not a velocity setpoint.
+constexpr uint16_t LocalJogStartRaw=100, LocalJogMaxRaw=150;
+constexpr uint32_t LocalJogHoldMs=1000, LocalJogRiseMs=1000;
+constexpr uint16_t localJogRaw(uint32_t poweredMs) {
+  if(poweredMs<=LocalJogHoldMs)return LocalJogStartRaw;
+  const uint32_t t=poweredMs-LocalJogHoldMs;
+  if(t>=LocalJogRiseMs)return LocalJogMaxRaw;
+  return LocalJogStartRaw+(LocalJogMaxRaw-LocalJogStartRaw)*t/LocalJogRiseMs;
+}
 constexpr uint32_t ManualJogRampMs=1000;
 constexpr uint16_t ManualJogStartRaw=120, ManualJogHighRaw=250;
 constexpr unsigned ManualJogStartDuty=bldcDutyForDshotCap(ManualJogStartRaw);

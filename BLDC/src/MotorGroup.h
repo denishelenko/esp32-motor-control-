@@ -540,6 +540,9 @@ class MotorGroup {
   bool wheelTestReady(uint32_t) const {return false;}
   bool startWheelTest(unsigned,uint32_t){return false;}
   void stop(uint32_t now,const char* reason,bool recordIdle=false) {
+    // A held button cannot re-arm a stopped local jog.
+    if(localManualJog()&&strcmp(reason,"operator stop: DShot 0")&&strcmp(reason,"replaced"))
+      jogNeedsRelease_=true;
     if(recordIdle||mode!=Mode::Idle||applied[0]||applied[1]) {
       if(endpoint_.active())logEndpoint(now,reason);
       outputCause_=reportedFault()==MotorFault::TrackOverrun?"emergency_track":
@@ -756,6 +759,10 @@ class MotorGroup {
     const float updateSeconds = min<uint32_t>(now - lastUpdate_, 50) / 1000.0f;
     lastUpdate_ = now;
     const float liveCap=std::min(speedCapMps,trackingCapMps);
+    if(localManualJog()) {
+      driveLocalManualJog(sign,liveCap,positionKnown,boundaryLeft,updateSeconds,now);
+      return;
+    }
     const auto previousPhase=segment_.phase();
     const float targetMps=segment_.active()?
         std::min(liveCap,segment_.update(controlRemaining,elapsed/1000.f,boundaryLeft-(independentPrecision()?.04f:0.f))):
@@ -861,6 +868,41 @@ class MotorGroup {
       targetMps=std::min(targetMps,PrecisionApproach::travelCap(remaining,boundaryLeft,stopLeadM(),tuning));
     }
     return targetMps;
+  }
+  bool localManualJog() const {
+    return !BLDC_ENABLE_RADIO&&independentPrecision()&&mode==Mode::Jog&&calibrationJog_;
+  }
+  void driveLocalManualJog(int sign,float cap,bool positionKnown,float boundaryRoom,
+                           float updateSeconds,uint32_t now) {
+    cap=std::min(cap,UnreferencedJogMaxMps);
+    const float measured=centreMps();
+    const float dt=speedSample_.takePeriod();
+    if(dt>0)filteredMps_+=dt/(.08f+dt)*(measured-filteredMps_);
+    // The physical stopping envelope overrides manual throttle.
+    if(positionKnown) {
+      if(PrecisionApproach::boundaryBrake(boundaryRoom,std::max(0.f,sign*measured),stopLeadM(),tuning)) {
+        stop(now,"manual jog: physical boundary safety cut");return;
+      }
+      cap=std::min(cap,PrecisionApproach::boundarySpeed(boundaryRoom,stopLeadM(),tuning));
+    }
+    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),cap,updateSeconds);
+    if(speedCapGuard_.held()||scale<=0.f) {
+      stop(now,"manual jog: speed limit; release button");return;
+    }
+    const uint32_t poweredMs=jogOutputStarted_?now-jogFirstOutputAt_:0U;
+    const unsigned duty=std::min(bldcDutyForDshotCap(localJogRaw(poweredMs)),
+                                  bldcDutyCeiling(maxPwm));
+    const unsigned allowed=unsigned(duty*scale);
+    if(!allowed) {stop(now,"manual jog: no safe output; release button");return;}
+    targetCentiKmh=0; // Raw throttle mode has no velocity setpoint.
+    outputCause_="manual_jog_raw";
+    write(sign*int(allowed),now);
+    if(faulted()){stop(now,"DShot output fault");return;}
+    if(now-telemetryAt_>=500) {
+      telemetryAt_=now;
+      log("JOG","raw request=%u applied=%u centre=%.2f cap=%.2f km/h",
+          unsigned(localJogRaw(poweredMs)),unsigned(dshotOutput()),measured*3.6f,cap*3.6f);
+    }
   }
   bool driveCommonDshot(int sign,float targetMps,float updateSeconds,uint32_t now,float speedCapMps){
     const float dt=speedSample_.takePeriod();

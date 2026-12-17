@@ -1278,7 +1278,7 @@ $("zero").onclick=()=>{
  if(legacyShared){confirmMark(selected,0);return;}
  const dialog=$("referenceDialog");
  all("[data-mark]").forEach(b=>{const mark=Number(b.dataset.mark);b.disabled=shared&&!splitCable&&mark!==0&&mark!==(selected===1?-1:1);b.textContent=mark===0?"Спільний центр":mark<0?(splitCable?"Ліва межа зони":"Лівий край"):(splitCable?"Права межа зони":"Правий край");});
- dialog.dataset.carriage=String(selected);dialog.showModal();
+ dialog.dataset.carriage=String(selected);dialog.dataset.context=markContext();dialog.showModal();
 };
 $("cancelMark").onclick=()=>$("referenceDialog").close();
 function markContext(){
@@ -1294,9 +1294,14 @@ function cancelMarkConfirmation(){
  pendingMark=null;
  $("markConfirmPanel").hidden=true;
 }
-function confirmMark(node,mark) {
- const p={node,mark,context:markContext()};
+function confirmMark(node,mark,context=markContext()) {
+ const p={node,mark,context};
  if(!validMarkConfirmation(p)||![-1,0,1].includes(mark))return;
+ if(single&&!mixedGan&&!shared&&!legacyShared){
+  $("notice").textContent="Застосовуємо мітку K"+node+"…";
+  send({type:"zero",carriage:node,mark,verified:true});
+  return;
+ }
  pendingMark=p;
  const name=mark<0?"лівий край":mark>0?"правий край":"центр";
  $("markConfirmText").textContent="Фізично перевірте положення K"+node+": "+name+".";
@@ -1313,7 +1318,7 @@ $("markConfirmYes").onclick=()=>{
 all("[data-mark]").forEach(b=>b.onclick=()=>{
  const dialog=$("referenceDialog"),node=Number(dialog.dataset.carriage);
  dialog.close();
- confirmMark(node,Number(b.dataset.mark));
+ confirmMark(node,Number(b.dataset.mark),dialog.dataset.context);
 });
 all("[data-recovery-mark]").forEach(b=>b.onclick=()=>{
  if(!b.disabled)confirmMark(selected,Number(b.dataset.recoveryMark));

@@ -14,6 +14,14 @@ constexpr uint32_t manualRampTime() {
   return elapsed;
 }
 static_assert(manualRampTime()==1000);
+static_assert(localJogRaw(0)==100);
+static_assert(localJogRaw(999)==100);
+static_assert(localJogRaw(1000)==100);
+static_assert(localJogRaw(1500)==125);
+static_assert(localJogRaw(2000)==150);
+static_assert(localJogRaw(30000)==150);
+static_assert(bldcDshotValue(bldcDutyForDshotCap(localJogRaw(0)))==100);
+static_assert(bldcDshotValue(bldcDutyForDshotCap(localJogRaw(2000)))==150);
 static_assert(bldcDshotValue(ManualJogStartDuty)==120);
 static_assert(bldcDshotValue(ManualJogHighDuty)==250);
 static_assert(DshotCommandTimeoutMs==120);
