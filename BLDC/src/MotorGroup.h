@@ -847,14 +847,14 @@ class MotorGroup {
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
     float cap=pwmCeiling(0)*scale;
-    if(mode==Mode::Jog)cap=std::min(cap,float(jogDutyCap(now))/1023.f);
+    if(mode==Mode::Jog)cap=std::min(cap,float(ManualJogHighDuty)/1023.f);
     // Encoder-only PI; no estimated full-throttle speed or feed-forward.
     float duty=encoderSpeedDuty(targetMps,sign*sharedFilteredMps_[0],cap,
       applied[0]?dt:0.f,fabsf(applied[0])/1023.f,updateSeconds,integral_[0],
       mode==Mode::Jog?ManualJogDutyRisePerSecond:TravelDutyRisePerSecond);
-    // First nonzero command is DShot 80; subsequent commands use PI.
+    // Manual starts at 120 when permitted; travel starts at 80.
     if(targetMps>0.f && cap>=1.f/1023.f && !startupOutputSeen_) {
-      if(!applied[0])duty=1.f/1023.f;
+      if(!applied[0])duty=mode==Mode::Jog?std::min(cap,float(ManualJogStartDuty)/1023.f):1.f/1023.f;
       else startupOutputSeen_=true;
     }
     integral_[1]=integral_[0];effectiveTargetKmh_[0]=effectiveTargetKmh_[1]=sign*targetMps*3.6f;
@@ -1188,15 +1188,12 @@ class MotorGroup {
     return mark;
   }
   float distanceScale() const { return max(0.05f, (high_ - low_) / (2.0f * LimitM)); }
-  unsigned jogDutyCap(uint32_t now) const {
-    return manualJogDuty(jogOutputStarted_?now-jogFirstOutputAt_:0U);
-  }
   void write(unsigned,int val,uint32_t now){
     if(faulted()||esc_.limitMask())val=0;
     int ceiling=int(bldcDutyCeiling(maxPwm));
-    if(mode==Mode::Jog)ceiling=std::min(ceiling,int(jogDutyCap(now)));
+    if(mode==Mode::Jog)ceiling=std::min(ceiling,int(ManualJogHighDuty));
     val=std::clamp(val,-ceiling,ceiling);
-    if(!esc_.command(val)){latch(MotorFault::PwmOutput);esc_.command(0);}
+    if(!esc_.command(val,mode==Mode::Jog)){latch(MotorFault::PwmOutput);esc_.command(0);}
     if(!val||faulted()){
       applied[0]=applied[1]=0;
       centreFeedback_.update(0,count[0],now);

@@ -19,8 +19,19 @@ constexpr unsigned bldcDutyForDshotCap(uint16_t cap) {
   return duty;
 }
 constexpr uint32_t ManualJogRampMs=1000;
-constexpr unsigned ManualJogStartDuty=bldcDutyForDshotCap(120);
-constexpr unsigned ManualJogHighDuty=bldcDutyForDshotCap(250);
+constexpr uint16_t ManualJogStartRaw=120, ManualJogHighRaw=250;
+constexpr unsigned ManualJogStartDuty=bldcDutyForDshotCap(ManualJogStartRaw);
+constexpr unsigned ManualJogHighDuty=bldcDutyForDshotCap(ManualJogHighRaw);
+// Fractional step schedule: 7/8 ms, exactly 1000 ms nominal.
+constexpr uint32_t manualJogStepDelay(uint16_t raw) {
+  constexpr uint32_t steps=ManualJogHighRaw-ManualJogStartRaw;
+  if(raw<ManualJogStartRaw || raw>=ManualJogHighRaw)return 8;
+  const uint32_t k=raw-ManualJogStartRaw;
+  return ((k+1)*ManualJogRampMs+steps-1)/steps -
+         (k*ManualJogRampMs+steps-1)/steps;
+}
+static_assert(manualJogStepDelay(120)==8 && manualJogStepDelay(121)==8 &&
+              manualJogStepDelay(122)==8 && manualJogStepDelay(123)==7);
 // Continuous ramp from the first applied output.
 constexpr unsigned manualJogDuty(uint32_t elapsedMs) {
   const uint32_t t=elapsedMs<ManualJogRampMs?elapsedMs:ManualJogRampMs;

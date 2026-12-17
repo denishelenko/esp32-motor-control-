@@ -48,10 +48,13 @@ class DshotPair {
   bool healthy() const { return healthy_ && !failed_; }
   bool ready() const { return healthy() && armed_ && !shutdown_ && !limitMask(); }
   int applied() const { return actual_.load(); }
-  bool command(int val) {
+  bool command(int val,bool manual=false) {
     if(val==0) { desired_=0; return true; }
     if(!BLDC_ENABLE_MOTION || !ready() || abs(val)>1023) return false;
-    stamp_=millis(); desired_=val; return true;
+    // Encode mode and signed duty in one atomic command.
+    stamp_=millis();
+    desired_=manual?(val>0?val+2048:val-2048):val;
+    return true;
   }
   static void shutdownActive() {
     if(active_) { active_->desired_=0; active_->shutdown_=true; }
@@ -86,6 +89,8 @@ class DshotPair {
     const uint32_t boot=millis();
     uint32_t zeroAt=boot, settleAt=0, zeroFrames=0;
     int direction=0,pending=0;unsigned dirFrames=0;
+    uint16_t jogRaw=0;
+    uint32_t jogStepAt=boot;
     TickType_t wake=xTaskGetTickCount();
     const TickType_t period=pdMS_TO_TICKS(1)>0?pdMS_TO_TICKS(1):1;
     for(;;) {
@@ -98,8 +103,11 @@ class DshotPair {
       int cmd=desired_.load();
       if(cmd && now-stamp_.load()>120) {desired_=0;failed_=true;cmd=0;}
       if(!armed_||failed_||shutdown_||(BLDC_ENABLE_LIMIT_SWITCHES && latchedLimit_.load())||!BLDC_ENABLE_MOTION)cmd=0;
+      const bool manual=abs(cmd)>2048;
+      if(manual)cmd+=cmd>0?-2048:2048;
       uint16_t a=0,b=0;int applied=0;
       const int sign=(cmd>0)-(cmd<0);
+      if(!manual||!sign||sign!=direction||pending)jogRaw=0;
       if(actual_.load()!=0 && sign!=direction)zeroAt=now;
       if(!sign) {
         if(pending)direction=0;
@@ -116,8 +124,25 @@ class DshotPair {
         }
       } else {
         const unsigned duty=unsigned(abs(cmd));
-        a=b=bldcDshotValue(duty);
-        applied=cmd;
+        const uint16_t requested=bldcDshotValue(duty);
+        if(manual) {
+          const uint16_t limit=requested<ManualJogHighRaw?requested:ManualJogHighRaw;
+          if(!jogRaw) {
+            jogRaw=limit<ManualJogStartRaw?limit:ManualJogStartRaw;
+            jogStepAt=now;
+          } else if(limit<jogRaw) {
+            jogRaw=limit; jogStepAt=now; // Immediate safety/PI reduction.
+          } else if(limit>jogRaw && now-jogStepAt>=manualJogStepDelay(jogRaw)) {
+            ++jogRaw; jogStepAt=now; // Never skip an upward raw step.
+          } else if(limit==jogRaw) {
+            jogStepAt=now;
+          }
+          a=b=jogRaw;
+          applied=sign*int(bldcDutyForDshotCap(jogRaw));
+        } else {
+          a=b=requested;
+          applied=cmd;
+        }
       }
       if(!send(a,b)){failed_=true;desired_=0;actual_=0;break;}
       actual_=applied;
