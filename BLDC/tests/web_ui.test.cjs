@@ -60,10 +60,16 @@ function browser(single = true) {
         if (!selectors.has(selector)) selectors.set(selector, new Element());
         return selectors.get(selector);
     };
+    const marks = [-1, 0, 1].map(mark => {
+        const button = new Element();
+        button.dataset.recoveryMark = String(mark);
+        return button;
+    });
+    let confirmation = false;
     const document = {
         getElementById: item,
         querySelector: select,
-        querySelectorAll: () => [],
+        querySelectorAll: selector => selector === '[data-recovery-mark]' ? marks : [],
         createElement: () => new Element(),
         addEventListener: (event, handler) => listen(documentEvents, event, handler),
         hidden: false,
@@ -72,7 +78,7 @@ function browser(single = true) {
         document,
         window: { addEventListener: (event, handler) => listen(windowEvents, event, handler) },
         location: { hostname: 'offline' }, HTMLElement: Element, WebSocket, URLSearchParams,
-        performance: { now: () => time },
+        performance: { now: () => time }, confirm: () => confirmation,
         setTimeout: (callback, period) => { timeouts.set(++timerId, { callback, period }); return timerId; },
         setInterval: (callback, period) => { intervals.set(++timerId, { callback, period }); return timerId; },
         clearInterval: id => intervals.delete(id),
@@ -84,12 +90,13 @@ function browser(single = true) {
     const c = data.carriages[0];
     Object.assign(c, {
         ready: true, powered: true, centered: true, calibrated: true, canZero: true,
-        centreRawTicks: 21653, centreRelativeTicks: 0, centreRelativeM: 0, centreReferenceM: -4,
+        centreRawTicks: '-9223372036854775808', trackMinM: -9.3584195, trackMaxM: 9.3584195,
         position: -4, target: 0, actualKmh: 0, requestedKmh: 5, targetKmh: 0, dshotOutput: 0,
     });
     receive(data);
     return {
-        item, data, receive, messages, sockets,
+        item, data, receive, messages, sockets, marks,
+        approveCalibration: () => { confirmation = true; },
         windowEvent: event => windowEvents.get(event).forEach(handler => handler()),
         documentEvent: (event, hidden) => { document.hidden = hidden; documentEvents.get(event).forEach(handler => handler()); },
         advance: ms => { time += ms; },
@@ -115,11 +122,8 @@ test('rail picks the same centre metres for preview, payload and acknowledged po
     tab.data.carriages[0].target = message.position;
     tab.receive(tab.data);
     assert.equal(tab.item('targetMetres').textContent, '-4.000 м');
-    assert.equal(tab.item('centreRawTicks').textContent, '+21653');
-    assert.equal(tab.item('centreRelativeTicks').textContent, '0');
-    assert.equal(tab.item('centreRelativeM').textContent, '0.000');
-    assert.equal(tab.item('centreReferenceM').textContent, '-4.000');
-    assert.equal(tab.item('pos').textContent, '-4.000');
+    assert.equal(tab.item('centreRawTicks').textContent, '-9223372036854775808');
+    assert.equal(tab.item('pos').textContent, '-4.000 м');
     assert.equal(tab.item('liveRequested').textContent, '5.0 км/год');
     assert.equal(tab.item('liveDshot').textContent, '0 DShot');
 });
@@ -184,7 +188,7 @@ test('a change of active carriage stops the original jog and cancels its pending
     assert.deepEqual(tab.messages.at(-1), { type: 'jog', carriage: 1, direction: 'stop' });
     target.onpointerup(pointer(235, 2));
     assert.equal(tab.messages.some(message => message.type === 'target'), false);
-    assert.equal(tab.item('pos').textContent, '2.000');
+    assert.equal(tab.item('pos').textContent, '2.000 м');
 });
 
 test('reports have valid scripts and name the central speed and ESC command separately', () => {
@@ -194,4 +198,47 @@ test('reports have valid scripts and name the central speed and ESC command sepa
         assert.doesNotThrow(() => new vm.Script(code));
         assert.doesNotMatch(code, /wheelSpeed[12]|rpmAtPeak|peakRpm/);
     }
+});
+
+test('overrun shows measured coordinates and excess without clipping the marker', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    tab.data.trackLengths[0] = 10;
+    Object.assign(c, {
+        position: -5.127, trackMinM: -5, trackMaxM: 5, trackOverrun: true,
+        ready: false, fault: 'TrackOverrun', localFaultReset: true,
+    });
+    tab.receive(tab.data);
+    assert.equal(tab.item('pos').textContent, '-5.127 м');
+    assert.match(tab.item('trackOverrun').textContent, /-5\.127 м.*-5 м.*0\.127 м/);
+    assert.ok(parseFloat(tab.item('node1').style.left) < 0);
+    assert.equal(tab.item('markRecovery').hidden, false);
+    c.position=-5.0001;
+    tab.receive(tab.data);
+    assert.equal(tab.item('pos').textContent, '-5.0001 м');
+    assert.match(tab.item('trackOverrun').textContent, /0\.0001 м/);
+    tab.item('recoveryReset').onclick();
+    assert.equal(tab.messages.at(-1).type, 'fault_reset');
+    const before = tab.messages.length;
+    tab.marks[0].onclick();
+    assert.equal(tab.messages.length, before);
+    tab.approveCalibration();
+    for (const [index, mark] of [-1, 0, 1].entries()) {
+        tab.marks[index].onclick();
+        assert.deepEqual({ ...tab.messages.at(-1) }, { type: 'zero', carriage: 1, mark, verified: true });
+    }
+    c.canZero = false;
+    tab.receive(tab.data);
+    assert.ok(tab.marks.every(button => button.disabled));
+});
+
+test('lost calibration removes the position and opens the mark panel', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    Object.assign(c, { centered: false, position: undefined, centreRawTicks: '0' });
+    tab.receive(tab.data);
+    assert.equal(tab.item('pos').textContent, '—');
+    assert.equal(tab.item('node1').hidden, true);
+    assert.equal(tab.item('markRecovery').hidden, false);
+    assert.equal(tab.item('centreRawTicks').textContent, '0');
 });

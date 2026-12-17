@@ -491,7 +491,13 @@ class Firmware {
     if(!runDownloadSafe(millis())){runError(409,"Завантаження заблоковано під час руху.");return nullptr;}
     const auto *r=local_.runTrace();
     if(!r){runError(503,"Журнал недоступний: не виділено PSRAM.");return nullptr;}
-    if(!r->id){runError(404,"Ще немає прийнятого запуску двигунів.");return nullptr;}
+    if(!r->id) {
+      String message="Ще немає прийнятого запуску двигунів.";
+      if(local_.dshotFault()!=DshotFault::None)message+=" "+String(dshotFaultText(local_.dshotFault()));
+      if(local_.lastFaultReset())message+=" "+String(local_.lastFaultReset());
+      runError(404,message.c_str());
+      return nullptr;
+    }
     if(!r->complete){runError(409,"Запис ще триває: дочекайтеся зупинки.");return nullptr;}
     return r;
   }
@@ -500,19 +506,27 @@ class Firmware {
     JsonDocument d; d["run"]=r->id;d["boot"]=boot_;d["rows"]=r->rowCount();d["duration"]=r->duration();
     d["peakA"]=r->peakCurrent;d["minV"]=r->minVoltage;
     d["hasIna"]=UseIna226;d["reason"]=r->reason;
+    if(local_.lastFaultReset())d["resetResult"]=local_.lastFaultReset();
     String header; header.reserve(2100);char line[512];
-    snprintf(line,sizeof(line),"BLDC last run | version=3 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
+    snprintf(line,sizeof(line),"BLDC last run | version=4 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
     snprintf(line,sizeof(line),"command=%u; dir=%d; value=%u; speedPreset=%.1f; requestedMetres=%.4f; requestedDurationMs=%lu; trackM=%.4f; startPositionM=%.4f\n",unsigned(r->command.op),int(r->command.direction),unsigned(r->command.value),double(presetKmh(r->command.speed)),double(r->command.metres),(unsigned long)r->command.duration,double(r->trackLength),double(r->startPosition));header+=line;
     snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup());header+=line;
     snprintf(line,sizeof(line),"Result: %s; fault=%u; minBatchV=%.3f; peakA=%.3f\n",
         r->reason,unsigned(r->finalFault),double(r->minVoltage),double(r->peakCurrent));header+=line;
+    if(local_.dshotFault()!=DshotFault::None) {
+      snprintf(line,sizeof(line),"DShot fault: %s\n",dshotFaultText(local_.dshotFault()));header+=line;
+    }
+    if(local_.lastFaultReset()) {
+      snprintf(line,sizeof(line),"Latest reset attempt (boot ms %lu): %s %s\n",
+          (unsigned long)local_.lastFaultResetAt(),local_.lastResetDshotCause(),local_.lastFaultReset());header+=line;
+    }
     if(local_.lastReject()) {
       snprintf(line,sizeof(line),"Latest rejected command (boot ms %lu): %s\n",
           (unsigned long)local_.lastRejectAt(),local_.lastReject());header+=line;
     }
     snprintf(line,sizeof(line),"Central encoder: countsPerM=%.4f; ticksPerTurn=%.1f; startRaw=%lld; firstTickMs=%ld\n",
-        double(r->countsPerM[0]),double(r->ticksPerTurn[0]),(long long)r->startRaw[0],
-        r->firstTickMs[0]==UINT32_MAX?-1L:long(r->firstTickMs[0]));header+=line;
+        double(CentreCountsPerM),double(BLDC_ENCODER_COUNTS_PER_TURN),(long long)r->startRaw,
+        r->firstTickMs==UINT32_MAX?-1L:long(r->firstTickMs));header+=line;
     if(r->endpoint.valid) {
       const auto& e=r->endpoint;
       if(e.brakeAt) {
@@ -522,11 +536,11 @@ class Firmware {
       }
       snprintf(line,sizeof(line),"ENDPOINT atMs=%lu; targetM=%+.4f; positionM=%+.4f; remainingM=%+.4f; centreTicks=%lld; centreKmh=%.3f\n",
           (unsigned long)(e.at-r->startedAt),double(e.target),double(e.position),double(e.remaining),
-          (long long)e.ticks[0],double(e.speed[0]));header+=line;
+          (long long)e.ticks,double(e.speedKmh));header+=line;
     }
     header+="DShot values are commands. The single measuring wheel cannot identify individual drive speed or slip.\n";
     header+="MotorFault: 0=none 1=encoder_read 2=dshot_output 3=no_feedback 4=reversed 5=wheel_mismatch 6=track_overrun 7=target_not_reached.\n";
-    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait 5=SoftStop. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
+    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=RadioCorrection 3=ReversalWait 4=SegmentWait. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
     header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position is encoder-derived, not absolute.\n";
     header+=LastRunTrace::CsvHeader;d["header"]=header;
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
@@ -2102,6 +2116,16 @@ class Firmware {
       notifyClient("Обмеження DShot застосовано.");
       return;
     }
+    if(!strcmp(type,"fault_reset")&&selected==1) {
+#if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
+      const bool shared=linked_||sharedInterlockActive()||runtimeShared_||remoteRuntimeShared_;
+      const bool healthyLink=(!shared||(online&&now-radioAt_<=SharedFreshMs&&remotePairQuiet_&&!remotePairServoMoving_))&&
+          pending_.op==Op::Idle&&!calJogNode_&&!calJogSettling_;
+      const char* result=local_.faultReset(now,healthyLink);
+      notifyClient(result);
+#endif
+      return;
+    }
     if(!strcmp(type,"recovery_reset")) {
       if constexpr(!MixedGan&&!SharedCable){
         const auto own=local_.status(now);
@@ -2322,7 +2346,7 @@ class Firmware {
       const float decelRate = d["decelRate"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::DecelRate, decelRate)) return;
       c.tuning.decelDkmh=uint8_t(lroundf(decelRate*10));
-      // Keep balance enabled; no browser-adjustable duty correction.
+      // Preserve the reserved radio field. BLDC drives both ESCs from one PI.
       c.tuning.balancePct=MotionTuning{}.balancePct;
       const float stopM=d["stopM"] | -1.f;
       if (!SharedUiState::valid(SharedUiState::StopMm,stopM)) return;
@@ -2363,9 +2387,11 @@ class Firmware {
         rejectShared("Ціль",selected,"INVALID_TARGET");return;
       }
       c.metres = d["position"].as<float>();
-      const float railLimit=(selected==1?local_.trackLength():trackLengthM_[1])*.5f-
-          ((MixedGan&&selected==2)?0.f:HalfWheelbaseM);
-      if (!isfinite(c.metres)||(!sharedInterlockActive()&&fabsf(c.metres)>railLimit+RailCommandToleranceM)) {
+      const float railLimit=trackCentreLimit(selected==1?local_.trackLength():trackLengthM_[1],
+          MixedGan&&selected==2?0.f:HalfWheelbaseM);
+      const bool outsideLocal=selected==1&&!sharedInterlockActive()&&
+          (c.metres<local_.commandLowM()||c.metres>local_.commandHighM());
+      if(!isfinite(c.metres)||fabsf(c.metres)>railLimit||outsideLocal) {
         log("CMD_REJECT","reason=target_outside_centre_range carriage=%d target=%+.4f limit=%.4f",selected,c.metres,railLimit);
         notifyClient("Вибрана точка виходить за межі руху.");
         return;
@@ -2396,7 +2422,15 @@ class Firmware {
       c.op = Op::TrackLength;
     } else if (!strcmp(type, "jog")) c.op = c.direction ? Op::Jog : Op::MotorStop;
     else if (!strcmp(type, "brake")) c.op = Op::MotorStop;
-    else if (!strcmp(type, "zero")) {c.op=Op::Zero;const int mark=d["mark"]|0;if(mark<-1||mark>1)return;c.direction=int8_t(mark);c.value=runtimeShared_&&splitCable_?1:0;}
+    else if (!strcmp(type,"zero")) {
+      if(!(d["verified"]|false)) {
+        notifyClient("Підтвердьте фізичне положення каретки перед калібруванням.");
+        return;
+      }
+      const int mark=d["mark"]|0;
+      if(mark<-1||mark>1)return;
+      c.op=Op::Zero;c.direction=int8_t(mark);c.value=runtimeShared_&&splitCable_?1:0;
+    }
     else if (!strcmp(type, "clear_reference") && sharedInterlockActive() && Role == 1) c.op = Op::ClearReference;
     else if (!strcmp(type, "survey") && SharedCable && Role == 1) c.op = Op::Survey;
     else if (!strcmp(type, "battery_reset")) c.op = Op::Reset;
@@ -2715,13 +2749,10 @@ class Firmware {
       obj["dshotOutput"]=bldcDshotValue(unsigned(abs(s.pwm[0])));
       if(online&&(carriage2||local_.centreEncoderValid())) {
         obj["actualKmh"]=s.wheelMps[0]*3.6f;
-        if(!carriage2)obj["centreRawTicks"]=local_.centreRawTicks();
-        if(s.centered&&s.calibrated) {
-          obj["centreRelativeTicks"]=s.count[0];
-          if(!carriage2) {
-            obj["centreRelativeM"]=local_.centreRelativeM();
-            obj["centreReferenceM"]=local_.centreReferenceM();
-          }
+        if(!carriage2) {
+          char ticks[24];
+          snprintf(ticks,sizeof(ticks),"%lld",(long long)local_.centreRawTicks());
+          obj["centreRawTicks"]=ticks;
         }
       }
     }
@@ -2730,6 +2761,14 @@ class Firmware {
         obj["encoderReverse"]=local_.encoderReverse();
         obj["encoderReverseAvailable"]=true;
       }
+      const float physicalLimit=trackCentreLimit(local_.trackLength(),HalfWheelbaseM);
+      obj["trackMinM"]=-physicalLimit;obj["trackMaxM"]=physicalLimit;
+      obj["targetMinM"]=ceilf(local_.commandLowM()*1000.f)/1000.f;
+      obj["targetMaxM"]=floorf(local_.commandHighM()*1000.f)/1000.f;
+      obj["trackOverrun"]=s.fault==MotorFault::TrackOverrun;
+      obj["localFaultReset"]=true;
+      if(local_.lastFaultReset())obj["faultResetResult"]=local_.lastFaultReset();
+      if(local_.dshotFault()!=DshotFault::None)obj["dshotFault"]=dshotFaultText(local_.dshotFault());
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
@@ -2741,7 +2780,7 @@ class Firmware {
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);
     serializeRun(obj["run"].to<JsonObject>(),carriage2?1:0);
     if (rssi > -127 && rssi < 0) obj["rssi"] = rssi;
-    obj["position"] = s.position;
+    if(s.centered&&s.calibrated&&isfinite(s.position))obj["position"]=s.position;
     obj["target"] = s.target;
 #ifdef BLDC_MIXED_GAN
     if (estimated) obj["estimatedTravelLimit"] = s.estimatedTravelLimit;

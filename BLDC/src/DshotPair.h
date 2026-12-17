@@ -6,6 +6,20 @@
 #include "BldcConfig.h"
 #include "DshotScale.h"
 namespace bldc {
+enum class DshotFault : uint8_t { None, CommandTimeout, RmtInit, RmtTransmit, RmtCompletion, TaskStart, TaskStalled };
+
+inline const char* dshotFaultText(DshotFault fault) {
+  switch(fault) {
+    case DshotFault::CommandTimeout:return "DShot: тайм-аут оновлення команди";
+    case DshotFault::RmtInit:return "DShot: помилка ініціалізації RMT. Потрібен перезапуск або обслуговування.";
+    case DshotFault::RmtTransmit:return "DShot: помилка передавання RMT. Потрібен перезапуск або обслуговування.";
+    case DshotFault::RmtCompletion:return "DShot: передавання RMT не завершилося. Потрібен перезапуск або обслуговування.";
+    case DshotFault::TaskStart:return "DShot: не вдалося запустити задачу. Потрібен перезапуск або обслуговування.";
+    case DshotFault::TaskStalled:return "DShot: задача перестала підтверджувати кадри. Потрібен перезапуск або обслуговування.";
+    default:return "";
+  }
+}
+
 class DshotPair {
  public:
   bool begin() {
@@ -24,11 +38,15 @@ class DshotPair {
       rmt_copy_encoder_config_t e{};
       if(rmt_new_tx_channel(&c,&channels_[i])!=ESP_OK ||
          rmt_new_copy_encoder(&e,&encoders_[i])!=ESP_OK ||
-         rmt_enable(channels_[i])!=ESP_OK) { failed_=true; return false; }
+         rmt_enable(channels_[i])!=ESP_OK) {
+        fault_=DshotFault::RmtInit;
+        return false;
+      }
     }
+    lastFrame_=millis();
     healthy_=true;
     if(xTaskCreate(taskEntry,"dshot_pair",4096,this,4,nullptr)!=pdPASS) {
-      failed_=true; healthy_=false; return false;
+      fault_=DshotFault::TaskStart; healthy_=false; return false;
     }
     return true;
   }
@@ -45,8 +63,37 @@ class DshotPair {
     if(rawLimitMask())return false;
     desired_=0;latchedLimit_=0;return true;
   }
-  bool healthy() const { return healthy_ && !failed_; }
-  bool ready() const { return healthy() && armed_ && !shutdown_ && !limitMask(); }
+  void supervise(uint32_t now) {
+    auto expected=fault();
+    if(healthy_&&(expected==DshotFault::None||expected==DshotFault::CommandTimeout)&&
+        dshotTaskLate(now,lastFrame_)&&fault_.compare_exchange_strong(expected,DshotFault::TaskStalled))desired_=0;
+  }
+  DshotFault fault() const {return fault_;}
+  bool healthy() const { return healthy_&&fault()==DshotFault::None; }
+  bool shutdownLatched() const {return shutdown_;}
+  bool timeoutResetReady() const {
+    return fault()==DshotFault::CommandTimeout&&healthy_&&!dshotTaskLate(millis(),lastFrame_)&&zeroProof_>=100&&
+        !actual_.load()&&!shutdown_&&!rawLimitMask();
+  }
+  bool resetTimeout() {
+    if(!timeoutResetReady())return false;
+    desired_=0;
+    DshotFault expected=DshotFault::CommandTimeout;
+    return fault_.compare_exchange_strong(expected,DshotFault::None);
+  }
+  bool ready() const {
+    return dshotOutputPermitted(BLDC_ENABLE_MOTION,armed_,!healthy(),shutdown_,limitMask(),trackStop_);
+  }
+  bool trackStopActive() const { return trackStop_; }
+  bool latchTrackStop() {
+    const bool first=!trackStop_.exchange(true);
+    desired_=0;
+    return first;
+  }
+  void clearTrackStopAfterCalibration() {
+    desired_=0;
+    trackStop_=false;
+  }
   int applied() const { return actual_.load(); }
   bool command(int val,bool manual=false) {
     if(val==0) { desired_=0; return true; }
@@ -64,7 +111,7 @@ class DshotPair {
     const uint16_t p=(v<<1)|uint16_t(v>0&&v<48);
     return (p<<4)|((p^(p>>4)^(p>>8))&15);
   }
-  bool send(uint16_t a,uint16_t b) {
+  DshotFault send(uint16_t a,uint16_t b) {
     rmt_symbol_word_t symbols[2][16]{};
     const uint16_t words[]={packet(a),packet(b)};
     for(unsigned i=0;i<2;++i) for(unsigned j=0;j<16;++j) {
@@ -73,16 +120,18 @@ class DshotPair {
       symbols[i][j].level1=0;symbols[i][j].duration1=67-symbols[i][j].duration0;
     }
     rmt_transmit_config_t t{};
-    bool ok=true;
+    DshotFault result=DshotFault::None;
     for(unsigned i=0;i<2;++i)
-      ok=(rmt_transmit(channels_[i],encoders_[i],symbols[i],sizeof(symbols[i]),&t)==ESP_OK)&&ok;
+      if(rmt_transmit(channels_[i],encoders_[i],symbols[i],sizeof(symbols[i]),&t)!=ESP_OK)
+        result=DshotFault::RmtTransmit;
     for(unsigned i=0;i<2;++i) {
       if(rmt_tx_wait_all_done(channels_[i],10)!=ESP_OK) {
         // Release queued payload before the stack goes away.
-        rmt_disable(channels_[i]); ok=false;
+        rmt_disable(channels_[i]);
+        if(result==DshotFault::None)result=DshotFault::RmtCompletion;
       }
     }
-    return ok;
+    return result;
   }
   static void taskEntry(void* p){static_cast<DshotPair*>(p)->run();}
   void run() {
@@ -101,9 +150,13 @@ class DshotPair {
         if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
       }
       int cmd=desired_.load();
-      if(cmd&&now-stamp_.load()>DshotCommandTimeoutMs) {desired_=0;failed_=true;cmd=0;}
+      if(cmd&&now-stamp_.load()>DshotCommandTimeoutMs) {
+        desired_=0;zeroProof_=0;cmd=0;
+        DshotFault expected=DshotFault::None;
+        fault_.compare_exchange_strong(expected,DshotFault::CommandTimeout);
+      }
       const uint8_t limits=BLDC_ENABLE_LIMIT_SWITCHES?latchedLimit_.load():0;
-      if(!dshotOutputPermitted(BLDC_ENABLE_MOTION,armed_,failed_,shutdown_,limits))cmd=0;
+      if(!dshotOutputPermitted(BLDC_ENABLE_MOTION,armed_,fault()!=DshotFault::None,shutdown_,limits,trackStop_))cmd=0;
       const bool manual=abs(cmd)>2048;
       if(manual)cmd+=cmd>0?-2048:2048;
       uint16_t a=0,b=0;int applied=0;
@@ -145,7 +198,11 @@ class DshotPair {
           applied=cmd;
         }
       }
-      if(!send(a,b)){failed_=true;desired_=0;actual_=0;break;}
+      if(trackStop_) { a=b=0; applied=0; }
+      const auto result=send(a,b);
+      if(result!=DshotFault::None){fault_=result;desired_=0;actual_=0;break;}
+      lastFrame_=millis();
+      if(!a&&!b&&fault()==DshotFault::CommandTimeout&&zeroProof_<100)++zeroProof_;
       actual_=applied;
       if(!a&&!b&&!armed_)++zeroFrames;
       if(xTaskDelayUntil(&wake,period)==pdFALSE)wake=xTaskGetTickCount();
@@ -157,9 +214,11 @@ class DshotPair {
   inline static DshotPair* active_=nullptr;
   rmt_channel_handle_t channels_[2]{};
   rmt_encoder_handle_t encoders_[2]{};
-  std::atomic<bool> healthy_{false},failed_{false},armed_{false},shutdown_{false};
+  std::atomic<bool> healthy_{false},armed_{false},shutdown_{false},trackStop_{false};
+  std::atomic<DshotFault> fault_{DshotFault::None};
+  std::atomic<unsigned> zeroProof_{0};
   std::atomic<uint8_t> latchedLimit_{0};
   std::atomic<int> desired_{0},actual_{0};
-  std::atomic<uint32_t> stamp_{0};
+  std::atomic<uint32_t> stamp_{0},lastFrame_{0};
 };
 }

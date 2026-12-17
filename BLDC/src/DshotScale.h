@@ -25,8 +25,11 @@ constexpr bool bldcDshotInverseValid() {
 }
 static_assert(bldcDshotInverseValid());
 constexpr uint32_t DshotCommandTimeoutMs=120;
-constexpr bool dshotOutputPermitted(bool enabled,bool armed,bool failed,bool shutdown,uint8_t limits) {
-  return enabled&&armed&&!failed&&!shutdown&&!limits;
+constexpr bool dshotTaskLate(uint32_t now,uint32_t lastFrame) {
+  return int32_t(now-lastFrame)>int32_t(DshotCommandTimeoutMs);
+}
+constexpr bool dshotOutputPermitted(bool enabled,bool armed,bool failed,bool shutdown,uint8_t limits,bool trackStop) {
+  return enabled&&armed&&!failed&&!shutdown&&!limits&&!trackStop;
 }
 constexpr uint32_t ManualJogRampMs=1000;
 constexpr uint16_t ManualJogStartRaw=120, ManualJogHighRaw=250;

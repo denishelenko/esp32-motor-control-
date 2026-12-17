@@ -129,7 +129,7 @@ header .logLink{grid-column:auto;font-size:.83rem}
 .fold-alerts:has(> *:not([hidden]):not(:empty)){padding:0 0 4px}
 .fold-alerts #driveFault{margin:5px 0}
 .fold-alerts #notice:empty,.fold-alerts #interlock:empty,.fold-alerts #parkingStatus:empty{display:none}
-.fold-hidden-readout{display:none!important}
+.positionReadout{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px}.positionReadout strong{font-variant-numeric:tabular-nums}
 .railWrap{padding:26px 0 16px;margin:8px 0 10px}
 
 .railWrap .centre{top:20px;height:26px}
@@ -395,8 +395,15 @@ main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:1
 .railWrap .nodeMarker strong{color:var(--paper);font-size:10px!important;line-height:13px;white-space:nowrap}
 .railWrap .nodeMarker svg{display:block;width:64px!important;height:48px!important;overflow:visible;fill:none;stroke:none;filter:none}
 </style></head><body><main>
-<div class="foldTop"><div class="foldTopActions"><button id="recordPath" type="button" title="Запис підтверджених точок позиціонування">● Запис</button><button id="playPath" type="button" title="Відтворення записаних точок по черзі">▶ Відтворити</button><div class="syncGroup"><button aria-pressed="false" class="chain syncButton" id="link" title="Окремі команди для кожної каретки"><svg aria-hidden="true" viewbox="0 0 24 24"><g class="linkedIcon"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></g><g class="brokenIcon"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><path d="M8 2v3M2 8h3m11 11v3m3-6h3"></path></g></svg><span id="syncLabel">ОКРЕМО</span></button></div></div><section class="carriages"><button class="carriage active" data-carriage="1"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed1">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax1">—</strong></span></span><span class="state online level-4" id="state1"><span class="batteryIcon unknown" id="batteryIcon1" title="Заряд невідомий"><i id="batteryFill1"></i><span id="batteryPct1">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">онлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button><button class="carriage" data-carriage="2"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed2">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax2">—</strong></span></span><span class="state off level-0" id="state2"><span class="batteryIcon unknown" id="batteryIcon2" title="Заряд невідомий"><i id="batteryFill2"></i><span id="batteryPct2">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">офлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button></section></div><details id="manualCalibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце</button><button id="right">Вправо</button></div></details><p id="centreEncoderReadout" class="runMeta" style="margin:2px 0 6px;text-align:left;font-size:.75rem;font-variant-numeric:tabular-nums" hidden><span>Сирі тіки <strong id="centreRawTicks">—</strong></span> · <span>Тіки від мітки <strong id="centreRelativeTicks">—</strong></span> · <span>Від мітки <strong id="centreRelativeM">—</strong> м</span> · <span>Мітка <strong id="centreReferenceM">—</strong> м</span></p><section aria-label="Помилки та стан кареток" class="telemetry fold-alerts"><div hidden="" id="parkingStatus" role="status"></div><p hidden="" id="lowBattery" role="status">Низький заряд. Замініть батарею. Максимальна швидкість — 5 км/год.</p><div id="interlock" role="status"></div><div id="notice" role="status"></div><div class="driveFault" hidden="" id="driveFault" role="alert"></div><div id="endpointWarning" role="status" hidden></div><div id="recoveryActions" hidden><button id="recoveryReset" type="button" hidden>Скинути помилку</button><button id="recoveryCenter" type="button" hidden>Позначити поточне місце</button></div><button hidden="" id="feedbackReset" type="button">Відновити приводи без обнулення центра</button><button hidden="" id="batteryReset" type="button">Скинути блокування після заряджання</button><p class="runMeta" hidden="" id="sharedBlockHint" role="status"><span id="sharedBlockText"></span> · <a href="/logs/shared" rel="noopener" target="_blank">Спільні логи K1 / K2</a></p><button hidden="" id="sharedRecover" type="button">Скинути парний захист</button></section>
-<div aria-hidden="true" class="readout fold-hidden-readout"><strong id="pos">0.00</strong><strong> м</strong> <span>від центру · <b id="which">каретка 1</b></span><br/><span>Вибрана точка <output id="targetMetres">—</output></span></div>
+<div class="foldTop"><div class="foldTopActions"><button id="recordPath" type="button" title="Запис підтверджених точок позиціонування">● Запис</button><button id="playPath" type="button" title="Відтворення записаних точок по черзі">▶ Відтворити</button><div class="syncGroup"><button aria-pressed="false" class="chain syncButton" id="link" title="Окремі команди для кожної каретки"><svg aria-hidden="true" viewbox="0 0 24 24"><g class="linkedIcon"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></g><g class="brokenIcon"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><path d="M8 2v3M2 8h3m11 11v3m3-6h3"></path></g></svg><span id="syncLabel">ОКРЕМО</span></button></div></div><section class="carriages"><button class="carriage active" data-carriage="1"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed1">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax1">—</strong></span></span><span class="state online level-4" id="state1"><span class="batteryIcon unknown" id="batteryIcon1" title="Заряд невідомий"><i id="batteryFill1"></i><span id="batteryPct1">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">онлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button><button class="carriage" data-carriage="2"><span class="speedIndicators"><span class="speedBadge" title="Поточна швидкість, км/год"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0M12 12l5-5"></path><circle cx="12" cy="12" r="1"></circle></svg><strong id="cardSpeed2">—</strong></span><span class="speedBadge maxBadge" title="Максимальна середня швидкість за запуск, км/год"><b>MAX</b><strong id="cardMax2">—</strong></span></span><span class="state off level-0" id="state2"><span class="batteryIcon unknown" id="batteryIcon2" title="Заряд невідомий"><i id="batteryFill2"></i><span id="batteryPct2">—</span></span><i class="signal"><b></b><b></b><b></b><b></b></i><span class="stateLabel">офлайн</span></span><svg aria-label="каретка з тросом знизу" class="cart" viewbox="0 0 210 100"><path class="cable" d="M4 78H206"></path><path class="carriage-stem" d="M79 46H131L124 77Q123 86 113 86H97Q87 86 86 77Z"></path><path class="carriage-bar" d="M30 23H180Q190 23 190 33V47Q190 55 180 55H30Q20 55 20 47V33Q20 23 30 23Z"></path><path class="carriage-panel" d="M54 31H156L151 47H59Z"></path><circle class="wheel-shell" cx="30" cy="39" r="14"></circle><circle class="wheel-face" cx="30" cy="39" r="7"></circle><circle class="wheel-hub" cx="30" cy="39" r="2"></circle><circle class="wheel-shell" cx="180" cy="39" r="14"></circle><circle class="wheel-face" cx="180" cy="39" r="7"></circle><circle class="wheel-hub" cx="180" cy="39" r="2"></circle><circle class="led-halo" cx="105" cy="39" r="12"></circle><circle class="led-core" cx="105" cy="39" r="5"></circle></svg></button></section></div><details id="manualCalibration"><summary>Ручне калібрування</summary><div class="manual"><button id="left">Вліво</button><button class="zero" id="zero">Позначити поточне місце</button><button id="right">Вправо</button></div></details><section aria-label="Помилки та стан кареток" class="telemetry fold-alerts"><div hidden="" id="parkingStatus" role="status"></div><p hidden="" id="lowBattery" role="status">Низький заряд. Замініть батарею. Максимальна швидкість — 5 км/год.</p><div id="interlock" role="status"></div><div id="notice" role="status"></div><div class="driveFault" hidden="" id="driveFault" role="alert"></div><div id="endpointWarning" role="status" hidden></div><div id="recoveryActions" hidden><button id="recoveryReset" type="button" hidden>Скинути помилку</button><button id="recoveryCenter" type="button" hidden>Позначити поточне місце</button></div><button hidden="" id="feedbackReset" type="button">Відновити приводи без обнулення центра</button><button hidden="" id="batteryReset" type="button">Скинути блокування після заряджання</button><p class="runMeta" hidden="" id="sharedBlockHint" role="status"><span id="sharedBlockText"></span> · <a href="/logs/shared" rel="noopener" target="_blank">Спільні логи K1 / K2</a></p><button hidden="" id="sharedRecover" type="button">Скинути парний захист</button></section>
+<div class="readout positionReadout"><span>Енкодер <strong id="centreRawTicks">—</strong> тіків</span>
+ <span>Дистанція <strong id="pos">—</strong></span></div>
+<p class="driveFault" id="trackOverrun" role="alert" hidden></p>
+<p class="runMeta" id="faultResetResult" role="status" hidden></p>
+<section class="calibrationPanel" id="markRecovery" hidden><p><strong>Позначити поточне місце як:</strong></p>
+ <div class="manual"><button type="button" data-recovery-mark="-1">Лівий край</button><button type="button" data-recovery-mark="0">Центр</button><button type="button" data-recovery-mark="1">Правий край</button></div>
+ <p class="runMeta" id="markRecoveryHint"></p></section>
+<p class="runMeta">Вибрана точка <output id="targetMetres">—</output></p>
 <section id="initialTrack" hidden><form id="initialTrackForm"><label for="initialTrackLength">Спочатку вкажіть довжину троса, м</label><div class="initialTrackRow"><input id="initialTrackLength" type="number" inputmode="decimal" min="1" max="100" step="0.1" required/><button id="initialTrackApply" type="submit">Підтвердити</button></div><p id="initialTrackSolo" hidden>Якщо K2 не підключена, підтверджуйте лише коли на тросі фізично знаходиться одна каретка K1.</p></form></section><div id="quickCalibration" hidden><p id="quickCalibrationTitle">Центр не позначено</p><div class="manual"><button id="quickLeft" type="button">Вліво</button><button id="quickZero" type="button">Позначити поточне місце</button><button id="quickRight" type="button">Вправо</button></div></div><div id="unknownRailMarkers" hidden><span>Позиція ще невідома:</span><span id="unknownMarker1" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K1 ?</span><span id="unknownMarker2" class="unknownMarker" hidden><svg aria-hidden="true" viewBox="0 0 60 90" preserveAspectRatio="none"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg> K2 ?</span></div><div class="railWrap"><div class="rail" id="rail"></div><span class="nodeMarker" hidden="" id="node1"><strong>K1</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><span class="nodeMarker" hidden="" id="node2"><strong>K2</strong><svg aria-hidden="true" viewBox="0 0 60 78" preserveAspectRatio="xMidYMin meet"><rect class="markerBody" x="1" y="3" width="58" height="39" rx="6"/><rect class="markerPanel" x="17" y="10" width="26" height="22" rx="3"/><circle class="markerWheel" cx="12" cy="22" r="9"/><circle class="markerWheel" cx="48" cy="22" r="9"/><circle class="markerHub" cx="12" cy="22" r="3"/><circle class="markerHub" cx="48" cy="22" r="3"/><path class="markerStem" d="M24 42H36L33 59H27Z"/><path class="markerPointer" d="M30 59V78"/></svg></span><div class="centre"></div><i aria-label="вибрана точка" class="targetDot" id="targetDot" style="left:50%"></i><input aria-label="Координата центра каретки" class="target" id="target" step="any" type="range" value="0"/><div class="ticks"></div></div><div class="automation fold-automation"><div id="speedControls">
 <p class="sectionTitle" id="speedLabel">км/год</p>
 <div aria-labelledby="speedLabel" class="speed" id="speedPresets" role="group"><button data-speed="5" type="button">5</button><button data-speed="7.5" type="button">7,5</button><button data-speed="10" type="button">10</button><button data-speed="15" type="button">15</button><button data-speed="20" type="button">20</button></div>
@@ -422,7 +429,7 @@ main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:1
 <section class="calibrationPanel"><button aria-pressed="false" id="lightMute" type="button">Вимкнути LED</button><p hidden="" id="lightStatus" role="status"></p></section>
 <section class="calibrationPanel" id="encoderDirectionPanel" hidden><label class="sharedModeToggle"><input id="encoderReverse" type="checkbox"/>Інвертувати напрямок енкодера</label><p>Змінюйте лише після зупинки. Після зміни повторно позначте поточне місце. Налаштування зберігається після перезапуску.</p></section>
 <section class="calibrationPanel" id="dshotPanel" hidden><p><strong>BLDC · Обмеження тяги DShot</strong></p><form id="dshotSettings" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><label style="flex:1;display:grid;gap:4px">Максимальна тяга, %<input id="dshotPercent" type="number" inputmode="numeric" min="0" max="100" step="1" required value="80" style="width:100%;padding:8px;background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px"/></label><button id="applyDshot" type="submit">Застосувати</button></form><p id="dshotPreview" class="muted"></p><p id="dshotStatus" role="status"></p><p class="muted">0% = STOP · 1% = DShot 80 · 100% = DShot 1000. Одна команда обом ESC. Змінюйте межу після зупинки. Діє до перезавантаження.</p></section></details>
-<section aria-label="Стан каретки" class="telemetry"><details id="telemetryDetails"><summary>Телеметрія</summary><div class="telemetryPanel"><div hidden="" id="sharedTelemetry"><article id="sharedTelemetry1"></article><article id="sharedTelemetry2"></article></div><section class="telemetryBlock" id="battery"><h3>Живлення каретки</h3><div class="powerGrid"><div class="metric"><small>Напруга, В</small><strong id="liveV">—</strong></div><div class="metric"><small>Струм, А</small><strong id="liveA">—</strong></div><div class="metric"><small>Потужність, Вт</small><strong id="liveW">—</strong></div><div class="metric"><small>Заряд, ≈ %</small><strong id="liveCharge">—</strong></div></div></section><section class="telemetryBlock" id="liveMotors"><h3>Приводи · зараз</h3><div class="targetRow"><span>Задана межа швидкості</span><strong id="liveRequested">—</strong></div><div class="targetRow"><span>Швидкість за профілем</span><strong id="liveTarget">—</strong></div><div class="targetRow"><span>Швидкість центрального енкодера</span><strong id="liveActual">—</strong></div><div class="targetRow"><span>Команда обом ESC</span><strong id="liveDshot">—</strong></div></section><div hidden="" id="ganTelemetry"></div><div hidden="" id="odometry"></div><section class="telemetryBlock" hidden="" id="runSummary"><h3 id="runTitle">Останній запуск</h3><div class="powerGrid"><div class="metric"><small>Пік швидкості каретки, км/год</small><strong id="runMean">—</strong></div><div class="metric"><small>Ціль у момент піку</small><strong id="runGoal">—</strong></div><div class="metric"><small>Пік струму, А</small><strong id="runCurrent">—</strong></div><div class="metric"><small>Тривалість, с</small><strong id="runTime">—</strong></div></div><p class="runMeta" id="runMeta"></p><h3>Обидва колеса в момент спільного максимуму</h3></section><a class="networkLink" href="/logs#networkLog" rel="noopener" target="_blank">Журнал зв’язку (Wi-Fi / WebSocket)</a></div></details></section></main><dialog id="referenceDialog"><p>Позначити поточне місце як</p><div class="manual"><button type="button" data-mark="-1">Лівий край</button><button type="button" data-mark="0">Центр</button><button type="button" data-mark="1">Правий край</button></div><button id="cancelMark" type="button">Скасувати</button></dialog><div hidden="" id="replaceBattery" role="alert"><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i aria-hidden="true" class="connectionPulse"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button disabled="" id="staleStop" style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800" type="button">СТОП</button><a href="/network" rel="noopener" target="_blank">Діагностика мережі</a></div><script>
+<section aria-label="Стан каретки" class="telemetry"><details id="telemetryDetails"><summary>Телеметрія</summary><div class="telemetryPanel"><div hidden="" id="sharedTelemetry"><article id="sharedTelemetry1"></article><article id="sharedTelemetry2"></article></div><section class="telemetryBlock" id="battery"><h3>Живлення каретки</h3><div class="powerGrid"><div class="metric"><small>Напруга, В</small><strong id="liveV">—</strong></div><div class="metric"><small>Струм, А</small><strong id="liveA">—</strong></div><div class="metric"><small>Потужність, Вт</small><strong id="liveW">—</strong></div><div class="metric"><small>Заряд, ≈ %</small><strong id="liveCharge">—</strong></div></div></section><section class="telemetryBlock" id="liveMotors"><h3>Приводи · зараз</h3><div class="targetRow"><span>Задана межа швидкості</span><strong id="liveRequested">—</strong></div><div class="targetRow"><span>Швидкість за профілем</span><strong id="liveTarget">—</strong></div><div class="targetRow"><span>Швидкість центрального енкодера</span><strong id="liveActual">—</strong></div><div class="targetRow"><span>Команда обом ESC</span><strong id="liveDshot">—</strong></div></section><div hidden="" id="ganTelemetry"></div><section class="telemetryBlock" hidden="" id="runSummary"><h3 id="runTitle">Останній запуск</h3><div class="powerGrid"><div class="metric"><small>Пік швидкості каретки, км/год</small><strong id="runMean">—</strong></div><div class="metric"><small>Ціль у момент піку</small><strong id="runGoal">—</strong></div><div class="metric"><small>Пік струму, А</small><strong id="runCurrent">—</strong></div><div class="metric"><small>Тривалість, с</small><strong id="runTime">—</strong></div></div><p class="runMeta" id="runMeta"></p></section><a class="networkLink" href="/logs#networkLog" rel="noopener" target="_blank">Журнал зв’язку (Wi-Fi / WebSocket)</a></div></details></section></main><dialog id="referenceDialog"><p>Позначити поточне місце як</p><div class="manual"><button type="button" data-mark="-1">Лівий край</button><button type="button" data-mark="0">Центр</button><button type="button" data-mark="1">Правий край</button></div><button id="cancelMark" type="button">Скасувати</button></dialog><div hidden="" id="replaceBattery" role="alert"><strong>Замініть батарею</strong></div><div id="noConnection" role="status"><i aria-hidden="true" class="connectionPulse"></i><strong>Немає зв’язку · дані застарілі</strong><div id="connectionReason">Підключення…</div><button disabled="" id="staleStop" style="min-height:44px;background:#a23f36;color:white;border:0;border-radius:8px;padding:8px 18px;font-weight:800" type="button">СТОП</button><a href="/network" rel="noopener" target="_blank">Діагностика мережі</a></div><script>
 (()=>{
 const single=true,legacyShared=false,mixedGan=false;
 let splitCable=false,mirrorCable=false;
@@ -548,6 +555,8 @@ function commitServoAngles(){send({type:"servo_angles",...readServoAngles()})}
 const lightNames=["","Червоний LED","Зелений LED","Строб 12 В"];
 const pct=v=>Math.max(0,Math.min(100,(v+rail)/(2*rail)*100))+"%";
 const targetPct=v=>pct(v);
+const absolutePosition=c=>c.online&&c.centered&&c.calibrated&&(!c.recenterRequired||c.trackOverrun)&&Number.isFinite(c.position)?c.position:null;
+const positionPct=v=>(v+rail)/(2*rail)*100+"%";
 function drawRail(){
  // Alignment alone does not select the paired passage.
  const full=shared&&!legacyShared&&!pairAligning&&pairSelected;
@@ -650,13 +659,20 @@ function dshotDraw(c){
  $("dshotStatus").textContent="Активна межа: "+(c.maxPwm??"—")+"% / DShot "+(c.dshotLimit??"—")+" · Поточна тяга: DShot "+(c.dshotOutput??"—");
 }
 function redraw(){
- const c=active(),p=Number(c.position)||0,centreTarget=Number(c.target)||0;
+ const c=active(),position=absolutePosition(c),centreTarget=Number(c.target)||0;
+ const positionKnown=position!==null;
  all('[data-legacy-brake]').forEach(x=>x.closest('label').hidden=single&&!!c.centralEncoder);
- const encoderReadout=$("centreEncoderReadout");
- encoderReadout.hidden=!c.centralEncoder;
- const signed=(v,digits)=>connected&&c.online&&Number.isFinite(v)?(v>0?"+":"")+v.toFixed(digits):"—";
- for(const [id,digits] of [["centreRawTicks",0],["centreRelativeTicks",0],["centreRelativeM",3],["centreReferenceM",3]])
-  $(id).textContent=signed(c[id],digits);
+ $("centreRawTicks").textContent=connected&&c.online&&typeof c.centreRawTicks==="string"&&/^-?\d+$/.test(c.centreRawTicks)?c.centreRawTicks:"—";
+ const distance=positionKnown?(c.trackOverrun?String(position)+" м":formatTarget(position)):"—";
+ $("pos").textContent=distance;
+ const low=c.trackMinM,high=c.trackMaxM;
+ const excess=positionKnown&&Number.isFinite(low)&&Number.isFinite(high)?Math.max(0,low-position,position-high):0;
+ $("trackOverrun").hidden=!c.trackOverrun;
+ $("trackOverrun").textContent="TrackOverrun · приводи заблоковано"+(positionKnown?
+    ". Дистанція "+distance+(excess>0?". Межа "+String(position<low?low:high)+" м"+
+        ". Перевищення "+String(Number(excess.toPrecision(6)))+" м":""):"");
+ $("faultResetResult").hidden=!c.faultResetResult;
+ $("faultResetResult").textContent=c.faultResetResult||"";
  const limitReadout=$("bldcLimits");
  limitReadout.hidden=!c.centralEncoder;
  limitReadout.textContent=c.centralEncoder?(c.limitsEnabled===false?"Кінцевики вимкнені":c.limitMask===3?"Обидва кінцевики розімкнено":c.limitMask===1?"Лівий кінцевик / обрив":c.limitMask===2?"Правий кінцевик / обрив":"Кінцевики: NC замкнені")+(c.motionLocked?" · програмне блокування руху":""):"";
@@ -741,10 +757,12 @@ function redraw(){
  drawRail();
  if(!shared){
   const edge=gan?ganLimit:limit;
-  $("target").min=-edge;
-  $("target").max=edge;
-  $("target").style.left=pct(-edge);
-  $("target").style.width="calc("+pct(edge)+" - "+pct(-edge)+")";
+  const lo=Number.isFinite(c.targetMinM)?c.targetMinM:-edge;
+  const hi=Number.isFinite(c.targetMaxM)?c.targetMaxM:edge;
+  $("target").min=lo;
+  $("target").max=hi;
+  $("target").style.left=pct(lo);
+  $("target").style.width="calc("+pct(hi)+" - "+pct(lo)+")";
  }
  if(mixedGan){
   $("zero").disabled=gan&&(!c.online||!c.calibrated||c.moving);
@@ -754,20 +772,12 @@ function redraw(){
   $("zero").disabled=!c.online||!c.canZero||c.moving;
   $("left").disabled=$("right").disabled=!c.online||!c.ready||!c.calibrated||c.servoEnabled;
  }
- const positionKnown=c.online&&c.centered&&c.calibrated&&!c.recenterRequired;
  const unknownReference=!positionKnown||(shared&&!legacyShared&&state.some(x=>!x.centered));
  $("manualJogHint").hidden=true;
  $("manualJogHint").textContent=unknownReference?
    "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Центр ще невідомий: контролюйте трос і відстань візуально.":
    "Утримуйте Вліво / Вправо · до "+calJogKmh.toFixed(2)+" км/год. Зелені зони обмежують автоматичний рух, не калібрування. Контролюйте трос візуально.";
- $("odometry").hidden=!positionKnown||!Number.isFinite(c.fromReference);
- if(!$("odometry").hidden){
-  const reference=legacyShared?"Від зовнішньої мітки":"Від точки відліку";
-  const edge=selected===1?c.leftWheelM+rail:rail-c.rightWheelM;
-  if(gan) $("odometry").textContent="Оцінка за часом від центра "+c.fromReference.toFixed(2)+" м · межа ±"+ganLimit.toFixed(2)+" м";
-  else $("odometry").textContent=reference+" "+c.fromReference.toFixed(3)+" м · ліве колесо "+c.leftWheelM.toFixed(3)+" м · праве "+c.rightWheelM.toFixed(3)+" м"+
-    (shared?" · від краю до зовнішнього колеса "+edge.toFixed(3)+" м":"");
- }
+
  const parkSeconds=Math.ceil(parkWaitMs/1000);
  const parkTime=Math.floor(parkSeconds/60)+":"+String(parkSeconds%60).padStart(2,"0");
  const parkingText=parking?"Повернення кареток до зовнішніх міток":parkWaitMs?
@@ -789,7 +799,6 @@ function redraw(){
  $("pairProgram").title=sharedPairAvailable?`Тестовий парний сценарій · до ${pairTestMaxKmh.toFixed(1)} км/год`:explainBlock(sharedPairBlock);
  $("pairProgram").classList.toggle("active",pairSelected);
  $("pairProgram").setAttribute("aria-pressed",String(pairSelected));
- document.querySelector(".readout").hidden=shared;
  document.querySelector(".railWrap").classList.toggle("sharedRail",shared||sharedAvailable);
  $("sharedSetup").hidden=!legacyShared;
  $("sharedTelemetry").hidden=!shared;
@@ -798,9 +807,9 @@ function redraw(){
  // Draw real coordinates in both solo and paired operation.
  state.forEach((x,i)=>{
    const marker=$("node"+(i+1));if(!marker)return;
-   const known=!!(x.online&&x.centered&&x.calibrated&&!x.recenterRequired);
-   marker.hidden=!known;
-   marker.style.left=known?pct(x.position):"0%";
+   const measured=absolutePosition(x);
+   marker.hidden=measured===null;
+   marker.style.left=measured===null?"0%":positionPct(measured);
    marker.style.removeProperty("width");
    marker.classList.toggle("selected",i===selected-1);
  });
@@ -831,7 +840,8 @@ function redraw(){
   if(!item.online)return [];
   const prefix=single?"":"Каретка "+(i+1)+" · ";
   const alerts=[];
-  if(item.targetNotReached)alerts.push(prefix+"Не досягнуто точки. Час відсічення, координата і швидкість є у звіті останнього запуску.");
+  if(item.dshotFault)alerts.push(prefix+item.dshotFault);
+  else if(item.targetNotReached)alerts.push(prefix+"Не досягнуто точки. Час відсічення, координата і швидкість є у звіті останнього запуску.");
   else if(item.fault)alerts.push(prefix+item.fault+
     (item.referenceFault?". Дочекайтеся зупинки й перевірте мітку фізичного положення.":""));
   if(item.recenterRequired)alerts.push(prefix+"Координата недостовірна. Підготуйте ручне калібрування, підведіть каретку до фізичного центра й позначте його.");
@@ -869,7 +879,6 @@ function redraw(){
  $("left").title=shared&&!legacyShared?explainBlock(sharedLeftBlock[selected-1]):"Вліво";
  $("right").title=shared&&!legacyShared?explainBlock(sharedRightBlock[selected-1]):"Вправо";
  $("targetDot").hidden=!positionKnown;
- $("pos").textContent=positionKnown?p.toFixed(3):"—";$("which").textContent=mixedGan?(gan?"GAN · оцінка":"BLDC"):"каретка "+selected;
  if(!drag){
   $("target").value=t;
   $("targetDot").style.left=targetPct(t);
@@ -893,8 +902,19 @@ function redraw(){
  const resetAllowed=!!c.recoveryResetAllowed&&!c.batteryCritical&&!mixedGan&&!legacyShared;
  const centerAllowed=!!c.fault&&!!c.recoveryCenterAllowed&&!c.locked&&!c.overCurrent&&!c.batteryCritical&&!mixedGan&&!legacyShared;
  $("recoveryActions").hidden=!resetAllowed&&!centerAllowed;
- $("recoveryReset").hidden=!resetAllowed;$("recoveryCenter").hidden=!centerAllowed;
- $("recoveryReset").disabled=!recoverySafe||!c.recoveryReady;
+ const localReset=!!c.localFaultReset;
+ $("recoveryReset").hidden=!localReset&&!resetAllowed;
+ $("recoveryCenter").hidden=!centerAllowed||localReset;
+ $("recoveryReset").disabled=localReset?!connected||!c.online:!recoverySafe||!c.recoveryReady;
+ $("markRecovery").hidden=gan||(!c.trackOverrun&&positionKnown&&!c.recenterRequired);
+ const markAllowed=connected&&c.online&&c.canZero&&!$("zero").disabled;
+ $("markRecoveryHint").textContent=markAllowed?"Фізично перевірте положення каретки, перш ніж вибрати мітку.":
+   c.dshotFault?c.dshotFault:c.limitMask?"Спочатку перевірте кінцевики та скиньте їх блокування.":
+   "Для калібрування потрібні нерухома каретка, вимкнене серво, справне живлення та зв’язок.";
+ all("[data-recovery-mark]").forEach(b=>{
+   const mark=Number(b.dataset.recoveryMark);
+   b.disabled=!markAllowed||(shared&&!splitCable&&mark!==0&&mark!==(selected===1?-1:1));
+ });
  $("recoveryCenter").disabled=!recoverySafe||$("zero").disabled;
  if(!mixedGan&&!legacyShared){$("feedbackReset").hidden=true;$("batteryReset").hidden=true;}
  const unknown=state.filter(item=>item.online&&!item.centered);
@@ -1218,7 +1238,7 @@ $("encoderReverse").onchange=event=>{
  if(confirm("Змінити напрямок енкодера? Потрібно повторно позначити позицію."))send({type:"bldc_encoder_reverse",reverse});
 };
 $("lightMute").onclick=()=>{if(!$("lightMute").disabled)(active().localLedControl?sendRaw:send)({type:"light_mute",muted:!active().ledMuted})};
-$("recoveryReset").onclick=()=>{if(!$("recoveryReset").disabled)send({type:"recovery_reset"})};
+$("recoveryReset").onclick=()=>{if(!$("recoveryReset").disabled)send({type:active().localFaultReset?"fault_reset":"recovery_reset"})};
 $("recoveryCenter").onclick=()=>{if(!$("recoveryCenter").disabled)$("zero").onclick()};
 $("quickZero").onclick=()=>{if(!$("quickZero").disabled)$("zero").onclick()};
 $("feedbackReset").onclick=()=>{
@@ -1237,18 +1257,26 @@ $("sharedRecover").onclick=()=>send({type:"shared_recover"});
 $("zero").onclick=()=>{
  if($("zero").disabled)return;
  if(!connected||!ws||ws.readyState!==1){$("notice").textContent="Немає зв’язку. Мітку не змінено.";return;}
- if(legacyShared){send({type:"zero"});return;}
+ if(legacyShared){confirmMark(selected,0);return;}
  const dialog=$("referenceDialog");
  all("[data-mark]").forEach(b=>{const mark=Number(b.dataset.mark);b.disabled=shared&&!splitCable&&mark!==0&&mark!==(selected===1?-1:1);b.textContent=mark===0?"Спільний центр":mark<0?(splitCable?"Ліва межа зони":"Лівий край"):(splitCable?"Права межа зони":"Правий край");});
  dialog.dataset.carriage=String(selected);dialog.showModal();
 };
 $("cancelMark").onclick=()=>$("referenceDialog").close();
+function confirmMark(node,mark) {
+ if($("zero").disabled||node!==selected||!connected||!active().canZero)return;
+ const name=mark<0?"лівий край":mark>0?"правий край":"центр";
+ if(!confirm("Підтверджуєте, що каретка фізично стоїть на вибраній мітці («"+name+"»)?"))return;
+ $("notice").textContent="Очікуємо підтвердження мітки K"+node+"…";
+ send({type:"zero",carriage:node,mark,verified:true});
+}
 all("[data-mark]").forEach(b=>b.onclick=()=>{
  const dialog=$("referenceDialog"),node=Number(dialog.dataset.carriage);
  dialog.close();
- if($("zero").disabled||node!==selected||!connected)return;
- $("notice").textContent="Очікуємо підтвердження мітки K"+node+"…";
- send({type:"zero",carriage:node,mark:Number(b.dataset.mark)});
+ confirmMark(node,Number(b.dataset.mark));
+});
+all("[data-recovery-mark]").forEach(b=>b.onclick=()=>{
+ if(!b.disabled)confirmMark(selected,Number(b.dataset.recoveryMark));
 });
 all("[data-program]").forEach(b=>b.onclick=()=>{pairSelected=false;const angles=readServoAngles();if(angles)send({type:"program",id:+b.dataset.program,...angles})});
 function applyServoRange(close,open){
@@ -1341,11 +1369,14 @@ $("playPath").onclick=()=>{if(pathPlaying){globalStop();pathUi();return}if(!path
 window.addEventListener("blur",()=>{if(pathPlaying)globalStop()});document.addEventListener("visibilitychange",()=>{if(document.hidden&&pathPlaying)globalStop()});
 setConnected(false);pathUi();
 const simDefaults={ledMode:"green",ledMuted:false,ledSuppressed:false,online:true,rssi:-55,position:0,target:0,speed:5,maxPwm:100,program:1,ready:true,centered:true,calibrated:true,canZero:true,powered:true,moving:true,servoEnabled:false,servoClosed:0,servoAngle:90,servoPosition:0,servoTravel90Ms:350,servoOpenMs:1200,servoClosedMs:2000,startKmh:2,finishKmh:2,decelM:1.5,holdM:.1,accelM:2,finalM:.10,startTime:.3,accelRate:10,decelRate:4,balancePct:50,stopM:.015,accelShare:30,brakeShare:20,brakeEstimate:.8,reactionMs:160,boundaryFactor:.8,approachGain:.9,hasIna226:true,currentLimitA:8.192,currentConfirmMs:500,servoAutoStrobe:false,servoAutoCycle:false,maxSpeed:1.9,lightTest:0,powerReason:"none",outputPwm:20,volts:11.86,amps:2.1,watts:24.9,charge:81,enc1:0,enc2:0,wheelSpeed1:1.2,wheelSpeed2:1.2,wheelPwm1:20,wheelPwm2:20,targetKmh:5,mode:"програма"};
-const demoK1={...simDefaults,localLedControl:true,ledRedOutput:true,ledGreenOutput:false,ledStrobeOutput:false,centralEncoder:true,limitsEnabled:false,limitMask:0,motionLocked:false,speedCalibrationRequired:false,speedLimitKmh:5,dshotHardPercent:100,dshotLimit:814,dshotOutput:0,online:true,ready:true,powered:true,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:80,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreRawTicks:0,centreRelativeTicks:0,centreRelativeM:0,centreReferenceM:0,requestedKmh:5,actualKmh:0,encoderReverseAvailable:true,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
+const demoK1={...simDefaults,localLedControl:true,ledRedOutput:true,ledGreenOutput:false,ledStrobeOutput:false,centralEncoder:true,limitsEnabled:false,limitMask:0,motionLocked:false,speedCalibrationRequired:false,speedLimitKmh:5,dshotHardPercent:100,dshotLimit:814,dshotOutput:0,online:true,ready:true,powered:true,centered:true,canZero:true,moving:false,mode:"стоп",position:0,target:0,volts:24.3,amps:0,watts:0,charge:88,maxPwm:80,holdM:0,accelM:1,outputPwm:0,enc1:0,enc2:0,centreRawTicks:"0",trackMinM:-9.3584195,trackMaxM:9.3584195,localFaultReset:true,requestedKmh:5,actualKmh:0,encoderReverseAvailable:true,countsPerSec1:0,countsPerSec2:0,wheelSpeed1:0,wheelSpeed2:0,wheelPwm1:0,wheelPwm2:0,targetKmh:0,ledMode:"red",ledEffectiveMode:"red",leftWheelM:-.1415805,rightWheelM:.1415805};
 const demoK2={...demoK1,localLedControl:false,centralEncoder:false,online:false,ready:false,centered:false,canZero:false};
 const demoState={type:"state",boot:1,uptimeMs:123000,carriages:[demoK1],linked:false,nodeOnline:false,trackConfirmed:true,soloReady:true,trackLengths:[19,19],railM:9.5,limitM:9.3584195,wheelbaseM:.283161,sharedAvailable:false,sharedMode:false,wheelTestReady:false,ui:{selected:1,drafts:[{},{}],metricPresets:[5,5]},autonomous:false};
 ws={readyState:1,send(value){
  try{const m=JSON.parse(value);if(m.type==="bldc_dshot_limit"&&m.carriage===1&&Number.isInteger(m.percent)&&m.percent>=0&&m.percent<=100){demoK1.maxPwm=m.percent;demoK1.dshotLimit=dshotValue(m.percent);}
+ if(m.carriage===1&&m.type==="zero"&&m.verified&&[-1,0,1].includes(m.mark)){
+   demoK1.centreRawTicks="0";demoK1.position=demoK1.target=m.mark*demoK1.trackMaxM;demoK1.centered=true;
+ }
  if(m.carriage===1&&m.type==="target"&&Number.isFinite(m.position))demoK1.target=m.position;
  if(m.carriage===1&&m.type==="target"&&Number.isFinite(m.position))demoK1.target=m.position;
  if(m.carriage===1&&m.type==="light_mode"&&["red","green","strobe"].includes(m.mode)){demoK1.ledMode=demoK1.ledEffectiveMode=m.mode;demoK1.ledMuted=false;demoK1.servoAutoStrobe=false;}

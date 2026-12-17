@@ -62,13 +62,10 @@ class Carriage {
           unsigned(s.ready),unsigned(s.centered),unsigned(s.calibrated),unsigned(s.servo),unsigned(quiet));
     }
     if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
-      const float cpm[2]={motors.traceCountsPerM(0),motors.traceCountsPerM(1)};
-      const float cpt[2]={motors.traceTicksPerTurn(0),motors.traceTicksPerTurn(1)};
-      const float ref[2]={motors.traceReferenceCps(0),motors.traceReferenceCps(1)};
       traceStopSequence_=motors.stopSequence;
       Command traceCommand=cmd;
       if(cmd.op==Op::Program && cmd.duration) {traceCommand.duration=0;traceCommand.metres=0.f;}
-      trace_->begin(now,traceCommand,tracePoint(now),motors.trackLength(),cpm,cpt,ref);
+      trace_->begin(now,traceCommand,tracePoint(now),motors.trackLength());
     }
     traceService(now);
     return ok;
@@ -83,7 +80,6 @@ class Carriage {
       if (battery.batteryCritical() && cmd.op != Op::Abort && cmd.op != Op::Stop &&
           cmd.op != Op::MotorStop) return false;
     }
-    if (motors.softStopActive() && cmd.op != Op::Abort && cmd.op != Op::Stop && cmd.op != Op::MotorStop) return false;
     if (motors.mode == Mode::WheelTest && cmd.op != Op::Abort && cmd.op != Op::Stop &&
         cmd.op != Op::MotorStop) return false;
     auto direction = static_cast<Direction>(cmd.direction);
@@ -132,11 +128,7 @@ class Carriage {
     if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
       motors.releaseJog();
       const bool wheelTest = motors.mode == Mode::WheelTest;
-#ifndef BLDC_MIXED_GAN
-      if (cmd.op == Op::Stop && !cmd.value && powerAllowed(now)) motors.requestSoftStop(now);
-      else
-#endif
-        motors.stop(now, "operator stop: DShot 0");
+      motors.stop(now,"operator stop: DShot 0");
       pairLight_=false;
       if (cmd.op == Op::Stop && !wheelTest) {
         if (powerAllowed(now)) servo.close(now);
@@ -325,9 +317,10 @@ class Carriage {
     s.wheelPosition[0] = motors.wheelPosition(false);
     s.wheelPosition[1] = motors.wheelPosition(true);
     for (unsigned i = 0; i < 2; ++i) {
-      s.count[i] = motors.countFromReference(i); s.pwm[i] = motors.applied[i];
-      s.countsPerSecond[i] = motors.countsPerSecond[i];
-      s.wheelMps[i] = motors.wheelMps(i);
+      // Fixed-width radio status retains its legacy slots.
+      s.count[i]=int32_t(std::clamp(motors.rawTicks(),int64_t(INT32_MIN),int64_t(INT32_MAX)));s.pwm[i]=motors.applied[i];
+      s.countsPerSecond[i]=motors.countsPerSecond();
+      s.wheelMps[i]=motors.centreMps();
     }
     s.maxMps = motors.selectedSpeedCapMps(); // Protocol field: configured cap, not motor capability.
     s.targetCentiKmh = motors.targetCentiKmh;
@@ -378,11 +371,11 @@ class Carriage {
     s.servo = servo.enabled; s.servoTarget = servo.angle; s.servoSelected = servo.selected;
     s.servoClosed = servo.closedAngle;
     s.servoOpenTicks = servo.openDwellMs / 100; s.servoClosedTicks = servo.closedDwellMs / 100;
-    s.ready = powerReady(now) && motors.ready() && !motors.softStopActive();
+    s.ready = powerReady(now) && motors.ready();
     s.canZero = referenceResetReady(now);
     s.powered = powerAllowed(now) && !motors.faulted();
-    s.fault = motors.fault;
-    s.faultMotor = motors.faultMotor;
+    s.fault=motors.reportedFault();
+    s.faultMotor=s.fault==MotorFault::TrackOverrun?0:motors.faultMotor;
     s.surveyed = motors.surveyed(); s.atOuterMark = motors.atOuterMark(); s.parked = motors.parked(now);
     s.centered = motors.centered; s.calibrated = motors.calibrated();
     return s;
@@ -393,9 +386,20 @@ class Carriage {
   uint16_t dshotOutput() const {return motors.dshotOutput();}
   bool encoderReverse() const {return motors.encoderReverse();}
   bool centreEncoderValid() const {return motors.encodersReady;}
-  int64_t centreRawTicks() const {return motors.count[0];}
-  float centreReferenceM() const {return motors.referencePosition();}
-  float centreRelativeM() const {return motors.centreDistanceFromReference();}
+  int64_t centreRawTicks() const {return motors.rawTicks();}
+  float commandLowM() const {return motors.commandLowM();}
+  float commandHighM() const {return motors.commandHighM();}
+  DshotFault dshotFault() const {return motors.dshotFault();}
+  const char* lastFaultReset() const {return lastFaultReset_;}
+  const char* lastResetDshotCause() const {return dshotFaultText(lastResetDshot_);}
+  uint32_t lastFaultResetAt() const {return lastFaultResetAt_;}
+  const char* faultReset(uint32_t now,bool linkOk) {
+    lastResetDshot_=motors.dshotFault();
+    lastFaultResetAt_=now;
+    lastFaultReset_=tryFaultReset(now,linkOk);
+    log("RESET","%s | %s",lastFaultReset_,lastResetDshotCause());
+    return lastFaultReset_;
+  }
   const char* lastReject() const {return lastReject_;}
   uint32_t lastRejectAt() const {return lastRejectAt_;}
   bool setEncoderReverse(bool reverse,uint32_t now){
@@ -440,9 +444,28 @@ class Carriage {
       if(quiet || elapsed>=LastRunTrace::SettleTimeoutMs)trace_->finish(tracePoint(now),quiet);
     }
   }
+  const char* tryFaultReset(uint32_t now,bool linkOk) {
+    if(!linkOk)return "Скидання відхилено: відновіть зв’язок і дочекайтеся підтвердження.";
+    if(servo.enabled||servo.moving(now)||motors.pairCorridor()||motors.mode!=Mode::Idle)
+      return "Скидання відхилено: зупиніть каретку й сервопривід.";
+    if constexpr(UseIna226) {
+      if(battery.batteryCritical())return "Критична напруга. Скидання недоступне до відновлення живлення.";
+      if(battery.locked||battery.overCurrent) {
+        if(!motors.encodersReady)return "Matek: неможливо підтвердити зупинку, енкодер недоступний.";
+        if(!motors.pairQuiet(now))return "Matek: дочекайтеся зупинки каретки.";
+        if(!battery.reset(now))return "Matek: захист активний. Перевірте напругу, струм і свіжість вимірів.";
+        return motors.faulted()||motors.limitMask()?
+            "Захист Matek скинуто. Усуньте окрему помилку приводу або кінцевика.":
+            "Захист Matek скинуто. Для руху потрібна нова команда.";
+      }
+    }
+    const auto dshot=motors.dshotFault();
+    if(dshot!=DshotFault::None&&dshot!=DshotFault::CommandTimeout)return dshotFaultText(dshot);
+    if(!powerReady(now))return "Живлення ще не готове. Перевірте напругу, струм і дані Matek.";
+    return motors.resetMotorFault(now);
+  }
   bool referenceResetReady(uint32_t now) const {
-    if constexpr (UseIna226) if (battery.batteryCritical()) return false;
-    return motors.canZero(now) && !motors.softStopActive() &&
+    return powerReady(now)&&motors.canZero(now)&&
         !motors.pairCorridor() && !servo.enabled && !servo.moving(now);
   }
   bool powerAllowed(uint32_t now) const {
@@ -463,6 +486,9 @@ class Carriage {
   }
   LastRunTrace *trace_=nullptr;
   uint32_t traceStopSequence_=0;
+  const char* lastFaultReset_=nullptr;
+  uint32_t lastFaultResetAt_=0;
+  DshotFault lastResetDshot_=DshotFault::None;
   const char* lastReject_=nullptr;
   uint32_t lastRejectAt_=0;
   bool traceLinkOk_=false, traceServoBeforeStop_=false, inaGrace_=false;

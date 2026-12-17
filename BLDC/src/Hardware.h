@@ -2,7 +2,6 @@
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include "Settings.h"
-#include "MotorOutput.h"
 #include "MotorFeedback.h"
 #include "EventLog.h"
 
@@ -16,7 +15,7 @@ inline const char *motorFaultMessage(MotorFault fault) {
     case MotorFault::NoFeedback: return "Команда DShot активна, немає приросту центрального енкодера. Можливі перевантаження на підйомі, заклинювання, несправність привода або енкодера. Рух зупинено";
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
     case MotorFault::WheelMismatch: return "Застарілий код помилки двоканального приводу";
-    case MotorFault::TrackOverrun: return "Вихід за межі робочої зони троса";
+    case MotorFault::TrackOverrun: return "TrackOverrun · аварійний STOP: вихід за межі троса";
     case MotorFault::TargetNotReached: return "Не досягнуто кінцевої точки. Перевірте навантаження, ESC і центральний енкодер; деталі в журналі ENDPOINT";
     default: return "";
   }
@@ -61,6 +60,11 @@ class Encoder {
     portENTER_CRITICAL(&mux_);
     const int8_t next = reverse ? -1 : 1;
     if (sign_ != next) { sign_ = next; count_ = 0; }
+    portEXIT_CRITICAL(&mux_);
+  }
+  void zero() {
+    portENTER_CRITICAL(&mux_);
+    count_=0;
     portEXIT_CRITICAL(&mux_);
   }
   bool read(int64_t &result) const {
