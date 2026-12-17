@@ -148,9 +148,15 @@ constexpr bool syntheticSpeedLoop() {
 static_assert(syntheticSpeedLoop());
 
 constexpr float ceilingKmh(float metres) { return distanceSpeedCeilingMps(metres)*3.6f; }
-static_assert(ceilingKmh(2.f)<=5.f);
-static_assert(ceilingKmh(3.f)<=5.f);
-static_assert(ceilingKmh(5.f)<=10.f&&ceilingKmh(5.f)>9.99f);
-static_assert(ceilingKmh(6.f)>12.49f&&ceilingKmh(6.f)<12.51f);
-static_assert(ceilingKmh(7.f)>14.99f&&ceilingKmh(7.f)<15.01f);
+static_assert(ceilingKmh(0.f)==0.f);
+static_assert(ceilingKmh(1.f)>.99f&&ceilingKmh(1.f)<1.01f);
+static_assert(ceilingKmh(2.f)>1.99f&&ceilingKmh(2.f)<2.01f);
+static_assert(ceilingKmh(3.f)>2.99f&&ceilingKmh(3.f)<3.01f);
+static_assert(ceilingKmh(4.f)>3.99f&&ceilingKmh(4.f)<4.01f);
+static_assert(ceilingKmh(5.f)>4.99f&&ceilingKmh(5.f)<5.01f);
+static_assert(ceilingKmh(6.f)>7.49f&&ceilingKmh(6.f)<7.51f);
+static_assert(ceilingKmh(10.f)>14.99f&&ceilingKmh(10.f)<15.01f);
+static_assert(ceilingKmh(15.f)>19.99f&&ceilingKmh(15.f)<20.01f);
+static_assert(ceilingKmh(30.f)<20.01f);
+static_assert(sharedDistanceSpeedCeilingMps(5.f)*3.6f>9.99f);
 static_assert(std::min(5.f/3.6f,distanceSpeedCeilingMps(5.f))*3.6f<=5.f);

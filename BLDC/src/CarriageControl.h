@@ -392,6 +392,11 @@ class Carriage {
   bool encoderReverse() const {return motors.encoderReverse();}
   bool centreEncoderValid() const {return motors.encodersReady;}
   int64_t centreRawTicks() const {return motors.rawTicks();}
+  float workingSpanM() const {return motors.workingSpanM();}
+  float maxWorkingSpanM() const {return motors.maxWorkingSpanM();}
+  bool setWorkingSpan(float metres,uint32_t now) {
+    return !servo.enabled&&!servo.moving(now)&&motors.setWorkingSpan(metres,now);
+  }
   float commandLowM() const {return motors.commandLowM();}
   float commandHighM() const {return motors.commandHighM();}
   DshotFault dshotFault() const {return motors.dshotFault();}

@@ -173,6 +173,7 @@ class MotorGroup {
     if(centreLimit<=0||(centered&&!withinTrackCentre(position,totalMetres,HalfWheelbaseM)))return false;
     low_ = -centreLimit;
     high_ = centreLimit;
+    if (totalMetres != separateLength_) workingHalfM_=0.f;
     separateLength_ = totalMetres;
     target = constrain(target, low_, high_);
     log("TRACK", "total=%.3f m centre limits=%+.3f..%+.3f m", totalMetres, low_, high_);
@@ -444,6 +445,22 @@ class MotorGroup {
   bool moveDistanceCm(Direction direction, float cm, uint32_t now) {
     return moveDistanceM(direction, cm / 100.0f, now);
   }
+  // Explicit working span stays inside the physical safety envelope.
+  float maxWorkingSpanM() const {
+    return 2.f*std::max(0.f,high_-PrecisionApproach::reserve(low_,high_));
+  }
+  float workingSpanM() const { return automaticHigh()-automaticLow(); }
+  bool setWorkingSpan(float metres,uint32_t now) {
+    if(BLDC_ENABLE_RADIO||!independentPrecision()||linkedGate_.active()||
+       !centered||!std::isfinite(metres)||metres<.1f||metres>maxWorkingSpanM()||
+       !canResetReference(now)||faulted()||!refreshEncoders(now)||
+       !canResetReference(now)||checkPhysicalBoundary(now)||faulted())return false;
+    workingHalfM_=metres*.5f;
+    target=position;stopPending_=false;
+    log("TRACK","working centre range=%+.3f..%+.3f; physical safety range=%+.3f..%+.3f",
+        -workingHalfM_,workingHalfM_,low_,high_);
+    return true;
+  }
   float commandLowM() const { return automaticLow(); }
   float commandHighM() const { return automaticHigh(); }
   bool moveTo(float metres,uint32_t now) {
@@ -542,7 +559,7 @@ class MotorGroup {
       stopPending_ = true;
     }
     if (applied[0] || applied[1]) lastPowered_ = now;
-    rampedTargetMps_=0;boundaryBrakeStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
+    rampedTargetMps_=0;boundarySafetyCutStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
     mode = Mode::Idle;
     targetCentiKmh = 0;
     waiting_ = false;
@@ -709,17 +726,17 @@ class MotorGroup {
       const bool precision=precisionActive(sign);
       const float toward=std::max(0.f,sign*centreMps());
       const bool linked=linkedFineApproach();
-      const bool boundaryBrake=linked?PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
+      const bool boundarySafetyCut=linked?PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
           (precision||segment_.active())&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning);
-      if(boundaryBrake&&finalPhase_==FinalPhase::Drive) {
-        boundaryBrakeStarted_=true;
-        log("BRAKE","boundary reserve x=%+.3f goal=%+.3f room=%.3f speed=%.2f",
+      if(boundarySafetyCut&&finalPhase_==FinalPhase::Drive) {
+        boundarySafetyCutStarted_=true;
+        log("BRAKE","physical boundary safety cut x=%+.3f goal=%+.3f room=%.3f speed=%.2f",
             position,target,boundaryLeft,toward*3.6f);
       }
-      const bool earlyBrake=boundaryBrake || (linked?
+      const bool requestFinalCut=boundarySafetyCut || (linked?
           controlRemaining<=linkedStopLead(toward,stopLeadM(),tuning.finalCm/100.f):
           precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
-      if(servicePositionStop(remaining,controlRemaining,now,earlyBrake))return;
+      if(serviceFinalStop(remaining,controlRemaining,now,requestFinalCut))return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
         return;
@@ -909,7 +926,9 @@ class MotorGroup {
   }
   void configureAdaptiveSegment() {
     segmentRequestedMps_=presetKmh(speed)/3.6f;
-    segmentSpeedCeilingMps_=std::min(segmentRequestedMps_,distanceSpeedCeilingMps(segmentLength_));
+    const float distanceCap=independentPrecision()&&!BLDC_ENABLE_RADIO?distanceSpeedCeilingMps(segmentLength_):
+        sharedDistanceSpeedCeilingMps(segmentLength_);
+    segmentSpeedCeilingMps_=std::min(segmentRequestedMps_,distanceCap);
     const auto plan=adaptivePlan(segmentSpeedCeilingMps_);
     segment_=TravelSegment(segmentStartM_,target,plan,startSpeedDkmh/36.f,tuning.startDs/10.f);
     log("PLAN","A=%+.4f B=%+.4f C=%+.4f D=%+.4f",segment_.a,segment_.b(),segment_.c(),segment_.d);
@@ -917,8 +936,17 @@ class MotorGroup {
         segmentRequestedMps_*3.6f,segmentSpeedCeilingKmh(),plan.peak*3.6f,plan.brakeZone);
   }
   bool linkedMirrored() const {return runtimeShared_&&side_<0&&linkedGate_.active()&&(linkedGate_.seed()&0x80000000U);}
-  float automaticLow() const { return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
-  float automaticHigh() const { return high_-((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f); }
+  bool explicitWorkingSpan() const {
+    return !BLDC_ENABLE_RADIO&&independentPrecision()&&!linkedGate_.active()&&workingHalfM_>0.f;
+  }
+  float automaticLow() const {
+    if(explicitWorkingSpan())return -workingHalfM_;
+    return low_+((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f);
+  }
+  float automaticHigh() const {
+    if(explicitWorkingSpan())return workingHalfM_;
+    return high_-((independentPrecision()||(runtimeShared_&&linkedGate_.active()))?PrecisionApproach::reserve(low_,high_):0.f);
+  }
   bool lowGoal(float metres) const { return metres==low_||metres==automaticLow(); }
   bool highGoal(float metres) const { return metres==high_||metres==automaticHigh(); }
   bool precisionActive(int sign) const {
@@ -944,7 +972,7 @@ class MotorGroup {
     auto& r=endpointReport_;r=EndpointReport{};
     r.valid=true;r.at=now;r.position=position;r.target=target;
     r.remaining=target-position;
-    r.boundaryBrake=boundaryBrakeStarted_;
+    r.boundaryBrake=boundarySafetyCutStarted_;
     r.brakeAt=brakeAt_;r.brakePosition=brakePosition_;r.brakeKmh=brakeKmh_;
     r.fault=uint8_t(fault);r.motor=faultMotor;
     log("ENDPOINT","result fault=%u motor=%u",unsigned(r.fault),unsigned(r.motor));
@@ -961,7 +989,7 @@ class MotorGroup {
     stop(now,reason);
   }
   enum class FinalPhase : uint8_t { Drive, Brake, RadioCorrection };
-  bool servicePositionStop(float remaining, float controlRemaining, uint32_t now,bool earlyBrake=false) {
+  bool serviceFinalStop(float remaining, float controlRemaining, uint32_t now,bool requestFinalCut=false) {
     const bool ordinary = ordinaryPositionCommand();
     const bool fine=linkedFineApproach();
     const float tolerance=ordinary?(segment_.active()?std::min(positionSettleTolerance(),segmentLength_*.25f):
@@ -971,7 +999,7 @@ class MotorGroup {
         now - lastEncoderChange_ >= 100U &&
         fabsf(centreMps()) <= .02f;
     if (finalPhase_ == FinalPhase::Drive && (fine || controlRemaining > stopLeadM()) &&
-        !quietNearTarget && !earlyBrake) return false;
+        !quietNearTarget && !requestFinalCut) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
     if (now - finalStartedAt_ >= FinalApproachTimeoutMs) {
       if(ordinary)failEndpoint(now,"target not reached: braking timeout");
@@ -979,16 +1007,17 @@ class MotorGroup {
       return true;
     }
     if (finalPhase_ == FinalPhase::Drive ||
-        (finalPhase_ == FinalPhase::RadioCorrection && (remaining <= tolerance || (fine&&earlyBrake)))) {
+        (finalPhase_ == FinalPhase::RadioCorrection && (remaining <= tolerance || (fine&&requestFinalCut)))) {
       targetCentiKmh = 0;
-      outputCause_=boundaryBrakeStarted_?"boundary_brake":"target_brake";
+      outputCause_=boundarySafetyCutStarted_?"boundary_brake":"target_brake";
       finalPhase_ = FinalPhase::Brake;
       if(linkedGate_.active())rampedTargetMps_=0.f;
       lastPowered_ = brakeAt_ = now;
       brakePosition_=position;brakeKmh_=centreMps()*3.6f;
       integral_=0;
       write(0,now);
-      log("BRAKE", "DShot 0 remaining=%.3f m", remaining);
+      log("BRAKE", "DShot 0 (%s) remaining=%.3f m",
+           boundarySafetyCutStarted_?"physical boundary safety cut":"final target stop",remaining);
       if (faulted()) stop(now, "motor PWM error");
       return true;
     }
@@ -1017,11 +1046,11 @@ class MotorGroup {
       log("ENCODER", "shared cable survey complete at %.3f m", position);
     }
     if (ordinary) {
-      // Only reserved program endpoints accept the same tolerance on either side.
-      const bool reservedEnd=mode==Mode::Program&&independentPrecision()&&
+      // Only working-range program endpoints accept tolerance on either side.
+      const bool workingRangeEnd=mode==Mode::Program&&independentPrecision()&&
           (target==automaticLow()||target==automaticHigh());
       const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:tolerance;
-      const float overshootTolerance=linkedFineApproach()?settledTolerance:reservedEnd?tolerance:PositionNumericToleranceM;
+      const float overshootTolerance=linkedFineApproach()?settledTolerance:workingRangeEnd?tolerance:PositionNumericToleranceM;
       if(linkedFineApproach()) {
         if(!linkedStopAccepted(remaining,referenceInsideLimits())) {
           failEndpoint(now,"linked target outside settled tolerance");
@@ -1031,8 +1060,8 @@ class MotorGroup {
           log("SYNC","settled offset=%+.3f m (outside 2 mm target)",remaining);
       }
       if (remaining < -overshootTolerance || remaining > settledTolerance || mode == Mode::Target) {
-        if(remaining>settledTolerance)failEndpoint(now,boundaryBrakeStarted_?
-            "target not reached after boundary brake":"target not reached after target brake");
+        if(remaining>settledTolerance)failEndpoint(now,boundarySafetyCutStarted_?
+            "target not reached after physical boundary safety cut":"target not reached after final target stop");
         else if(remaining < -overshootTolerance)failEndpoint(now,"target not reached: overshot");
         else stop(now,"at target, wheels stopped");
         return true;
@@ -1130,7 +1159,7 @@ class MotorGroup {
     direction_ = direction;
     started_ = now;
     segmentStartM_ = position;
-    rampedTargetMps_=0;boundaryBrakeStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
+    rampedTargetMps_=0;boundarySafetyCutStarted_=false;startupOutputSeen_=false;speedCapGuard_.reset();
     duration_ = duration;
     waiting_ = false;
     finalPhase_ = FinalPhase::Drive;
@@ -1150,7 +1179,7 @@ class MotorGroup {
     else if (metres >= high_ - RailCommandToleranceM) metres = high_;
     if(independentPrecision()&&(m==Mode::Target||m==Mode::Program)) {
       const float safe=std::clamp(metres,automaticLow(),automaticHigh());
-      if(safe!=metres)log("MOVE","edge reserve: requested=%+.3f goal=%+.3f",metres,safe);
+      if(safe!=metres)log("MOVE","working range clamp: requested=%+.3f goal=%+.3f",metres,safe);
       metres=safe;
     }
     const float current = position;
@@ -1237,6 +1266,7 @@ class MotorGroup {
   int side_ = 0;
   bool runtimeShared_=false, pairCorridor_=false, calibrationJog_=false;
   float runtimeLength_=SharedCableM, separateLength_=2*TrackHalfLengthM;
+  float workingHalfM_=0.f;
   bool surveyed_ = false;
   float low_ = -LimitM, high_ = LimitM, calibrationM_ = 0;
   float ladderCenterM_ = 0, ladderMaxRadiusM_ = 0, ladderStepM_ = 2.0f;
@@ -1258,7 +1288,7 @@ class MotorGroup {
   int64_t rawTicks_=0;
   CentreSpeedSample speedSample_;
   float integral_=0,filteredMps_=0,rampedTargetMps_=0;
-  bool boundaryBrakeStarted_=false, startupOutputSeen_=false;
+  bool boundarySafetyCutStarted_=false, startupOutputSeen_=false;
   bool hardwareReady_ = false, permitted_ = false, waiting_ = false;
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;

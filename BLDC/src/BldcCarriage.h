@@ -537,7 +537,7 @@ class Firmware {
       const auto& e=r->endpoint;
       if(e.brakeAt) {
         snprintf(line,sizeof(line),"DShot cut: %s; atMs=%lu; positionM=%+.4f; speedKmh=%+.3f\n",
-            e.boundaryBrake?"boundary reserve":"target approach",(unsigned long)(e.brakeAt-r->startedAt),
+            e.boundaryBrake?"physical boundary safety cut":"final target stop",(unsigned long)(e.brakeAt-r->startedAt),
             double(e.brakePosition),double(e.brakeKmh));header+=line;
       }
       snprintf(line,sizeof(line),"ENDPOINT atMs=%lu; targetM=%+.4f; positionM=%+.4f; remainingM=%+.4f; centreTicks=%lld; centreKmh=%.3f\n",
@@ -2121,6 +2121,15 @@ class Firmware {
       }
       notifyClient("Енкодер: зміна недоступна; зупиніть каретку та перевірте налаштування.");return;
     }
+    if(!strcmp(type,"bldc_working_span")){
+      if constexpr(!MixedGan && Role==0 && !BLDC_ENABLE_RADIO) {
+        if(selected==1&&pending_.op==Op::Idle&&!motionActive(now)&&
+           local_.setWorkingSpan(d["metres"]|-1.f,now)){
+          notifyClient("Робочі координати задано без додаткового відступу від цілі.");return;
+        }
+      }
+      notifyClient("Робоча дистанція відхилена: перевірте фізичну довжину та зупиніть каретку.");return;
+    }
     if(!strcmp(type,"bldc_dshot_limit")){
       if(selected!=1||pending_.op!=Op::Idle||calJogNode_||calJogSettling_||
          pairCorridorActive()||motionActive(now)||!d["percent"].is<int>()){
@@ -2777,6 +2786,8 @@ class Firmware {
       if constexpr(!MixedGan && Role==0 && !BLDC_ENABLE_RADIO) {
         obj["encoderReverse"]=local_.encoderReverse();
         obj["encoderReverseAvailable"]=true;
+        obj["workingSpanM"]=local_.workingSpanM();
+        obj["maxWorkingSpanM"]=local_.maxWorkingSpanM();
       }
       const float physicalLimit=trackCentreLimit(local_.trackLength(),HalfWheelbaseM);
       obj["trackMinM"]=-physicalLimit;obj["trackMaxM"]=physicalLimit;
