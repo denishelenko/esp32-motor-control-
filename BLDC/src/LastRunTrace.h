@@ -1,4 +1,5 @@
 #pragma once
+#include "DshotScale.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -35,6 +36,9 @@ template<size_t N> class TraceRing {
 };
 
 struct EndpointReport {
+  uint32_t brakeAt=0;
+  float brakePosition=0,brakeKmh=0;
+  bool boundaryBrake=false;
   bool valid=false;
   uint32_t at=0;
   float position=0,target=0,remaining=0,travel[2]{},speed[2]{};
@@ -127,14 +131,16 @@ class LastRunTrace {
     if(haveBeforeStop && i==0){section="pre_stop";return beforeStop;}
     section="post_stop";return afterStop;
   }
-  static constexpr const char *CsvHeader="section,ms,mode,program,phase,dir,rawM1,rawM2,refTicksM1,refTicksM2,positionValid,positionM,targetM,wheelLeftM,wheelRightM,encoderValid,kmhM1,kmhM2,rpmM1,rpmM2,pwmM1,pwmM2,requestedKmh,profileKmh,effectiveKmhM1,effectiveKmhM2,trimKmhM1,trimKmhM2,piM1,piM2,saturationRef,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,faultMotor,linkOk,servo\n";
+  static constexpr const char *CsvHeader="section,ms,mode,program,phase,dir,centreRawTicks,centreRelativeTicks,positionValid,positionM,targetM,encoderValid,actualKmh,dshotEsc1,dshotEsc2,requestedKmh,profileKmh,pi,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,linkOk,servo\n";
   int csvRow(char *buf,size_t capacity,size_t i) const {
     const char *section; const auto &p=row(i,section);
-    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%d,%lld,%lld,%lld,%lld,%d,%.4f,%.4f,%.4f,%.4f,%d,%.3f,%.3f,%.1f,%.1f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%d,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%u,%d,%d\n",
+    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%d,%lld,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
       section,(unsigned long)(p.at-startedAt),unsigned(p.mode),unsigned(p.program),unsigned(p.phase),int(p.direction),
-      (long long)p.raw[0],(long long)p.raw[1],(long long)p.relative[0],(long long)p.relative[1],int(p.positionValid),double(p.position),double(p.target),double(p.wheel[0]),double(p.wheel[1]),int(p.encoderValid),
-      double(p.speedKmh[0]),double(p.speedKmh[1]),double(p.rpm[0]),double(p.rpm[1]),double(p.pwm[0])*100/1023,double(p.pwm[1])*100/1023,
-      double(p.requestedKmh),double(p.profileKmh),double(p.effectiveKmh[0]),double(p.effectiveKmh[1]),double(p.trimKmh[0]),double(p.trimKmh[1]),double(p.pi[0]),double(p.pi[1]),int(p.saturationRef),int(p.voltageValid),p.mv/1000.,p.voltageMin/1000.,int(p.currentValid),double(p.amps),double(p.peakA),double(p.tripA),double(p.currentLimit),unsigned(p.powerReason),unsigned(p.powerFlags),p.voltageTrip/1000.,(unsigned long)p.powerAgeMs,(unsigned long)p.speedAgeMs,unsigned(p.fault),unsigned(p.faultMotor),int(p.linkOk),int(p.servo));
+      (long long)p.raw[0],(long long)p.relative[0],int(p.positionValid),double(p.position),double(p.target),int(p.encoderValid),
+      double(p.speedKmh[0]),unsigned(bldcDshotValue(unsigned(abs(p.pwm[0])))),unsigned(bldcDshotValue(unsigned(abs(p.pwm[1])))),
+      double(p.requestedKmh),double(p.profileKmh),double(p.pi[0]),int(p.voltageValid),p.mv/1000.,p.voltageMin/1000.,
+      int(p.currentValid),double(p.amps),double(p.peakA),double(p.tripA),double(p.currentLimit),unsigned(p.powerReason),
+      unsigned(p.powerFlags),p.voltageTrip/1000.,(unsigned long)p.powerAgeMs,(unsigned long)p.speedAgeMs,unsigned(p.fault),int(p.linkOk),int(p.servo));
   }
  private:
   TraceRing<StartupCapacity> startup_;

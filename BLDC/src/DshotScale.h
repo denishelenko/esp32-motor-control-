@@ -11,12 +11,22 @@ constexpr unsigned bldcDutyCeiling(unsigned percent) {
 }
 // Largest internal duty not exceeding a raw DShot ceiling.
 constexpr unsigned bldcDutyForDshotCap(uint16_t cap) {
-  unsigned duty=0;
-  for(unsigned i=1;i<=1023;++i){
-    if(bldcDshotValue(i)>cap)break;
-    duty=i;
+  if(cap<80)return 0;
+  if(cap>=1000)return 1023;
+  // Invert the rounded raw value without scanning the full range in the ESC task.
+  return 10+((unsigned(cap)-79)*1013-507)/920;
+}
+constexpr bool bldcDshotInverseValid() {
+  for(unsigned raw=0;raw<=1000;++raw) {
+    const unsigned duty=bldcDutyForDshotCap(raw);
+    if(bldcDshotValue(duty)>raw || (duty<1023&&bldcDshotValue(duty+1)<=raw))return false;
   }
-  return duty;
+  return true;
+}
+static_assert(bldcDshotInverseValid());
+constexpr uint32_t DshotCommandTimeoutMs=120;
+constexpr bool dshotOutputPermitted(bool enabled,bool armed,bool failed,bool shutdown,uint8_t limits) {
+  return enabled&&armed&&!failed&&!shutdown&&!limits;
 }
 constexpr uint32_t ManualJogRampMs=1000;
 constexpr uint16_t ManualJogStartRaw=120, ManualJogHighRaw=250;

@@ -101,8 +101,9 @@ class DshotPair {
         if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
       }
       int cmd=desired_.load();
-      if(cmd && now-stamp_.load()>120) {desired_=0;failed_=true;cmd=0;}
-      if(!armed_||failed_||shutdown_||(BLDC_ENABLE_LIMIT_SWITCHES && latchedLimit_.load())||!BLDC_ENABLE_MOTION)cmd=0;
+      if(cmd&&now-stamp_.load()>DshotCommandTimeoutMs) {desired_=0;failed_=true;cmd=0;}
+      const uint8_t limits=BLDC_ENABLE_LIMIT_SWITCHES?latchedLimit_.load():0;
+      if(!dshotOutputPermitted(BLDC_ENABLE_MOTION,armed_,failed_,shutdown_,limits))cmd=0;
       const bool manual=abs(cmd)>2048;
       if(manual)cmd+=cmd>0?-2048:2048;
       uint16_t a=0,b=0;int applied=0;

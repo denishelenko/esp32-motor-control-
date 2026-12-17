@@ -8,8 +8,20 @@ struct PositionTickError {
   double controlM;
 };
 
-inline int64_t directedGoalTick(double ticks, int sign) {
+constexpr int64_t directedGoalTick(double ticks, int sign) {
   return int64_t(sign > 0 ? std::floor(ticks) : std::ceil(ticks));
+}
+
+constexpr double centralPositionM(double markM,int64_t raw,int64_t origin,double metresPerTick) {
+  return markM+double(raw-origin)*metresPerTick;
+}
+constexpr PositionTickError centralTargetError(double offsetM,int sign,int64_t relative,double stepM) {
+  const int64_t goal=directedGoalTick(offsetM/stepM,sign);
+  return {sign*(offsetM-double(relative)*stepM),sign*double(goal-relative)*stepM};
+}
+constexpr bool withinTrackCentre(double position,double length,double halfWheelbase) {
+  const double limit=length*.5-halfWheelbase;
+  return limit>0&&std::isfinite(position)&&std::fabs(position)<=limit+0.00001;
 }
 
 // Quantize toward the starting side, never beyond the requested coordinate.

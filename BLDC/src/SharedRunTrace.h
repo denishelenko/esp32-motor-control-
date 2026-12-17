@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include "DshotScale.h"
 
 namespace bldc {
 struct SharedPowerTrace {
@@ -11,8 +12,8 @@ struct SharedPowerTrace {
   uint8_t reason=0, lowSamples=0;
 };
 struct SharedNodeTrace {
-  int32_t count[2]{};
-  float cps[2]{}, velocity[2]{}, position=0,target=0,left=0,right=0;
+  int32_t centreCount=0;
+  float centreCps=0,centreVelocity=0,position=0,target=0,left=0,right=0;
   float amps=0,peakA=0,startPeakA=0,tripA=0,limitA=0;
   int16_t pwm[2]{}, targetCentiKmh=0;
   uint16_t mv=0,flags=0;
@@ -59,9 +60,9 @@ class SharedRunTrace {
     if(now-quietAt>=TailMs){finishedAt=now;collecting=false;complete=true;}
   }
   static const char* NodeHeader() {
-    return "mode,fault,faultMotor,flags,positionM,targetM,leftAxleM,rightAxleM,wheelErrorM,countM1,countM2,cpsM1,cpsM2,kmhM1,kmhM2,targetKmh,pwmM1,pwmM2,volts,amps,peakA,startPeakA,tripA,limitA,powerFlags,powerReason,powerAgeMs,minMv,tripMv,lowSamples,servoAngle";
+    return "mode,fault,faultMotor,flags,positionM,targetM,derivedLeftAxleM,derivedRightAxleM,centreRelativeTicks,centreCountsPerSecond,actualKmh,profileKmh,dshotEsc1,dshotEsc2,volts,amps,peakA,startPeakA,tripA,limitA,powerFlags,powerReason,powerAgeMs,minMv,tripMv,lowSamples,servoAngle";
   }
-  int csvRow(char* out,size_t cap,size_t i,float wheelbase) const {
+  int csvRow(char* out,size_t cap,size_t i) const {
     if(i>=size())return -1;
     const auto& r=at(i);
     int n=snprintf(out,cap,"%lu,%lu,%lu,%lu,%lu,%lu,%u,%u,%u,%u,%d,%.3f,%.3f,%s,%s",
@@ -71,12 +72,12 @@ class SharedRunTrace {
       double(r.cap1*3.6f),double(r.cap2*3.6f),r.block,r.event);
     if(n<0||size_t(n)>=cap)return -1;
     for(const auto& s:r.node) {
-      const int k=snprintf(out+n,cap-n,",%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f,%ld,%ld,%.2f,%.2f,%.3f,%.3f,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%lu,%u,%u,%u,%u",
+      const int k=snprintf(out+n,cap-n,",%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%ld,%.2f,%.3f,%.3f,%u,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%lu,%u,%u,%u,%u",
         unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(s.flags),
-        double(s.position),double(s.target),double(s.left),double(s.right),double(s.right-s.left-wheelbase),
-        (long)s.count[0],(long)s.count[1],double(s.cps[0]),double(s.cps[1]),
-        double(s.velocity[0]*3.6f),double(s.velocity[1]*3.6f),double(s.targetCentiKmh/100.f),
-        int(s.pwm[0]),int(s.pwm[1]),double(s.mv/1000.f),double(s.amps),double(s.peakA),
+        double(s.position),double(s.target),double(s.left),double(s.right),
+        (long)s.centreCount,double(s.centreCps),double(s.centreVelocity*3.6f),double(s.targetCentiKmh/100.f),
+        unsigned(bldcDshotValue(unsigned(abs(s.pwm[0])))),unsigned(bldcDshotValue(unsigned(abs(s.pwm[1])))),
+        double(s.mv/1000.f),double(s.amps),double(s.peakA),
         double(s.startPeakA),double(s.tripA),double(s.limitA),unsigned(s.powerFlags),
         unsigned(s.power.reason),(unsigned long)s.power.age,unsigned(s.power.minimumMv),
         unsigned(s.power.tripMv),unsigned(s.power.lowSamples),unsigned(s.servoAngle));

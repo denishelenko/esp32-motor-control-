@@ -498,29 +498,35 @@ class Firmware {
   void serveRunMeta() {
     const auto *r=completedRun();if(!r)return;
     JsonDocument d; d["run"]=r->id;d["boot"]=boot_;d["rows"]=r->rowCount();d["duration"]=r->duration();
-    d["gapCm"]=r->peakGapM*100.f;d["peakA"]=r->peakCurrent;d["minV"]=r->minVoltage;
+    d["peakA"]=r->peakCurrent;d["minV"]=r->minVoltage;
     d["hasIna"]=UseIna226;d["reason"]=r->reason;
     String header; header.reserve(2100);char line[512];
-    snprintf(line,sizeof(line),"BLDC last run | version=2 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
+    snprintf(line,sizeof(line),"BLDC last run | version=3 | carriage=%u | boot=%lu | reset=%d | run=%lu\n",Role==2?2U:1U,(unsigned long)boot_,int(esp_reset_reason()),(unsigned long)r->id);header+=line;
     snprintf(line,sizeof(line),"command=%u; dir=%d; value=%u; speedPreset=%.1f; requestedMetres=%.4f; requestedDurationMs=%lu; trackM=%.4f; startPositionM=%.4f\n",unsigned(r->command.op),int(r->command.direction),unsigned(r->command.value),double(presetKmh(r->command.speed)),double(r->command.metres),(unsigned long)r->command.duration,double(r->trackLength),double(r->startPosition));header+=line;
     snprintf(line,sizeof(line),"startedAt=%lu; stopAfterMs=%lu; durationMs=%lu; samples=%lu; maxSampleGapMs=%lu; settled=%d; bodyOverwritten=%lu; startupOverwritten=%lu\n",(unsigned long)r->startedAt,(unsigned long)(r->stoppedAt-r->startedAt),(unsigned long)r->duration(),(unsigned long)r->samples,(unsigned long)r->maxSampleGapMs,int(r->settled),(unsigned long)r->droppedBody(),(unsigned long)r->droppedStartup());header+=line;
-    snprintf(line,sizeof(line),"Result: %s; fault=%u; faultMotor=%u; peakGapCm=%.3f; peakSpeedGapKmh=%.3f; startRelativeGapCm=%+.3f; minBatchV=%.3f; peakA=%.3f\n",r->reason,unsigned(r->finalFault),unsigned(r->finalFaultMotor),double(r->peakGapM*100),double(r->peakSpeedGapKmh),double(r->startRelativeGapM*100),double(r->minVoltage),double(r->peakCurrent));header+=line;
-    for(unsigned i=0;i<2;++i){snprintf(line,sizeof(line),"M%u: countsPerM=%.4f; ticksPerTurn=%.4f; referenceCps=%.3f; startRaw=%lld; firstTickMs=%ld; firstTickPwm=%.2f%%; peakRPM=%.1f; peakPWM=%.2f%%; sampledPwm99Ms=%lu\n",i+1,double(r->countsPerM[i]),double(r->ticksPerTurn[i]),double(r->referenceCps[i]),(long long)r->startRaw[i],r->firstTickMs[i]==UINT32_MAX?-1L:long(r->firstTickMs[i]),double(r->firstTickPwm[i])*100/1023,double(r->peakRpm[i]),double(r->peakPwm[i]),(unsigned long)r->saturatedMs[i]);header+=line;}
+    snprintf(line,sizeof(line),"Result: %s; fault=%u; minBatchV=%.3f; peakA=%.3f\n",
+        r->reason,unsigned(r->finalFault),double(r->minVoltage),double(r->peakCurrent));header+=line;
+    if(local_.lastReject()) {
+      snprintf(line,sizeof(line),"Latest rejected command (boot ms %lu): %s\n",
+          (unsigned long)local_.lastRejectAt(),local_.lastReject());header+=line;
+    }
+    snprintf(line,sizeof(line),"Central encoder: countsPerM=%.4f; ticksPerTurn=%.1f; startRaw=%lld; firstTickMs=%ld\n",
+        double(r->countsPerM[0]),double(r->ticksPerTurn[0]),(long long)r->startRaw[0],
+        r->firstTickMs[0]==UINT32_MAX?-1L:long(r->firstTickMs[0]));header+=line;
     if(r->endpoint.valid) {
       const auto& e=r->endpoint;
-      snprintf(line,sizeof(line),"ENDPOINT (last recorded braking segment): atMs=%lu; targetM=%+.4f; positionM=%+.4f; remainingM=%+.4f; fault=%u; motor=%u; deltaCm=%+.3f\n",
-          (unsigned long)(e.at-r->startedAt),double(e.target),double(e.position),double(e.remaining),
-          unsigned(e.fault),unsigned(e.motor),double((e.travel[0]-e.travel[1])*100.f));header+=line;
-      for(unsigned i=0;i<2;++i){
-        snprintf(line,sizeof(line),"ENDPOINT M%u: ticks=%lld; distanceM=%+.4f; PWM=%.2f%%; speedKmh=%.3f; noProgressMs=%lu; poweredNoProgressMs=%lu; pwm100NoProgressMs=%lu\n",
-            i+1,(long long)e.ticks[i],double(e.travel[i]),double(e.pwm[i])*100/1023,double(e.speed[i]),
-            (unsigned long)e.noProgress[i],(unsigned long)e.powered[i],(unsigned long)e.strong[i]);header+=line;
+      if(e.brakeAt) {
+        snprintf(line,sizeof(line),"DShot cut: %s; atMs=%lu; positionM=%+.4f; speedKmh=%+.3f\n",
+            e.boundaryBrake?"boundary reserve":"target approach",(unsigned long)(e.brakeAt-r->startedAt),
+            double(e.brakePosition),double(e.brakeKmh));header+=line;
       }
-      snprintf(line,sizeof(line),"ENDPOINT balance: frontMotor=M%u; fasterMask=%u (1=M1 2=M2 3=both at different times); peakSpeedGapKmh=%.3f\n",unsigned(e.frontMotor),unsigned(e.fasterMask),double(e.peakSpeedGapKmh));header+=line;
-      header+="ENDPOINT: raw PWM >=100 for 500 ms without one forward tick; encoder speed gap suggests possible slip, not proof.\n";
+      snprintf(line,sizeof(line),"ENDPOINT atMs=%lu; targetM=%+.4f; positionM=%+.4f; remainingM=%+.4f; centreTicks=%lld; centreKmh=%.3f\n",
+          (unsigned long)(e.at-r->startedAt),double(e.target),double(e.position),double(e.remaining),
+          (long long)e.ticks[0],double(e.speed[0]));header+=line;
     }
-    header+="MotorFault: 0=none 1=encoder_read 2=pwm_output 3=no_feedback 4=reversed 5=wheel_mismatch 6=track_overrun 7=target_not_reached.\n";
-    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait 5=SoftStop. SaturationRef: -1=none 0=M1 1=M2. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
+    header+="DShot values are commands. The single measuring wheel cannot identify individual drive speed or slip.\n";
+    header+="MotorFault: 0=none 1=encoder_read 2=dshot_output 3=no_feedback 4=reversed 5=wheel_mismatch 6=track_overrun 7=target_not_reached.\n";
+    header+="Mode: 0=Idle 1=Target 2=Program 3=Jog 4=Timed 5=Survey 6=Park 7=WheelTest. Phase: 0=Drive 1=Brake 2=Creep 3=ReversalWait 4=SegmentWait 5=SoftStop. PowerReason: 0=none 1=overcurrent 2=low_voltage 3=bus_invalid 4=current_invalid 5=stale 6=locked.\n";
     header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position is encoder-derived, not absolute.\n";
     header+=LastRunTrace::CsvHeader;d["header"]=header;
     String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
@@ -697,7 +703,7 @@ class Firmware {
     if (lease_.expireOwner(now)) log("NET", "Command owner released; autonomous run continues");
     if (!lease_.expired(now)) return false;
     ++networkDiag_.leaseTimeouts;
-    stopBoth(now, lease_.autonomous ? "operator absence 120 s" : "operator heartbeat timeout"); lease_.release();
+    stopBoth(now, lease_.autonomous ? "link: operator absence 120 s" : "link: operator heartbeat timeout"); lease_.release();
     notifyClient("Втрачено зв’язок з оператором. Рух зупинено.");
     return true;
   }
@@ -1125,22 +1131,13 @@ class Firmware {
   }
 
   void recordPwm(uint8_t index, const Status &s, uint32_t now) {
-    const bool valid=s.calibrated && s.fault!=MotorFault::EncoderRead && isfinite(s.wheelMps[0]) && isfinite(s.wheelMps[1]) && !(MixedGan && index==1);
-    auto centi=[](float v) { return int16_t(std::lround(std::clamp(v*360.f,-32767.f,32767.f))); };
+    const bool valid=s.calibrated&&s.fault!=MotorFault::EncoderRead&&isfinite(s.wheelMps[0])&&!(MixedGan&&index==1);
+    const int16_t actual=valid?int16_t(std::lround(std::clamp(s.wheelMps[0]*360.f,-32767.f,32767.f))):0;
     pwmHistory_.record(now,index,s.pwm[0],s.pwm[1],uint8_t(s.fault),s.faultMotor,
-        valid?centi(s.wheelMps[0]):0,valid?centi(s.wheelMps[1]):0,s.targetCentiKmh,valid);
-    const auto &motors=motorSettingsFor(physicalCarriage2(index==1));
-    float rpm[2]{}, speed[2]{}, pwm[2]{}, cap[2]{};
-    bool rpmOk=valid && index!=0;
-    for(unsigned i=0;i<2;++i) {
-      const double ticks=motors[i].countsPerWheelTurn>0?motors[i].countsPerWheelTurn:NominalCountsPerWheel;
-      rpmOk &= ticks>0 && isfinite(s.countsPerSecond[i]);
-      rpm[i]=ticks>0?s.countsPerSecond[i]*60.f/ticks:0;
-      speed[i]=s.wheelMps[i]*3.6f;
-      pwm[i]=s.pwm[i]*100.f/1023.f;
-      cap[i]=std::min(float(s.maxPwm),100.f*std::clamp(motors[i].dutyMultiplier,0.f,1.f));
-    }
-    runs_[index].update(now,s.mode!=Mode::Idle,valid,rpmOk,speed,rpm,pwm,cap,s.targetCentiKmh/100.f,uint8_t(s.fault),s.faultMotor);
+        actual,int16_t(std::lround(presetKmh(s.speed)*100.f)),s.targetCentiKmh,valid);
+    const unsigned dshot[]={bldcDshotValue(unsigned(abs(s.pwm[0]))),bldcDshotValue(unsigned(abs(s.pwm[1])))};
+    runs_[index].update(now,s.mode!=Mode::Idle,valid,s.wheelMps[0]*3.6f,dshot,
+        s.targetCentiKmh/100.f,uint8_t(s.fault),s.faultMotor);
   }
 
   void serializeRun(JsonObject obj,uint8_t index) {
@@ -1149,18 +1146,9 @@ class Firmware {
     if(!r.seen) return;
     obj["active"]=r.active; obj["incomplete"]=r.incomplete; obj["elapsed"]=r.elapsed;
     obj["samples"]=r.samples; obj["peakGoal"]=r.peakGoal; obj["fault"]=r.fault; obj["faultMotor"]=r.faultMotor;
-    if(r.speedValid) { obj["peakKmh"]=r.peakMean; obj["goalAtPeak"]=r.goalAtPeak; obj["peakAt"]=r.peakAt; }
+    if(r.speedValid) { obj["peakKmh"]=r.peakSpeed; obj["goalAtPeak"]=r.goalAtPeak; obj["peakAt"]=r.peakAt; }
     if(r.currentValid) { obj["peakA"]=r.peakCurrent; obj["clipped"]=r.clipped; }
-    auto wheels=obj["wheels"].to<JsonArray>();
-    for(unsigned i=0;i<2;++i) {
-      auto w=wheels.add<JsonObject>();
-      w["peakPwm"]=r.peakPwm[i]; w["peakUse"]=r.peakUse[i];
-      if(r.speedValid) {
-        w["peakKmh"]=r.peakSpeed[i]; w["speedAtPeak"]=r.speedAtPeak[i];
-        w["pwmAtPeak"]=r.pwmAtPeak[i]; w["capAtPeak"]=r.capAtPeak[i];
-        if(r.rpmValid) { w["rpmAtPeak"]=r.rpmAtPeak[i]; w["peakRpm"]=r.peakRpm[i]; }
-      }
-    }
+    obj["peakDshot1"]=r.peakDshot[0];obj["peakDshot2"]=r.peakDshot[1];
   }
 
   void serializePwm(JsonDocument &result, bool sameBoot) {
@@ -1174,12 +1162,12 @@ class Firmware {
       auto row = rows.add<JsonArray>();
       row.add(point.at);
       row.add(point.carriage);
-      row.add(point.m1 * 100.0f / 1023.0f);
-      row.add(point.m2 * 100.0f / 1023.0f);
+      row.add((point.m1<0?-1:1)*int(bldcDshotValue(unsigned(abs(point.m1)))));
+      row.add((point.m2<0?-1:1)*int(bldcDshotValue(unsigned(abs(point.m2)))));
       row.add(point.fault);
       row.add(point.faultMotor);
-      if (point.speedValid) { row.add(point.speed1/100.f); row.add(point.speed2/100.f); row.add(point.targetSpeed/100.f); }
-      else { row.add(nullptr); row.add(nullptr); row.add(nullptr); }
+      if(point.speedValid)row.add(point.actual/100.f);else row.add(nullptr);
+      row.add(point.requested/100.f);row.add(point.profile/100.f);
     }
     result["pwmCursor"] = cursor;
     result["pwmPending"] = cursor < pwmHistory_.end();
@@ -1326,7 +1314,8 @@ class Firmware {
     n.flags=(online?1:0)|(s.ready?2:0)|(s.powered?4:0)|(s.centered?8:0)|(s.calibrated?16:0)|
         (s.surveyed?32:0)|(s.currentValid?64:0)|(s.locked?128:0)|(s.overCurrent?256:0)|
         (s.servo?512:0)|(quiet?1024:0)|(corridor?2048:0);
-    for(unsigned j=0;j<2;++j){n.count[j]=s.count[j];n.cps[j]=s.countsPerSecond[j];n.velocity[j]=s.wheelMps[j];n.pwm[j]=s.pwm[j];}
+    n.centreCount=s.count[0];n.centreCps=s.countsPerSecond[0];n.centreVelocity=s.wheelMps[0];
+    n.pwm[0]=s.pwm[0];n.pwm[1]=s.pwm[1];
     return n;
   }
   void captureSharedTrace(uint32_t now,const char* event="",bool force=false) {
@@ -1408,15 +1397,15 @@ class Firmware {
     JsonDocument d;
     d["boot"]=boot_;d["run"]=t.id;d["rows"]=t.size();d["dropped"]=t.dropped();d["durationMs"]=t.finishedAt-t.startedAt;
     d["maxGapMs"]=t.maxGap;d["reason"]=t.reason;d["lastSharedFault"]=lastSharedFault_;
-    String header="BLDC shared last run | version=1 | main boot=";
+    String header="BLDC shared last run | version=2 | main boot=";
     header+=String(boot_);header+=" | run=";header+=String(t.id);header+="\n";
     header+="Rows=";header+=String(t.size());header+="; dropped=";header+=String(t.dropped());
     header+="; maxSampleGapMs=";header+=String(t.maxGap);header+="; durationMs=";header+=String(t.finishedAt-t.startedAt);
     header+="\nStop: ";header+=t.reason;header+="\n";
     header+="Main sampling 20ms nominal; K2 status typically 80ms. Repeated radioPackets means repeated K2 sample. radioAgeMs measures receive age, not sensor timestamp.\n";
     header+="Node flags: 1 online, 2 ready, 4 powered, 8 centered, 16 calibrated, 32 zone, 64 currentValid, 128 locked, 256 overCurrent, 512 servo, 1024 quiet, 2048 corridor.\n";
-    header+="Run flags: 1 mainShared, 2 remoteShared, 4 latched, 8 settling, 16 linked, 32 pairActive. PowerReason: 0 none, 1 overcurrent, 2 low_voltage, 3 bus_invalid, 4 current_invalid, 5 stale, 6 locked. PWM signed raw -1023..1023. Counts relative to last reference.\n";
-    header+="WheelErrorM = right axle - left axle - wheelbase. Gap is encoder-derived, not absolute range. Position and gap valid only when both centered. Caps are coordinator limits, not measured speeds.\n";
+    header+="Run flags: 1 mainShared, 2 remoteShared, 4 latched, 8 settling, 16 linked, 32 pairActive. PowerReason: 0 none, 1 overcurrent, 2 low_voltage, 3 bus_invalid, 4 current_invalid, 5 stale, 6 locked. DShot displays the command. Counts are relative to the calibration mark.\n";
+    header+="Axle coordinates are derived from carriage centres and wheelbase. Gap requires both references. Coordinator speed caps are separate from measured speeds.\n";
     header+="elapsedMs,mainMs,radioAgeMs,radioPackets,remoteBoot,commandSeq,pairPhase,pendingOp,jogNode,runFlags,rssi,capK1Kmh,capK2Kmh,block,event";
     for(unsigned i=1;i<=2;++i) {
       const char* p=SharedRunTrace::NodeHeader();
@@ -1436,7 +1425,7 @@ class Firmware {
     if(after>=t.size()){runError(400,"Некоректний курсор.");return;}
     String body;body.reserve(64*700);char row[1600];
     for(size_t i=after;i<std::min(t.size(),after+64);++i) {
-      if(t.csvRow(row,sizeof(row),i,WheelbaseMm/1000.f)<0){runError(500,"Рядок CSV перевищив буфер.");return;}
+      if(t.csvRow(row,sizeof(row),i)<0){runError(500,"Рядок CSV перевищив буфер.");return;}
       body+=row;
     }
     server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
@@ -2038,7 +2027,7 @@ class Firmware {
       return;
     }
     if (!strcmp(type, "emergency_stop")) {
-      stopBoth(now,"emergency stop from browser"); lease_.release();
+      stopBoth(now,"emergency stop: operator command"); lease_.release();
       notifyClient("СТОП: обидві каретки."); return;
     }
     if (expireOperator(now)) return;
@@ -2374,8 +2363,13 @@ class Firmware {
         rejectShared("Ціль",selected,"INVALID_TARGET");return;
       }
       c.metres = d["position"].as<float>();
-      const float railLimit = (selected == 1 ? local_.trackLength() : trackLengthM_[1]) * 0.5f;
-      if (!sharedInterlockActive() && (!isfinite(c.metres) || fabsf(c.metres) > railLimit + RailCommandToleranceM)) return;
+      const float railLimit=(selected==1?local_.trackLength():trackLengthM_[1])*.5f-
+          ((MixedGan&&selected==2)?0.f:HalfWheelbaseM);
+      if (!isfinite(c.metres)||(!sharedInterlockActive()&&fabsf(c.metres)>railLimit+RailCommandToleranceM)) {
+        log("CMD_REJECT","reason=target_outside_centre_range carriage=%d target=%+.4f limit=%.4f",selected,c.metres,railLimit);
+        notifyClient("Вибрана точка виходить за межі руху.");
+        return;
+      }
     } else if (!strcmp(type, "start")) c.op = Op::Start;
     else if (!strcmp(type, "program")) {
       c.op = Op::Program;
@@ -2637,11 +2631,6 @@ class Firmware {
       }
     }
     if (sharedInterlockActive() && synchronized && c.op == Op::Target) localCommand.metres = -fabsf(c.metres);
-    if (!sharedInterlockActive() && c.op == Op::Target) {
-      const float shift = HalfWheelbaseM * min(1.0f, fabsf(c.metres));
-      localCommand.metres -= copysignf(shift, c.metres);
-      if (!MixedGan) c.metres = localCommand.metres;
-    }
     const bool programCommand = c.op == Op::Start || c.op == Op::Program;
     const bool manualCommand = c.op == Op::Target || c.op == Op::Jog || c.op == Op::MotorStop ||
         c.op == Op::Servo || settingCommand || c.op == Op::LightTest;
@@ -2719,13 +2708,28 @@ class Firmware {
   }
   void serializeStatus(JsonObject obj, const Status &s, bool online, int8_t rssi, bool carriage2 = false) {
     obj["online"] = online;
+    const bool estimated=MixedGan&&carriage2;
+    if(!estimated) {
+      obj["centralEncoder"]=true;
+      obj["requestedKmh"]=presetKmh(s.speed);
+      obj["dshotOutput"]=bldcDshotValue(unsigned(abs(s.pwm[0])));
+      if(online&&(carriage2||local_.centreEncoderValid())) {
+        obj["actualKmh"]=s.wheelMps[0]*3.6f;
+        if(!carriage2)obj["centreRawTicks"]=local_.centreRawTicks();
+        if(s.centered&&s.calibrated) {
+          obj["centreRelativeTicks"]=s.count[0];
+          if(!carriage2) {
+            obj["centreRelativeM"]=local_.centreRelativeM();
+            obj["centreReferenceM"]=local_.centreReferenceM();
+          }
+        }
+      }
+    }
     if(!carriage2){
-      obj["centralEncoder"]=true;obj["centreTicks"]=s.count[0];
       if constexpr(!MixedGan && Role==0 && !BLDC_ENABLE_RADIO) {
         obj["encoderReverse"]=local_.encoderReverse();
         obj["encoderReverseAvailable"]=true;
       }
-      obj["centreEncoderM"]=double(s.count[0])/CentreCountsPerM;
       obj["limitsEnabled"]=bool(BLDC_ENABLE_LIMIT_SWITCHES);
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
@@ -2733,14 +2737,12 @@ class Firmware {
       obj["speedLimitKmh"]=presetKmh(s.speed);
       obj["dshotHardPercent"]=local_.hardDshotPercent();
       obj["dshotLimit"]=local_.dshotLimit();
-      obj["dshotOutput"]=local_.dshotOutput();
     }
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);
     serializeRun(obj["run"].to<JsonObject>(),carriage2?1:0);
     if (rssi > -127 && rssi < 0) obj["rssi"] = rssi;
     obj["position"] = s.position;
     obj["target"] = s.target;
-    const bool estimated = MixedGan && carriage2;
 #ifdef BLDC_MIXED_GAN
     if (estimated) obj["estimatedTravelLimit"] = s.estimatedTravelLimit;
 #endif
@@ -2858,19 +2860,6 @@ class Firmware {
     if (!online) return;
     if (carriage2 && s.maxMps > 0) obj["maxSpeed"] = s.maxMps;
     if (estimated) return;
-    obj["enc1"] = s.count[0];
-    obj["enc2"] = s.count[1];
-    obj["countsPerSec1"] = s.countsPerSecond[0];
-    obj["countsPerSec2"] = s.countsPerSecond[1];
-    if (s.calibrated) {
-      obj["wheelSpeed1"] = s.wheelMps[0];
-      obj["wheelSpeed2"] = s.wheelMps[1];
-      const auto &motors = motorSettingsFor(physicalCarriage2(carriage2));
-      for(unsigned i=0;i<2;++i) {
-        const double ticks=motors[i].countsPerWheelTurn>0?motors[i].countsPerWheelTurn:NominalCountsPerWheel;
-        if(carriage2 && ticks>0) obj[i==0?"wheelRpm1":"wheelRpm2"]=s.countsPerSecond[i]*60.f/ticks;
-      }
-    }
     if (s.currentValid) {
       obj["amps"] = s.amps;
       obj["watts"] = s.amps * s.mv / 1000.0f;

@@ -12,12 +12,12 @@ enum class MotorFault : uint8_t { None, EncoderRead, PwmOutput, NoFeedback, Reve
 inline const char *motorFaultMessage(MotorFault fault) {
   switch (fault) {
     case MotorFault::EncoderRead: return "Помилка читання енкодера";
-    case MotorFault::PwmOutput: return "Помилка налаштування або запису ШІМ";
+    case MotorFault::PwmOutput: return "Помилка формування сигналу DShot для ESC";
     case MotorFault::NoFeedback: return "Команда DShot активна, немає приросту центрального енкодера. Можливі перевантаження на підйомі, заклинювання, несправність привода або енкодера. Рух зупинено";
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
-    case MotorFault::WheelMismatch: return "Розбіжність енкодерів перевищила допустимий поріг";
+    case MotorFault::WheelMismatch: return "Застарілий код помилки двоканального приводу";
     case MotorFault::TrackOverrun: return "Вихід за межі робочої зони троса";
-    case MotorFault::TargetNotReached: return "Не досягнуто кінцевої точки. Перевірте підйом, тягу та енкодери; деталі в журналі ENDPOINT";
+    case MotorFault::TargetNotReached: return "Не досягнуто кінцевої точки. Перевірте навантаження, ESC і центральний енкодер; деталі в журналі ENDPOINT";
     default: return "";
   }
 }

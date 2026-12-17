@@ -46,14 +46,14 @@ canvas{display:block;width:100%;height:clamp(145px,24vh,230px);touch-action:pan-
  <p id="runSummary" style="white-space:pre-line;font-weight:650;line-height:1.55" hidden></p>
  <div class="charts">
   <section class="chart chart-current" id="pwmSection">
-   <h3>Командний ШІМ M1 / M2</h3><p id="pwmValues">Очікування даних…</p>
-   <div class="plot"><canvas id="pwmPlot" tabindex="0" aria-label="Командний ШІМ моторів. Стрілки гортатимуть історію."></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>M1 — блакитна лінія, M2 — жовта пунктирна. + вправо, − вліво, 0 — команда зупинки. Це командний PWM, не фізичний вимір GPIO.</p>
+   <h3>Команди DShot для ESC 1 і ESC 2</h3><p id="pwmValues">Очікування даних…</p>
+   <div class="plot"><canvas id="pwmPlot" tabindex="0" aria-label="Команди DShot. Стрілки гортатимуть історію."></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
+   <p>ESC 1 — суцільна лінія, ESC 2 — пунктирна. Знак указує напрямок, 0 означає команду зупинки.</p>
   </section>
   <section class="chart chart-current" id="speedSection">
-   <h3>Задана та фактична швидкість коліс</h3><p id="speedValues">Очікування даних…</p>
-   <div class="plot"><canvas id="speedPlot" tabindex="0" aria-label="Швидкість коліс, км/год"></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>M1 — блакитна, M2 — жовта, ціль — зелена. Швидкість за енкодерами, не незалежний вимір переміщення.</p>
+   <h3>Швидкість каретки</h3><p id="speedValues">Очікування даних…</p>
+   <div class="plot"><canvas id="speedPlot" tabindex="0" aria-label="Швидкість каретки, км/год"></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
+   <p>Суцільна лінія показує швидкість центрального енкодера, пунктирна — задану межу, зелена — швидкість за профілем.</p>
   </section>
   <section class="chart chart-current" id="currentSection">
    <h3>Сумарний струм каретки</h3><p id="values">Очікування вимірів…</p>
@@ -87,7 +87,7 @@ const out=document.getElementById("log"),state=document.getElementById("state");
 const byId=id=>document.getElementById(id);
 const power=byId("power"),carriage=byId("carriage");
 const history=[[],[]], pwmHistory=[[],[]], charts=[
- {id:"pwmPlot",unit:"%",pwm:true,series:[[2,"#E3AE70"],[3,"#D9D3BA"]]},
+ {id:"pwmPlot",unit:"DShot",pwm:true,series:[[2,"#E3AE70"],[3,"#D9D3BA"]]},
  {id:"currentPlot",unit:"А",series:[[2,"#A6C96D"],[3,"#D99A50"]]},
  {id:"voltagePlot",unit:"В",series:[[4,"#E3AE70"]]},
  {id:"chargePlot",unit:"%",series:[[7,"#A3E635"]]},
@@ -100,26 +100,21 @@ function formatRun(r){
  if(!r?.seen)return "";
  const num=(v,d=1)=>Number.isFinite(v)?v.toFixed(d):"—";
  const lines=[r.active?"ПОТОЧНИЙ ЗАПУСК":"ОСТАННІЙ ЗАПУСК"+(r.incomplete?" · дані неповні":""),
-  "Макс. середня швидкість коліс: "+num(r.peakKmh,2)+" км/год · ціль у цей момент: "+num(Math.abs(r.goalAtPeak),2)+" км/год",
+  "Пік швидкості каретки: "+num(r.peakKmh,2)+" км/год · ціль у цей момент: "+num(Math.abs(r.goalAtPeak),2)+" км/год",
   "Макс. ціль профілю: "+num(r.peakGoal,2)+" км/год · тривалість: "+num(r.elapsed/1000,1)+" с · виміри: "+(r.samples??0)];
- for(const [i,w] of (r.wheels||[]).entries()){
-  const reserve=Number.isFinite(w.capAtPeak)&&Number.isFinite(w.pwmAtPeak)?Math.max(0,w.capAtPeak-Math.abs(w.pwmAtPeak)):NaN;
-  lines.push("M"+(i+1)+" · "+num(Math.abs(w.speedAtPeak),2)+" км/год · "+num(Math.abs(w.rpmAtPeak),0)+" об/хв · PWM "+num(Math.abs(w.pwmAtPeak))+"% / "+num(w.capAtPeak)+"% · запас "+num(reserve)+" п.п.");
-  lines.push("    Піки M"+(i+1)+": "+num(w.peakKmh,2)+" км/год · "+num(w.peakRpm,0)+" об/хв · PWM "+num(w.peakPwm)+"% · до "+num(w.peakUse)+"% доступного діапазону");
- }
+ lines.push("Пік команди DShot · ESC 1 "+num(r.peakDshot1,0)+" · ESC 2 "+num(r.peakDshot2,0));
  if(Number.isFinite(r.peakA))lines.push("Пік струму: "+num(r.peakA,2)+" А"+(r.clipped?" (насичення; фактичний пік може бути більшим)":""));
  if(r.fault)lines.push("Завершення з помилкою"+(r.faultMotor?" M"+r.faultMotor:""));
  if(Number.isFinite(r.peakAt))lines.push("Час максимуму: "+num(r.peakAt/1000,1)+" с від запуску ESP32");
- lines.push("PWM і швидкість у момент спільного максимуму; піки окремих коліс можуть бути в інший час.");
  return lines.join("\n");
 }
 
 const amps=value=>isNumber(value)?value.toFixed(2)+" А":"—";
-const pwmText=v=>isNumber(v)?(v>0?"+":"")+v.toFixed(1)+"%":"—";
-const faultNames=["", "Енкодер", "Запис PWM", "Немає відліків", "Зворотний знак", "Розбіжність коліс", "Межа троса"];
-const pwmSummary=row=>row?"M1 "+pwmText(row[2])+" · M2 "+pwmText(row[3])+(row[4]?" · "+(faultNames[row[4]]||"Помилка")+(row[5]?" M"+row[5]:""):""):"Очікування даних…";
+const pwmText=v=>isNumber(v)?(v>0?"+":"")+v.toFixed(0):"—";
+const faultNames=["", "Енкодер", "Сигнал DShot", "Немає відліків", "Зворотний знак", "Застарілий код приводу", "Межа троса"];
+const pwmSummary=row=>row?"ESC 1 "+pwmText(row[2])+" · ESC 2 "+pwmText(row[3])+(row[4]?" · "+(faultNames[row[4]]||"Помилка")+(row[5]?" M"+row[5]:""):""):"Очікування даних…";
 const kmh=v=>isNumber(v)?v.toFixed(2)+" км/год":"—";
-const speedSummary=row=>row?"M1 "+kmh(row[6])+" · M2 "+kmh(row[7])+" · ціль "+kmh(row[8]):"Очікування даних…";
+const speedSummary=row=>row?"Фактична "+kmh(row[6])+" · задана межа "+kmh(row[7])+" · профіль "+kmh(row[8]):"Очікування даних…";
 // Both histories share the main ESP32 timeline.
 function pointsForSource(){
  const id=Number(carriage.value),a=history[id],b=pwmHistory[id];
@@ -192,8 +187,8 @@ function drawPlot(chart,points,start,end){
  }
  const span=Math.max(1000,end-start);
  const isCurrent=unit==="А", low=Math.min(...samples),high=Math.max(...samples);
- const min=chart.pwm?-100:chart.wheelSpeed?Math.min(0,Math.floor(low)):unit==="В"?Math.floor(low-.1):isCurrent?Math.min(0,Math.floor(low*2)/2):0;
- const max=unit==="%"?100:isCurrent?Math.min(currentAxisMax,Math.max(min+1,Math.ceil(high*2)/2)):Math.max(min+1,Math.ceil(high+.1));
+ const min=chart.pwm?-1000:chart.wheelSpeed?Math.min(0,Math.floor(low)):unit==="В"?Math.floor(low-.1):isCurrent?Math.min(0,Math.floor(low*2)/2):0;
+ const max=chart.pwm?1000:isCurrent?Math.min(currentAxisMax,Math.max(min+1,Math.ceil(high*2)/2)):Math.max(min+1,Math.ceil(high+.1));
  const divisions=chart.pwm?8:isCurrent?Math.round((max-min)*2):4;
  const x=at=>left+(at-start)/span*(right-left);
  const y=value=>bottom-(value-min)/(max-min)*(bottom-top);

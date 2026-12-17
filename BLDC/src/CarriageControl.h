@@ -47,9 +47,19 @@ class Carriage {
     const bool ok=executeImpl(cmd,now);
     if(!ok) {
       const auto s=status(now);
-      log("CMD_REJECT","op=%u mode=%u fault=%u motor=%u power=%u ready=%u center=%u cal=%u servo=%u quiet=%u",
-          unsigned(cmd.op),unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(sharedPower(now).reason),
-          unsigned(s.ready),unsigned(s.centered),unsigned(s.calibrated),unsigned(s.servo),unsigned(motors.pairQuiet(now)));
+      const bool quiet=motors.pairQuiet(now);
+      lastRejectAt_=now;
+      lastReject_=!traceLinkOk_?"link unavailable":!powerAllowed(now)?"power interlock":
+          motors.limitMask()?"limit switch open":s.fault!=MotorFault::None?motorFaultMessage(s.fault):
+          cmd.op==Op::Jog&&motors.jogNeedsRelease()?"manual duration limit; release jog control":
+          cmd.op==Op::Zero?"calibration precondition":newMotion&&cmd.op!=Op::Jog&&!s.centered?"position unreferenced":
+          !s.calibrated?"encoder calibration invalid":s.servo?"servo active":
+          (cmd.op==Op::SpeedProfile||cmd.op==Op::Zero)&&!quiet?"carriage not stationary":
+          cmd.op==Op::SpeedProfile?"invalid profile or NVS write failed":
+          cmd.op==Op::Target?"invalid target or motion interlock":"invalid command or incompatible mode";
+      log("CMD_REJECT","reason=%s op=%u mode=%u fault=%u motor=%u power=%u ready=%u center=%u cal=%u servo=%u quiet=%u",
+          lastReject_,unsigned(cmd.op),unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(sharedPower(now).reason),
+          unsigned(s.ready),unsigned(s.centered),unsigned(s.calibrated),unsigned(s.servo),unsigned(quiet));
     }
     if(ok && newMotion && motors.mode!=Mode::Idle && trace_) {
       const float cpm[2]={motors.traceCountsPerM(0),motors.traceCountsPerM(1)};
@@ -120,12 +130,13 @@ class Carriage {
     if (motors.mode == Mode::Park && cmd.op != Op::Park) motors.stop(now, "park interrupted");
     if (cmd.op == Op::Abort) { stop(now, "safety stop"); return true; }
     if (cmd.op == Op::Stop || cmd.op == Op::MotorStop) {
+      motors.releaseJog();
       const bool wheelTest = motors.mode == Mode::WheelTest;
 #ifndef BLDC_MIXED_GAN
       if (cmd.op == Op::Stop && !cmd.value && powerAllowed(now)) motors.requestSoftStop(now);
       else
 #endif
-        motors.stop(now, "command · DShot 0");
+        motors.stop(now, "operator stop: DShot 0");
       pairLight_=false;
       if (cmd.op == Op::Stop && !wheelTest) {
         if (powerAllowed(now)) servo.close(now);
@@ -245,7 +256,7 @@ class Carriage {
           }
         }
         motors.stop(now, battery.overCurrent ? "Matek overcurrent; motors and servo stopped" :
-            !linkOk ? "radio/shared interlock" : "Matek/power interlock");
+            !linkOk ? "link lost or shared interlock" : "Matek power interlock");
       }
     }
     motors.tick(now, permit, std::min(externalCapMps,UseIna226 && battery.batteryLow() ? LowBatteryMaxKmh / 3.6f : INFINITY),trackingCapMps);
@@ -381,6 +392,12 @@ class Carriage {
   uint16_t dshotLimit() const {return motors.dshotLimit();}
   uint16_t dshotOutput() const {return motors.dshotOutput();}
   bool encoderReverse() const {return motors.encoderReverse();}
+  bool centreEncoderValid() const {return motors.encodersReady;}
+  int64_t centreRawTicks() const {return motors.count[0];}
+  float centreReferenceM() const {return motors.referencePosition();}
+  float centreRelativeM() const {return motors.centreDistanceFromReference();}
+  const char* lastReject() const {return lastReject_;}
+  uint32_t lastRejectAt() const {return lastRejectAt_;}
   bool setEncoderReverse(bool reverse,uint32_t now){
     return !servo.enabled&&!servo.moving(now)&&motors.setEncoderReverse(reverse,now);
   }
@@ -446,6 +463,8 @@ class Carriage {
   }
   LastRunTrace *trace_=nullptr;
   uint32_t traceStopSequence_=0;
+  const char* lastReject_=nullptr;
+  uint32_t lastRejectAt_=0;
   bool traceLinkOk_=false, traceServoBeforeStop_=false, inaGrace_=false;
   MotorGroup motors{UseIna226 ? DriverPwmCeilingPercent : UnmonitoredPwmCeilingPercent};
   BatteryMonitor battery;
