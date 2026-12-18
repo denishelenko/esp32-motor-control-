@@ -4,8 +4,28 @@
 #include "../src/MotionProfile.h"
 #include "../src/MotionProgram.h"
 #include "../src/SpeedController.h"
+#include "../src/LightControl.h"
 
 using namespace bldc;
+
+constexpr bool checkLightOutputs() {
+  for (uint8_t mask=0;mask<=LightModeMask;++mask) {
+    const uint8_t state=encodeLightMask(mask);
+    const auto on=lightOutputs(state,false,false,0);
+    const auto blinkOff=lightOutputs(state,false,false,125);
+    const auto blocked=lightOutputs(state,true,true,0);
+    if (!validLight(state)||lightMask(state)!=mask) return false;
+    if (on.red!=bool(mask&LightRed)||on.green!=bool(mask&LightGreen)||on.strobe!=bool(mask&LightStrobe)) return false;
+    if (blinkOff.strobe||blocked.red||blocked.green||blocked.strobe) return false;
+  }
+  return true;
+}
+static_assert(checkLightOutputs());
+static_assert(encodeLightMask(LightStrobe)==3);
+static_assert(lightMask(toggleLight(encodeLightMask(7),LightRed))==(LightGreen|LightStrobe));
+static_assert(lightMask(toggleLight(LightMuted|DefaultLight,LightGreen))==LightGreen);
+static_assert(lightOutputs(DefaultLight,false,true,0).green&&lightOutputs(DefaultLight,false,true,0).strobe);
+
 
 constexpr uint32_t manualRampTime() {
   uint32_t elapsed=0;
@@ -127,6 +147,16 @@ constexpr bool profileValidationChecks() {
   return !record.valid();
 }
 static_assert(profileValidationChecks());
+static_assert(offsetof(MotionTuning,reservedV2)==8);
+constexpr bool legacyProfileChecks() {
+  MotionProfileRecord record{};
+  record.profile.tuning.reservedV2=25;
+  record.crc=MotionProfileRecord::checksum(record.profile);
+  if(!record.valid())return false;
+  record.profile.tuning.reservedV2=50;
+  return !record.valid()&&record.profile.valid();
+}
+static_assert(legacyProfileChecks());
 
 constexpr bool programChecks() {
   LadderStep ladder;

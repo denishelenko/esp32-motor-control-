@@ -6,7 +6,6 @@ namespace bldc {
 constexpr float SharedMaxKmh = 15.f;
 constexpr unsigned SharedMaxPreset = 15;
 constexpr float SharedMinimumGapM = .30f;
-constexpr float SharedWheelFaultM = .20f;
 constexpr float RuntimeCentreReserveM = .30f;
 constexpr float CalibrationEndReserveM = .10f;
 // Initial engineering estimate; verify braking and body clearance on the real cable.
@@ -38,26 +37,14 @@ struct RuntimeSharedGeometry {
 };
 
 // Calibration may cross virtual zones, but not the estimated physical ends.
-inline float calibrationRoom(float leftCentre,float rightCentre,float physicalLimit,int direction) {
-  if(!std::isfinite(leftCentre)||!std::isfinite(rightCentre)||
-     !std::isfinite(physicalLimit)||physicalLimit<=0||(direction!=1&&direction!=-1))return -INFINITY;
-  return direction>0?physicalLimit-std::max(leftCentre,rightCentre):
-      std::min(leftCentre,rightCentre)+physicalLimit;
+inline float calibrationRoom(float centre,float physicalLimit,int direction) {
+  if(!std::isfinite(centre)||!std::isfinite(physicalLimit)||physicalLimit<=0||
+     (direction!=1&&direction!=-1))return -INFINITY;
+  return physicalLimit-direction*centre;
 }
-// Use both estimates of each inner axle, never their optimistic average.
-inline float conservativeAxleGap(float l1,float r1,float l2,float r2,float base) {
-  if(!std::isfinite(l1)||!std::isfinite(r1)||!std::isfinite(l2)||!std::isfinite(r2)||
-     !std::isfinite(base)||base<=0)return NAN;
-  return std::min(l2,r2-base)-std::max(r1,l1+base);
-}
-// Axles are measured in the shared coordinate system.
-inline bool sharedJogRoom(const RuntimeSharedGeometry& g,int side,int direction,
-                          float leftAxle,float rightAxle,float margin) {
-  if(!g.valid()||(side!=-1&&side!=1)||(direction!=-1&&direction!=1)||
-     !std::isfinite(leftAxle)||!std::isfinite(rightAxle)||!std::isfinite(margin))return false;
-  const float l=leftAxle+g.wheelbase*.5f,r=rightAxle-g.wheelbase*.5f;
-  const float room=direction>0?g.high(side)-std::max(l,r):std::min(l,r)-g.low(side);
-  return room>std::max(0.f,margin);
+inline float innerAxleGap(float first,float second,float base) {
+  if(!std::isfinite(first)||!std::isfinite(second)||!std::isfinite(base)||base<=0)return NAN;
+  return second-first-base;
 }
 inline bool normalizeSharedTarget(const RuntimeSharedGeometry& g,int side,float& x) {
   constexpr float tolerance=.001f;

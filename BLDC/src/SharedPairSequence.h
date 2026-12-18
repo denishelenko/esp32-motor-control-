@@ -11,7 +11,6 @@ constexpr float PairClearanceM=.30f, PairStageReserveM=.25f;
 constexpr float PairLeadM=1.f, PairFollowM=2.f, PairGoalM=1.f;
 constexpr float SharedAlignMarginM=.08f;
 constexpr float PairTestMaxMps=1.00f, PairSettleM=.03f;
-constexpr float PairWheelFaultM=SharedWheelFaultM, PairWheelWarnM=.02f, PairWheelSlowM=.12f;
 constexpr float PairBrakeMps2=.8f, PairLatencyS=.25f;
 constexpr uint32_t PairPhaseTimeoutMs=120000, PairQuietMs=350;
 
@@ -71,11 +70,6 @@ inline float pairTrackingCap(PairPhase phase,unsigned i,float x1,float x2,int di
   if((phase==PairPhase::StageRight||phase==PairPhase::Pass)&&dir1!=0&&dir1==dir2)
     return std::min(hardCap,pairFollowCap(i,x2-x1,dir1));
   return hardCap;
-}
-inline float pairWheelTargetCap(float error) {
-  if(!std::isfinite(error)||std::fabs(error)>=PairWheelFaultM)return 0.f;
-  const float fraction=std::clamp((std::fabs(error)-PairWheelWarnM)/(PairWheelSlowM-PairWheelWarnM),0.f,1.f);
-  return PairTestMaxMps-(PairTestMaxMps-.25f)*fraction;
 }
 inline bool pairAligning(PairPhase p) {
   return p>=PairPhase::AlignArm && p<=PairPhase::AlignDisarm;

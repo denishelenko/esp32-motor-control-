@@ -7,38 +7,14 @@
 #include "RoleMapping.h"
 
 namespace bldc {
-struct MotorSettings {
-  uint8_t pwmA, pwmB, encoderA, encoderB;
-  bool reverseMotor, reverseEncoder;
-  float countsPerMeter;
-  float dutyMultiplier;
-  float maxCountsPerSecond;
-  float wheelCircumferenceMm;
-  double countsPerWheelTurn;
-
-  constexpr float effectiveCountsPerMeter() const {
-    if (countsPerMeter > 0) return countsPerMeter;
-    if (wheelCircumferenceMm <= 0 || countsPerWheelTurn <= 0) return 0;
-    return countsPerWheelTurn * 1000.0f / wheelCircumferenceMm;
-  }
+struct EncoderSettings {
+  uint8_t encoderA, encoderB;
+  bool reverseEncoder;
 };
+constexpr EncoderSettings CentreEncoder{42,41,BLDC_ENCODER_REVERSE};
 constexpr float WheelDiameterMm = BLDC_ENCODER_DIAMETER_MM;
 constexpr float WheelCircumferenceMm = WheelDiameterMm * 3.14159265358979323846f;
 constexpr float CentreCountsPerM = BLDC_ENCODER_COUNTS_PER_TURN * 1000.f / WheelCircumferenceMm;
-constexpr MotorSettings Motors[2] = {
-    {4,4,42,41,BLDC_M1_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,0.f,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN},
-    {5,5,42,41,BLDC_M2_REVERSE,BLDC_ENCODER_REVERSE,CentreCountsPerM,1.f,0.f,WheelCircumferenceMm,BLDC_ENCODER_COUNTS_PER_TURN}
-};
-// Initial values for carriage 2. Verify its wiring and encoder signs separately.
-constexpr MotorSettings Carriage2Motors[2] = {
-    {1, 2, 5, 4, false, false, 0, 1.0f, 0, 219.91148575f, 409.2},  // M1A, M1B, encoder A, B
-    {42, 41, 7, 6, false, false, 0, 1.0f, 0, 219.91148575f, 409.2}  // M2A, M2B, encoder A, B
-};
-constexpr const MotorSettings (&motorSettingsFor(bool carriage2))[2] {
-  return carriage2 ? Carriage2Motors : Motors;
-}
-constexpr double NominalCountsPerWheel = BLDC_ENCODER_COUNTS_PER_TURN;
-constexpr float NominalWheelRpm = 0.f;
 constexpr uint8_t ServoPin=1, StrobePin=40, GreenPin=39, RedPin=2;
 #if BLDC_ROLE != 0 && BLDC_ROLE != 1
 #error BLDC supports Single or Main
@@ -53,7 +29,6 @@ constexpr float MotorOverCurrentTripA = 8.192f; // Total current through Matek E
 constexpr float MinMotorOverCurrentTripA = 0.5f, MaxMotorOverCurrentTripA = 8.192f;
 constexpr uint32_t OverCurrentConfirmMs = 500;
 constexpr uint32_t MinOverCurrentConfirmMs = 500, MaxOverCurrentConfirmMs = 10000;
-constexpr uint32_t HighCurrentGuardUa = 6000000U, HighCurrentGuardMs = 3000U;
 constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 // True when the motor supply is wired directly to the 6S battery through the shunt.
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at fixed voltage.
@@ -96,7 +71,6 @@ constexpr float SharedEdgeReserveM = 0.5f;
 constexpr float SharedCenterGapM = 1.0f;
 // Distance along the cable between the centres of the left and right wheels.
 constexpr float WheelbaseMm = 283.161f;
-constexpr bool Motor1OnRight = true;
 constexpr float HalfWheelbaseM = WheelbaseMm / 2000.0f;
 constexpr float LimitM = OuterWheelLimitM - HalfWheelbaseM;  // Carriage centre at the outer wheel limit.
 constexpr float RailCommandToleranceM = 0.001f;  // JSON round trip of slider endpoints.
@@ -128,20 +102,16 @@ inline int presetCode(float kmh) {
 constexpr uint8_t DriverPwmCeilingPercent = BLDC_MAX_DUTY_PERCENT;
 constexpr uint8_t UnmonitoredPwmCeilingPercent = 35;
 constexpr uint8_t DefaultMaxPwmPercent = DriverPwmCeilingPercent;
-constexpr float DriverDutyRisePerSecond = .50f;
 constexpr float ManualJogDutyRisePerSecond = 1.f;
 constexpr float TravelDutyRisePerSecond = 1.5f;
 constexpr float SpeedKp = 0.045f;
 constexpr float SpeedKi = 0.12f;
-constexpr uint32_t RampDownMs = 450;
 constexpr uint8_t DefaultStartSpeedDkmh = 20, DefaultFinishSpeedDkmh = 20;
 constexpr uint8_t MinProfileSpeedDkmh = 5, MaxProfileSpeedDkmh = 50;
 constexpr uint8_t DefaultDecelDm = 15, MinDecelDm = 5, MaxDecelDm = 100;
 constexpr float FinalBrakeM = 0.015f;
 constexpr float TargetToleranceM = 0.01f;
-constexpr float ProgramOvershootToleranceM = 0.05f;
 constexpr float FinalCreepMps = 0.10f;
-constexpr float FinalApproachMaxMps = 0.30f;
 constexpr uint32_t BrakeQuietMs = 200, FinalApproachTimeoutMs = 5000;
 static_assert(MinDecelDm <= DefaultDecelDm && DefaultDecelDm <= MaxDecelDm);
 static_assert(MinDecelDm / 10.0f > FinalBrakeM &&

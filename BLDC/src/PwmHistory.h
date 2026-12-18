@@ -4,8 +4,8 @@
 namespace bldc {
 struct PwmPoint {
   uint32_t at;
-  int16_t m1, m2;
-  uint8_t carriage, fault, faultMotor;
+  int16_t command;
+  uint8_t carriage, fault;
   int16_t actual, requested, profile;
   bool speedValid;
 };
@@ -14,9 +14,9 @@ struct PwmPoint {
 template<uint32_t Capacity>
 class PwmHistory {
  public:
-  void record(uint32_t now, uint8_t carriage, int16_t m1, int16_t m2,
-              uint8_t fault, uint8_t faultMotor, int16_t actual=0, int16_t requested=0, int16_t profile=0,bool speedValid=false) {
-    points_[end_ % Capacity] = {now, m1, m2, carriage, fault, faultMotor,actual,requested,profile,speedValid};
+  void record(uint32_t now, uint8_t carriage, int16_t command,
+              uint8_t fault, int16_t actual=0, int16_t requested=0, int16_t profile=0,bool speedValid=false) {
+    points_[end_ % Capacity] = {now, command, carriage, fault,actual,requested,profile,speedValid};
     ++end_;
   }
   uint32_t end() const { return end_; }

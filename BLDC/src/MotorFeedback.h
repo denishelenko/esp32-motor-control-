@@ -2,13 +2,13 @@
 #include <stdint.h>
 
 namespace bldc {
-// Feedback supervision counts actual powered time, not wall time at zero PWM.
+// Count time with a nonzero drive command.
 class MotorFeedbackCheck {
  public:
-  static constexpr int MeaningfulDuty=64; // 6.26% of 10-bit PWM.
+  static constexpr int MeaningfulDuty=64;
   static constexpr uint32_t StartupPoweredMs=1600, StartupLoadedMs=900;
   static constexpr uint32_t RunningPoweredMs=1100, RunningLoadedMs=500;
-  static constexpr uint32_t WarnPoweredMs=350, WarnLoadedMs=150, ReverseConfirmMs=80;
+  static constexpr uint32_t ReverseConfirmMs=80;
   static constexpr int64_t ProgressTicks=2, ReverseTicks=4;
   void reset() {
     direction_=0;duty_=0;poweredMs_=loadedMs_=0;
@@ -44,12 +44,6 @@ class MotorFeedbackCheck {
     }
     return false;
   }
-  bool suspect() const {
-    return direction_ && (poweredMs_>=WarnPoweredMs || loadedMs_>=WarnLoadedMs);
-  }
-  uint32_t poweredMs() const{return poweredMs_;}
-  uint32_t loadedMs() const{return loadedMs_;}
-  bool motionSeen() const{return seenMotion_;}
  private:
   void advance(uint32_t now) {
     const uint32_t dt=now-at_;at_=now;

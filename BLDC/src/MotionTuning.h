@@ -18,12 +18,13 @@ struct MotionTuning {
     approachModel=uint8_t(std::lround((factor-.5f)*20))|uint8_t(std::lround((gain-.5f)*10)<<4);
     return true;
   }
-  uint8_t startDs=3, accelDkmh=100, decelDkmh=40, balancePct=50, stopMm=15;
+  // Byte 8 is covered by the v2 CRC and radio layout.
+  uint8_t startDs=3, accelDkmh=100, decelDkmh=40, reservedV2=50, stopMm=15;
   uint8_t accelShare=15, brakeShare=20;
   constexpr bool valid() const {
     return (approachModel&15)<=9 && accelShare>=10 && brakeShare>=5 && accelShare<=70 && brakeShare<=70 && accelShare+brakeShare<=90 && holdDm<=100 && accelDm>=1 && accelDm<=100 && finalCm>=5 && finalCm<=100 &&
       startDs>=1 && startDs<=30 &&
-      accelDkmh>=5 && accelDkmh<=100 && decelDkmh>=5 && decelDkmh<=100 && balancePct>=5 && balancePct<=50 && stopMm>=11 && stopMm<=100 && stopMm<finalCm*10;
+      accelDkmh>=5 && accelDkmh<=100 && decelDkmh>=5 && decelDkmh<=100 && stopMm>=11 && stopMm<=100 && stopMm<finalCm*10;
   }
 };
 static_assert(sizeof(MotionTuning)==12, "Compact radio settings");

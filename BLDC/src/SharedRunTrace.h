@@ -15,9 +15,9 @@ struct SharedNodeTrace {
   int32_t centreCount=0;
   float centreCps=0,centreVelocity=0,position=0,target=0,left=0,right=0;
   float amps=0,peakA=0,startPeakA=0,tripA=0,limitA=0;
-  int16_t pwm[2]{}, targetCentiKmh=0;
+  int16_t command=0, targetCentiKmh=0;
   uint16_t mv=0,flags=0;
-  uint8_t mode=0,fault=0,faultMotor=0,servoAngle=0,powerFlags=0;
+  uint8_t mode=0,fault=0,servoAngle=0,powerFlags=0;
   SharedPowerTrace power{};
 };
 struct SharedTraceRow {
@@ -60,7 +60,7 @@ class SharedRunTrace {
     if(now-quietAt>=TailMs){finishedAt=now;collecting=false;complete=true;}
   }
   static const char* NodeHeader() {
-    return "mode,fault,faultMotor,flags,positionM,targetM,derivedLeftAxleM,derivedRightAxleM,centreRelativeTicks,centreCountsPerSecond,actualKmh,profileKmh,dshotEsc1,dshotEsc2,volts,amps,peakA,startPeakA,tripA,limitA,powerFlags,powerReason,powerAgeMs,minMv,tripMv,lowSamples,servoAngle";
+    return "mode,fault,flags,positionM,targetM,derivedLeftAxleM,derivedRightAxleM,centreRelativeTicks,centreCountsPerSecond,actualKmh,profileKmh,dshot,volts,amps,peakA,startPeakA,tripA,limitA,powerFlags,powerReason,powerAgeMs,minMv,tripMv,lowSamples,servoAngle";
   }
   int csvRow(char* out,size_t cap,size_t i) const {
     if(i>=size())return -1;
@@ -72,11 +72,11 @@ class SharedRunTrace {
       double(r.cap1*3.6f),double(r.cap2*3.6f),r.block,r.event);
     if(n<0||size_t(n)>=cap)return -1;
     for(const auto& s:r.node) {
-      const int k=snprintf(out+n,cap-n,",%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%ld,%.2f,%.3f,%.3f,%u,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%lu,%u,%u,%u,%u",
-        unsigned(s.mode),unsigned(s.fault),unsigned(s.faultMotor),unsigned(s.flags),
+      const int k=snprintf(out+n,cap-n,",%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%ld,%.2f,%.3f,%.3f,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%lu,%u,%u,%u,%u",
+        unsigned(s.mode),unsigned(s.fault),unsigned(s.flags),
         double(s.position),double(s.target),double(s.left),double(s.right),
         (long)s.centreCount,double(s.centreCps),double(s.centreVelocity*3.6f),double(s.targetCentiKmh/100.f),
-        unsigned(bldcDshotValue(unsigned(abs(s.pwm[0])))),unsigned(bldcDshotValue(unsigned(abs(s.pwm[1])))),
+        unsigned(bldcDshotValue(unsigned(abs(s.command)))),
         double(s.mv/1000.f),double(s.amps),double(s.peakA),
         double(s.startPeakA),double(s.tripA),double(s.limitA),unsigned(s.powerFlags),
         unsigned(s.power.reason),(unsigned long)s.power.age,unsigned(s.power.minimumMv),
