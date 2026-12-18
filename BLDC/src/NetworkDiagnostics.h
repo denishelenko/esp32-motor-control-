@@ -10,6 +10,7 @@ struct NetworkDiagnostics {
   std::atomic<uint32_t> disconnects{0}, gotIp{0}, reason{0};
   uint32_t wsOpened=0, wsClosed=0, leaseTimeouts=0, lastTick=0, maxLoopGap=0, frames=0, lastBroadcast=0, maxBroadcastGap=0;
   uint32_t maxHttpServiceMs=0,maxWsServiceMs=0,maxSendMs=0;
+  uint32_t maxWifiServiceMs=0,maxOtaServiceMs=0;
   void begin(bool station) {
     if (!station) return;
     WiFi.onEvent([this](WiFiEvent_t, WiFiEventInfo_t info) {
@@ -35,6 +36,7 @@ struct NetworkDiagnostics {
     d["operator_timeouts"]=leaseTimeouts; d["max_loop_gap_ms"]=maxLoopGap;
     d["frames"]=frames; d["last_broadcast_ms"]=lastBroadcast; d["max_broadcast_gap_ms"]=maxBroadcastGap;
     d["max_http_service_ms"]=maxHttpServiceMs; d["max_ws_service_ms"]=maxWsServiceMs; d["max_ws_send_ms"]=maxSendMs;
+    d["max_wifi_service_ms"]=maxWifiServiceMs; d["max_ota_service_ms"]=maxOtaServiceMs;
     d["free_heap"]=ESP.getFreeHeap(); d["min_free_heap"]=ESP.getMinFreeHeap(); d["reset_reason"]=int(esp_reset_reason());
   }
 };

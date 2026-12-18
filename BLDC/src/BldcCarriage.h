@@ -21,6 +21,7 @@
 #include "SharedUiState.h"
 #include "SharedPairSequence.h"
 #include "NetworkDiagnostics.h"
+#include "ControlQueue.h"
 #include "NetworkHistory.h"
 #include "NetworkPage.h"
 #include "LastRunPage.h"
@@ -80,6 +81,7 @@ struct Frame { Packet packet; uint32_t receivedAt; int8_t rssi; };
 
 template<int Role, bool UseIna226>
 class Firmware {
+  static constexpr bool SplitTasks=Role==0&&HomeWifi&&!MixedGan&&!BLDC_ENABLE_RADIO;
  public:
   void begin() {
     eventLog.begin(Role == 2 ? 2 : 1);
@@ -148,7 +150,7 @@ class Firmware {
     }
 #if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
 #ifndef BLDC_MIXED_GAN
-    server_.addMiddleware([this](WebServer &server, Middleware::Callback next) -> bool {
+    if constexpr(!SplitTasks) server_.addMiddleware([this](WebServer &server, Middleware::Callback next) -> bool {
       if (criticalStandby_) {
         // Read-only diagnostics remain available during battery lock.
         const String uri=server.uri();
@@ -159,40 +161,40 @@ class Firmware {
       }
       return next();
     });
-    server_.on("/battery/status", HTTP_GET, [this] { serveBatteryStatus(); });
-    server_.on("/battery/restart", HTTP_POST, [this] {
+    registerHttp("/battery/status", HTTP_GET, [this] { serveBatteryStatus(); });
+    registerHttp("/battery/restart", HTTP_POST, [this] {
       if(!criticalStandby_ || !local_.batteryRestartReady(millis())) {
-        server_.send(409,"text/plain; charset=utf-8","Потрібні стабільна напруга від 10,2 В та нерухомі приводи.");return;
+        httpSend(409,"text/plain; charset=utf-8","Потрібні стабільна напруга від 10,2 В та нерухомі приводи.");return;
       }
-      server_.send(200,"text/plain; charset=utf-8","Перезапуск. Повторно позначте фізичний центр перед рухом.");
+      httpSend(200,"text/plain; charset=utf-8","Перезапуск. Повторно позначте фізичний центр перед рухом.");
       batteryRestartAt_=millis();batteryRestartRequested_=true;
     });
 #endif
-    server_.on("/logs2", HTTP_GET, [this] { serveRunPage(); });
-    server_.on("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
-    server_.on("/logs2/data", HTTP_GET, [this] { serveRunData(); });
+    registerHttp("/logs2", HTTP_GET, [this] { serveRunPage(); });
+    registerHttp("/logs2/meta", HTTP_GET, [this] { serveRunMeta(); });
+    registerHttp("/logs2/data", HTTP_GET, [this] { serveRunData(); });
     if constexpr (Role == 2) {
-      server_.on("/logs", HTTP_GET, [this] {
+      registerHttp("/logs", HTTP_GET, [this] {
         String html(LOG_HTML);
         html.replace("Журнал BLDC","Журнал BLDC · K2");
         html.replace("<a href=\"/\">Керування</a>","<a href=\"/logs2\">Останній запуск K2</a> · <a href=\"/battery/status\">Живлення</a>");
-        server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/html; charset=utf-8",html);
+        httpHeader("Cache-Control","no-store");httpSend(200,"text/html; charset=utf-8",html);
       });
-      server_.on("/logs/events",HTTP_GET,[this]{serveEventLog();});
-      server_.on("/logs/network",HTTP_GET,[this]{serveNetworkHistory();});
-      server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
-      server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
+      registerHttp("/logs/events",HTTP_GET,[this]{serveEventLog();});
+      registerHttp("/logs/network",HTTP_GET,[this]{serveNetworkHistory();});
+      registerHttp("/network", HTTP_GET, [this] { serveNetworkPage(); });
+      registerHttp("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
     }
     if constexpr (Role == 2) {
 #ifndef BLDC_MIXED_GAN
-      server_.on("/", HTTP_GET, [this] {
+      registerHttp("/", HTTP_GET, [this] {
         if (criticalStandby_) { serveBatteryPage(); return; }
         if constexpr(HomeWifi) {
           const String target=String("http://")+(SwapCarriageRoles?RemoteHostName:SiteHostName)+".local/?carriage=2";
-          server_.sendHeader("Location",target);server_.sendHeader("Cache-Control","no-store");
-          server_.send(302,"text/plain; charset=utf-8","Керування K2 через головну каретку");
+          httpHeader("Location",target);httpHeader("Cache-Control","no-store");
+          httpSend(302,"text/plain; charset=utf-8","Керування K2 через головну каретку");
         } else {
-          server_.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><p>Для керування підключіться до Wi-Fi головної каретки.</p><a href='http://192.168.4.1/?carriage=2'>Керування K2</a> · <a href='/logs'>Журнал K2</a> · <a href='/logs2'>Останній запуск</a> · <a href='/battery/status'>Живлення</a> · <a href='/network'>Мережа</a>");
+          httpSend(200,"text/html; charset=utf-8","<meta charset='utf-8'><p>Для керування підключіться до Wi-Fi головної каретки.</p><a href='http://192.168.4.1/?carriage=2'>Керування K2</a> · <a href='/logs'>Журнал K2</a> · <a href='/logs2'>Останній запуск</a> · <a href='/battery/status'>Живлення</a> · <a href='/network'>Мережа</a>");
         }
       });
 #endif
@@ -210,29 +212,30 @@ class Firmware {
           return next();
         });
       }
-      server_.on("/", [this] { server_.sendHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false");
+      registerHttp("/", [this] { httpHeader("Cache-Control", "no-store"); String html(WEB_HTML); html.replace("__SINGLE__", Role == 0 ? "true" : "false"); html.replace("__MIXED_GAN__", MixedGan ? "true" : "false"); html.replace("__SHARED__", SharedCable && Role != 0 ? "true" : "false");
         if constexpr(SwapCarriageRoles) {
           html.replace("<h1>Дві каретки</h1>","<h1>Дві каретки · 2/1</h1>");
           html.replace("data-carriage=\"1\"","data-carriage=\"1\" title=\"K1 · фізична каретка 2\"");
           html.replace("data-carriage=\"2\"","data-carriage=\"2\" title=\"K2 · фізична каретка 1\"");
         }
         html.replace("<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a>",
-          "<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a><a class=\"logLink\" href=\"/logs2\" target=\"_blank\" rel=\"noopener\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
-      server_.on("/logs", HTTP_GET, [this] { server_.sendHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); server_.send(200, "text/html; charset=utf-8", html); });
-      server_.on("/logs/events", HTTP_GET, [this] { serveEventLog(); });
-      server_.on("/logs/shared", HTTP_GET, [this] {
-        server_.sendHeader("Cache-Control","no-store");
-        server_.send(200,"text/html; charset=utf-8",SHARED_LOG_HTML);
+          "<a class=\"logLink\" href=\"/logs\" target=\"_blank\" rel=\"noopener\">Журнал</a><a class=\"logLink\" href=\"/logs2\" target=\"_blank\" rel=\"noopener\">Останній запуск</a>"); httpSend(200, "text/html; charset=utf-8", html); });
+      registerHttp("/logs", HTTP_GET, [this] { httpHeader("Cache-Control", "no-store"); String html(LOG_HTML); html.replace("<a href=\"/\">Керування</a>","<a href=\"/\">Керування</a> · <a href=\"/logs2\">Останній запуск</a>"); httpSend(200, "text/html; charset=utf-8", html); });
+      registerHttp("/logs/events", HTTP_GET, [this] { serveEventLog(); });
+      registerHttp("/logs/shared", HTTP_GET, [this] {
+        httpHeader("Cache-Control","no-store");
+        httpSend(200,"text/html; charset=utf-8",SHARED_LOG_HTML);
       });
-      server_.on("/logs/shared/data", HTTP_GET, [this] { serveSharedLog(); });
-      server_.on("/logs/shared/run/meta", HTTP_GET, [this] { serveSharedRunMeta(); });
-      server_.on("/logs/shared/run/data", HTTP_GET, [this] { serveSharedRunData(); });
-      server_.on("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
-      server_.on("/network", HTTP_GET, [this] { serveNetworkPage(); });
-      server_.on("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
+      registerHttp("/logs/shared/data", HTTP_GET, [this] { serveSharedLog(); });
+      registerHttp("/logs/shared/run/meta", HTTP_GET, [this] { serveSharedRunMeta(); });
+      registerHttp("/logs/shared/run/data", HTTP_GET, [this] { serveSharedRunData(); });
+      registerHttp("/logs/network", HTTP_GET, [this] { serveNetworkHistory(); });
+      registerHttp("/network", HTTP_GET, [this] { serveNetworkPage(); });
+      registerHttp("/network/status", HTTP_GET, [this] { serveNetworkStatus(); });
       server_.begin();
       socket_.begin();
       socket_.onEvent([this](uint8_t client, WStype_t type, uint8_t *data, size_t length) {
+        if(splitEnabled()){enqueueUi(client,type,data,length);return;}
         if constexpr (!HomeWifi && !MixedGan) {
           if (type == WStype_CONNECTED || type == WStype_TEXT) wakeApStandby(millis());
         }
@@ -260,34 +263,59 @@ class Firmware {
     if constexpr (Role != 0 && BLDC_ENABLE_RADIO) {
       if(identityOk_)startRadio();
     } else log("RADIO","ESP-NOW disabled; local Wi-Fi active");
+    if constexpr(SplitTasks) {
+#ifndef BLDC_MIXED_GAN
+      server_.onNotFound([this]{
+        if(criticalStandby_&&splitEnabled())dispatchHttp([this]{serveBatteryPage();});
+        else if(criticalStandby_)serveBatteryPage();
+        else server_.send(404,"text/plain","Not found");
+      });
+#endif
+      startSplitTasks();
+    }
   }
 
   void tick() {
+    if(splitEnabled()){delay(1000);return;}
+    tickCore();
+  }
+ private:
+  void tickCore() {
 #ifndef BLDC_MIXED_GAN
     if constexpr (UseIna226 && InaMeasuresBatteryFeed) {
       if (criticalStandby_) { tickCriticalStandby(); return; }
     }
 #endif
     networkDiag_.tick(millis());
-    if constexpr (HomeWifi) serviceHomeWifi();
-    if (otaReady_) ArduinoOTA.handle();
+    if(!splitEnabled()) {
+      if constexpr (HomeWifi) {
+        const uint32_t at=millis();serviceHomeWifi();
+        networkDiag_.maxWifiServiceMs=std::max(networkDiag_.maxWifiServiceMs,uint32_t(millis()-at));
+      }
+      if (otaReady_) {
+        const uint32_t at=millis();ArduinoOTA.handle();
+        networkDiag_.maxOtaServiceMs=std::max(networkDiag_.maxOtaServiceMs,uint32_t(millis()-at));
+      }
+    }
     if(!identityOk_){
       // Diagnostics remain available; command handlers reject operation.
       if constexpr (Role!=2) {
-        server_.handleClient();socket_.loop();
+        if(!splitEnabled()){server_.handleClient();socket_.loop();}
         if(millis()-broadcastAt_>=200)broadcast(millis());
       }
       delay(1);return;
     }
     if constexpr (Role != 2) {
       expireOperator(millis());
-      uint32_t at=millis();
-      if (!sharedInterlockActive() || sharedHttpSafe(millis())) server_.handleClient();
-      networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
-      expireOperator(millis());
-      at=millis();
-      socket_.loop();
-      networkDiag_.maxWsServiceMs=std::max(networkDiag_.maxWsServiceMs,uint32_t(millis()-at));
+      if(!splitEnabled()){
+        uint32_t at=millis();
+        if (!sharedInterlockActive() || sharedHttpSafe(millis())) server_.handleClient();
+        networkDiag_.maxHttpServiceMs=std::max(networkDiag_.maxHttpServiceMs,uint32_t(millis()-at));
+        expireOperator(millis());
+        at=millis();
+        socket_.loop();
+        networkDiag_.maxWsServiceMs=std::max(networkDiag_.maxWsServiceMs,uint32_t(millis()-at));
+      }
     }
     const uint32_t now = millis();
     if constexpr (Role != 2) expireOperator(now);
@@ -457,8 +485,8 @@ class Firmware {
  private:
 #if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
   void runError(int code,const char *message) {
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(code,"text/plain; charset=utf-8",message);
+    httpHeader("Cache-Control", "no-store");
+    httpSend(code,"text/plain; charset=utf-8",message);
   }
   bool runDownloadSafe(uint32_t now) const {
     if constexpr(Role==1) if(sharedInterlockActive())return sharedHttpSafe(now);
@@ -481,7 +509,7 @@ class Firmware {
     } else nav="<a href=\"/logs2\">Оновити сторінку</a><a href=\"/network\">Мережа</a>";
     html.replace("__NAV__",nav);
     html.replace("__DEVICE__",Role==2?"BK2 · Remote":"BK1 · Main / Single");
-    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/html; charset=utf-8",html);
+    httpHeader("Cache-Control","no-store");httpSend(200,"text/html; charset=utf-8",html);
   }
   const LastRunTrace* completedRun() {
     if(!runDownloadSafe(millis())){runError(409,"Завантаження заблоковано під час руху.");return nullptr;}
@@ -516,6 +544,11 @@ class Firmware {
         (unsigned long)networkDiag_.maxLoopGap,(unsigned long)networkDiag_.maxWsServiceMs,(unsigned long)maxJsonUs_,
         (unsigned long)local_.maxEncoderUs(),(unsigned long)local_.maxPowerUs(),(unsigned long)local_.maxNvsUs(),
         (unsigned long)local_.maxRmtUs(),(unsigned long)eventLog.maxAppendUs());header+=line;
+    snprintf(line,sizeof(line),"Network timing maxima: httpMs=%lu wsMs=%lu sendMs=%lu wifiMs=%lu otaMs=%lu motionGapMs=%lu queueDrop=%lu stale=%lu replyDrop=%lu\n",
+        (unsigned long)networkDiag_.maxHttpServiceMs,(unsigned long)networkDiag_.maxWsServiceMs,
+        (unsigned long)networkDiag_.maxSendMs,(unsigned long)networkDiag_.maxWifiServiceMs,
+        (unsigned long)networkDiag_.maxOtaServiceMs,(unsigned long)control_.motionGapMs.load(),
+        (unsigned long)control_.dropped.load(),(unsigned long)control_.stale.load(),(unsigned long)control_.replyDrops.load());header+=line;
     snprintf(line,sizeof(line),"DShot timing maxima: commandGapMs=%lu completedFrameGapMs=%lu\n",
         (unsigned long)local_.maxCommandGapMs(),(unsigned long)local_.maxDshotGapMs());header+=line;
     if(local_.lastFaultReset()) {
@@ -546,17 +579,17 @@ class Firmware {
     header+="Sampling: 20ms nominal, body 500ms. Sections may overlap; sensor ages and validity are explicit. Pre-stop power uses the stop observation, not an earlier raw sample. Position uses the calibrated cable centre.\n";
     header+="Segment phase: 0=none 1=A-B 2=B-C 3=C-D. Output cause records the controller action, not an ESC measurement.\n";
     header+=LastRunTrace::CsvHeader;d["header"]=header;
-    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json",body);
+    String body;serializeJson(d,body);httpHeader("Cache-Control","no-store");httpSend(200,"application/json",body);
   }
   void serveRunData() {
     const auto *r=completedRun();if(!r)return;
-    const auto boot=strtoul(server_.arg("boot").c_str(),nullptr,10),run=strtoul(server_.arg("run").c_str(),nullptr,10);
+    const auto boot=strtoul(httpArg("boot").c_str(),nullptr,10),run=strtoul(httpArg("run").c_str(),nullptr,10);
     if(boot!=boot_ || run!=r->id){runError(409,"Звіт змінився; завантажте заново.");return;}
-    const size_t after=strtoul(server_.arg("after").c_str(),nullptr,10);
+    const size_t after=strtoul(httpArg("after").c_str(),nullptr,10);
     if(after>=r->rowCount()){runError(400,"Некоректний курсор.");return;}
     String body;body.reserve(12*420);char line[512];
     for(size_t i=after;i<std::min(r->rowCount(),after+12);++i){const int n=r->csvRow(line,sizeof(line),i);if(n<0 || size_t(n)>=sizeof(line)){runError(500,"Рядок CSV не помістився в буфер.");return;}body+=line;}
-    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
+    httpHeader("Cache-Control","no-store");httpSend(200,"text/plain; charset=utf-8",body);
   }
 #endif
   bool enterCriticalStandby(uint32_t now) {
@@ -575,15 +608,17 @@ class Firmware {
         linked_ = false;
       }
       local_.enterBatteryStandby();
-      if (otaReady_) { ArduinoOTA.end(); otaReady_ = false; }
-      if constexpr (HomeWifi) WiFi.setSleep(true);
+      if(!splitEnabled()){
+        if (otaReady_) { ArduinoOTA.end(); otaReady_ = false; }
+        if constexpr (HomeWifi) WiFi.setSleep(true);
+      }
       if (getCpuFrequencyMhz() > 80 && !setCpuFrequencyMhz(80))
         log("POWER", "Critical standby: CPU clock unchanged");
       log("POWER", "Battery standby K%d: trip=%u mV current=%u mV",Role,unsigned(local_.batteryTripMv()),unsigned(local_.status(now).mv));
       if constexpr (Role == 2) sendStatus(now);
       else {
         String notice = "{\"type\":\"battery_standby\"}";
-        socket_.broadcastTXT(notice);
+        publishSocket(notice);
       }
       return true;
     }
@@ -603,15 +638,15 @@ class Firmware {
     d["cutoffConfirmMs"]=BatteryCutoffConfirmMs;d["shutdownConfirmMs"]=BatteryShutdownConfirmMs;
     d["voltageMv"]=s.mv;d["voltageBasis"]="mean of valid samples per 100ms";d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
     d["locked"]=s.locked;d["overCurrent"]=s.overCurrent;d["tripA"]=s.tripAmps;
-    d["criticalStandby"]=criticalStandby_;d["shutdownRequested"]=local_.batteryShutdown();
+    d["criticalStandby"]=criticalStandby_.load();d["shutdownRequested"]=local_.batteryShutdown();
     d["sag"]=local_.batterySag();
     d["restartReady"]=local_.batteryRestartReady(now);
     const auto p=local_.sharedPower(now);
     d["minimumMv"]=p.minimumMv;d["maximumMv"]=local_.batteryMaxBatchMv();
     d["tripMv"]=p.tripMv;d["sampleAgeMs"]=p.age;d["lowSamples"]=p.lowSamples;
     d["powerReason"]=inaFailureName(static_cast<InaFailure>(p.reason));
-    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
-    server_.send(200,"application/json; charset=utf-8",body);
+    String body;serializeJson(d,body);httpHeader("Cache-Control","no-store");
+    httpSend(200,"application/json; charset=utf-8",body);
   }
   void serveBatteryPage() {
     const auto status = local_.status(millis());
@@ -619,8 +654,8 @@ class Firmware {
     if (status.mv) { html += "<strong>"; html += String(status.mv/1000.f, 2); html += " В</strong>"; }
     if (local_.batteryTripMv()) { html += "<p>Напруга спрацювання: "; html += String(local_.batteryTripMv()/1000.f, 2); html += " В</p>"; }
     html += "<p>Режим енергозбереження. Приводи заблоковані.</p><p>При порозі 6S зв’язок вимкнеться. Після відновлення живлення можна перезапустити каретку через кнопку нижче. Перед рухом повторно позначте центр.</p><form method='post' action='/battery/restart'><button type='submit'>Перезапустити після відновлення напруги</button></form><p><a style='color:#D99A50' href='/battery/status'>Діагностика живлення (JSON)</a> · <a style='color:#D99A50' href='/logs2'>Останній запуск</a></p></section></html>";
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(200, "text/html; charset=utf-8", html);
+    httpHeader("Cache-Control", "no-store");
+    httpSend(200, "text/html; charset=utf-8", html);
   }
   template<class Fn> static void eachSleepOutput(Fn fn) {
     for(uint8_t pin:{uint8_t(4),uint8_t(5)})fn(pin);
@@ -646,8 +681,8 @@ class Firmware {
       held &= levelOk && directionOk && holdOk;
     });
     if constexpr (Role != 0) { if (radioReady_) esp_now_deinit(); radioReady_ = false; }
-    MDNS.end();
-    WiFi.mode(WIFI_OFF);
+    if(splitEnabled())control_.networkShutdown=true;
+    else {MDNS.end();WiFi.mode(WIFI_OFF);}
     if (!held) {
       // Stay locked with the radio off if a safe hold cannot be established.
       shutdownFallback_ = true;
@@ -670,7 +705,7 @@ class Firmware {
     if (local_.batteryShutdown() && now - criticalAt_ >= 650U) {
       enterBatteryDeepSleep(now); return;
     }
-    if constexpr (HomeWifi) serviceHomeWifi();
+    if(!splitEnabled())if constexpr (HomeWifi) serviceHomeWifi();
     if constexpr (Role == 2) {
       // Report the locked state to Main; never permit motion.
       if (networkReady()) receiveRadio(now);
@@ -680,14 +715,14 @@ class Firmware {
       if constexpr (Role == 1) {
         if (radioReady_ && now - criticalAt_ >= 650U) { esp_now_deinit(); radioReady_ = false; }
       }
-      socket_.loop();
-      if (socket_.connectedClients() && now - criticalNoticeAt_ >= 500U) {
+      if(!splitEnabled())socket_.loop();
+      if (socketClients() && now - criticalNoticeAt_ >= 500U) {
         criticalNoticeAt_ = now;
         String notice = "{\"type\":\"battery_standby\"}";
-        socket_.broadcastTXT(notice);
+        publishSocket(notice);
       }
     }
-    server_.handleClient();
+    if(!splitEnabled())server_.handleClient();
     delay(10);
   }
 #endif
@@ -704,7 +739,7 @@ class Firmware {
   void serviceApStandby(uint32_t now) {
     if (!apStandbyEnabled_ || now - apStandbyCheckAt_ < 250) return;
     apStandbyCheckAt_ = now;
-    const bool browserConnected = Role != 2 && socket_.connectedClients() != 0;
+    const bool browserConnected = Role != 2 && socketClients() != 0;
     if (WiFi.softAPgetStationNum() || browserConnected || motionActive(now) || !local_.standbyReady(now)) {
       wakeApStandby(now);
       return;
@@ -724,7 +759,7 @@ class Firmware {
     notifyClient("Втрачено зв’язок з оператором. Рух зупинено.");
     return true;
   }
-  bool networkReady() const { return !HomeWifi || WiFi.status() == WL_CONNECTED; }
+  bool networkReady() const { return !HomeWifi || (splitEnabled()?control_.wifiUp.load():WiFi.status()==WL_CONNECTED); }
   bool diagnosticRadioOnline(uint32_t now) const {
     if constexpr (Role == 0) return false;
     return radioReady_ && networkReady() && remoteBoot_ && now-radioAt_<LinkTimeout &&
@@ -738,13 +773,13 @@ class Firmware {
     radioAt_=at;
   }
   void serveNetworkPage() {
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(200, "text/html; charset=utf-8", NETWORK_HTML);
+    httpHeader("Cache-Control", "no-store");
+    httpSend(200, "text/html; charset=utf-8", NETWORK_HTML);
   }
   void serveNetworkStatus() {
     JsonDocument d;
     unsigned clients=0;
-    if constexpr (Role != 2) clients=socket_.connectedClients();
+    if constexpr (Role != 2) clients=socketClients();
     networkDiag_.serialize(d, HomeWifi, boot_, clients);
 #if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
     d["max_state_json_us"]=maxJsonUs_;
@@ -756,6 +791,9 @@ class Firmware {
     d["max_dshot_command_gap_ms"]=local_.maxCommandGapMs();
     d["max_log_append_us"]=eventLog.maxAppendUs();
 #endif
+    d["split_tasks"]=splitEnabled();d["max_motion_gap_ms"]=control_.motionGapMs.load();
+    d["command_queue_drops"]=control_.dropped.load();d["stale_commands"]=control_.stale.load();
+    d["socket_reply_drops"]=control_.replyDrops.load();
     d["role"]=Role; d["mixed"]=MixedGan; d["identity_ok"]=identityOk_;
     d["fixed_mac_required"]=bool(BLDC_ENABLE_RADIO)&&Role!=0&&!MixedGan;
     if constexpr (Role != 0) {
@@ -768,8 +806,8 @@ class Firmware {
       if(online && remoteRssi_>-127 && remoteRssi_<0) d["radio_rssi_dbm"]=remoteRssi_;
     }
     String body; serializeJson(d,body);
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(200, "application/json", body);
+    httpHeader("Cache-Control", "no-store");
+    httpSend(200, "application/json", body);
   }
   void startMdns() {
     const char *host = deviceName_.c_str();
@@ -793,6 +831,13 @@ class Firmware {
     ArduinoOTA.setPassword(OtaPassword);
     ArduinoOTA.setMdnsEnabled(false); // The HTTP server and OTA share the mDNS instance above.
     ArduinoOTA.onStart([this] {
+      if(splitEnabled()){
+        control_.otaActive=true;
+        DshotPair::shutdownActive();
+        enqueueUrgent(UiEventKind::Ota);
+        log("OTA","update started; motor output locked");
+        return;
+      }
       const uint32_t now = millis();
       if constexpr (!HomeWifi && !MixedGan) wakeApStandby(now);
       if constexpr (Role == 2) {
@@ -923,7 +968,7 @@ class Firmware {
       memcpy(reinterpret_cast<uint8_t*>(&p.command.tuning)+4,&confirm,sizeof(confirm));
 #endif
     }
-    const char *line = nullptr;
+    char line[EventLineSize]{};
     p.logSequence = eventLog.next(acknowledgedLogSequence_, line);
     if (p.logSequence) {
       snprintf(p.logLine, sizeof(p.logLine), "%s", line);
@@ -1136,7 +1181,7 @@ class Firmware {
     result["inaSources"] = sources;
     if (!sources) return;
     auto rows = result["power"].to<JsonArray>();
-    uint32_t cursor = sameBoot ? strtoul(server_.arg("powerAfter").c_str(), nullptr, 10) : 0;
+    uint32_t cursor = sameBoot ? strtoul(httpArg("powerAfter").c_str(), nullptr, 10) : 0;
     const uint32_t oldest = powerEnd_ > PowerCapacity ? powerEnd_ - PowerCapacity : 0;
     result["powerGap"] = sameBoot && (cursor < oldest || cursor > powerEnd_);
     cursor = cursor <= powerEnd_ ? max(cursor, oldest) : oldest;
@@ -1181,7 +1226,7 @@ class Firmware {
   void serializePwm(JsonDocument &result, bool sameBoot) {
     result["pwmSources"] = (Role==2 ? 2 : 1) | (Role == 1 && remoteBoot_ ? 2 : 0);
     auto rows = result["pwm"].to<JsonArray>();
-    const uint32_t requested = sameBoot ? strtoul(server_.arg("pwmAfter").c_str(), nullptr, 10) : 0;
+    const uint32_t requested = sameBoot ? strtoul(httpArg("pwmAfter").c_str(), nullptr, 10) : 0;
     uint32_t cursor = pwmHistory_.resume(requested);
     result["pwmGap"] = sameBoot && requested != cursor;
     for (uint8_t i = 0; i < 48 && cursor < pwmHistory_.end(); ++i, ++cursor) {
@@ -1204,12 +1249,12 @@ class Firmware {
   void sampleNetwork(uint32_t now, bool radioOnline) {
     if (networkHistory_.end() && now - networkSampleAt_ < 1000) return;
     networkSampleAt_ = now;
-    const bool wifiUp = HomeWifi ? WiFi.status() == WL_CONNECTED : (WiFi.getMode() & WIFI_AP) != 0;
+    const bool wifiUp = HomeWifi ? networkReady() : (WiFi.getMode() & WIFI_AP) != 0;
     const auto &n = networkDiag_;
     NetworkPoint point{now,n.disconnects.load(),n.gotIp.load(),n.wsOpened,n.wsClosed,n.leaseTimeouts,n.reason.load(),n.maxLoopGap,n.maxBroadcastGap,ESP.getFreeHeap(),
       Role != 0 && remoteBoot_ ? now-radioAt_ : UINT32_MAX,
-      int16_t(HomeWifi && wifiUp ? WiFi.RSSI() : -127),int16_t(Role != 0 && radioOnline ? remoteRssi_ : -127),
-      uint16_t(Role==2?0:socket_.connectedClients()),uint8_t(wifiUp),uint8_t(Role != 0 && radioOnline)};
+      int16_t(HomeWifi && wifiUp ? (splitEnabled()?control_.rssi.load():WiFi.RSSI()) : -127),int16_t(Role != 0 && radioOnline ? remoteRssi_ : -127),
+      uint16_t(Role==2?0:socketClients()),uint8_t(wifiUp),uint8_t(Role != 0 && radioOnline)};
     networkHistory_.push(point);
   }
   void serializeNetworkHistory(JsonObject d, uint32_t requestedBoot, uint32_t requestedAfter) {
@@ -1230,43 +1275,43 @@ class Firmware {
   }
   void serveNetworkHistory() {
     JsonDocument d;
-    serializeNetworkHistory(d.to<JsonObject>(), strtoul(server_.arg("boot").c_str(), nullptr, 10),
-                            strtoul(server_.arg("after").c_str(), nullptr, 10));
-    String body; serializeJson(d,body); server_.sendHeader("Cache-Control","no-store"); server_.send(200,"application/json; charset=utf-8",body);
+    serializeNetworkHistory(d.to<JsonObject>(), strtoul(httpArg("boot").c_str(), nullptr, 10),
+                            strtoul(httpArg("after").c_str(), nullptr, 10));
+    String body; serializeJson(d,body); httpHeader("Cache-Control","no-store"); httpSend(200,"application/json; charset=utf-8",body);
   }
   void serveEventLog() {
-    const auto requestedBoot = strtoul(server_.arg("boot").c_str(), nullptr, 10);
-    uint32_t cursor = requestedBoot == boot_ ? strtoul(server_.arg("after").c_str(), nullptr, 10) : 0;
+    const auto requestedBoot = strtoul(httpArg("boot").c_str(), nullptr, 10);
+    uint32_t cursor = requestedBoot == boot_ ? strtoul(httpArg("after").c_str(), nullptr, 10) : 0;
     if (cursor > eventLog.latest()) cursor = 0;
     JsonDocument result;
     result["boot"] = boot_;
     result["eventGap"] = requestedBoot == boot_ && eventLog.latest() > EventLogCapacity && cursor < eventLog.latest() - EventLogCapacity;
     auto lines = result["lines"].to<JsonArray>();
     for (uint8_t i = 0; i < 24; ++i) {
-      const char *line = nullptr;
+      char line[EventLineSize]{};
       const uint32_t next = eventLog.next(cursor, line);
       if (!next) break;
-      lines.add(line);
+      lines.add(String(line));
       cursor = next;
     }
     result["cursor"] = cursor;
     result["eventPending"] = cursor < eventLog.latest();
-    if (server_.arg("network") == "1") {
+    if (httpArg("network") == "1") {
       serializeNetworkHistory(result["network"].to<JsonObject>(), requestedBoot,
-                              strtoul(server_.arg("networkAfter").c_str(), nullptr, 10));
+                              strtoul(httpArg("networkAfter").c_str(), nullptr, 10));
     }
     serializePower(result, requestedBoot == boot_);
     serializePwm(result, requestedBoot == boot_);
     String body;
     serializeJson(result, body);
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(200, "application/json; charset=utf-8", body);
+    httpHeader("Cache-Control", "no-store");
+    httpSend(200, "application/json; charset=utf-8", body);
   }
   void serveSharedLog() {
     const uint32_t now=millis();
     JsonDocument d;
-    const uint32_t requestedBoot=strtoul(server_.arg("boot").c_str(),nullptr,10);
-    uint32_t cursor=requestedBoot==boot_?strtoul(server_.arg("after").c_str(),nullptr,10):0;
+    const uint32_t requestedBoot=strtoul(httpArg("boot").c_str(),nullptr,10);
+    uint32_t cursor=requestedBoot==boot_?strtoul(httpArg("after").c_str(),nullptr,10):0;
     if(cursor>eventLog.latest())cursor=0;
     d["boot"]=boot_;d["remoteBoot"]=remoteBoot_;d["uptimeMs"]=now;
     d["radioAgeMs"]=remoteBoot_?now-radioAt_:0;d["remoteOnline"]=diagnosticRadioOnline(now);
@@ -1317,16 +1362,16 @@ class Firmware {
     d["eventGap"]=eventLog.latest()>EventLogCapacity&&cursor<eventLog.latest()-EventLogCapacity;
     auto lines=d["lines"].to<JsonArray>();
     for(unsigned i=0;i<24;++i) {
-      const char* line=nullptr;const uint32_t next=eventLog.next(cursor,line);
+      char line[EventLineSize]{};const uint32_t next=eventLog.next(cursor,line);
       if (!next) {
         break;
       }
-      lines.add(line);
+      lines.add(String(line));
       cursor = next;
     }
     d["cursor"]=cursor;d["pending"]=cursor<eventLog.latest();
-    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");
-    server_.send(200,"application/json; charset=utf-8",body);
+    String body;serializeJson(d,body);httpHeader("Cache-Control","no-store");
+    httpSend(200,"application/json; charset=utf-8",body);
   }
   SharedNodeTrace makeSharedNode(const Status& s,const SharedPowerTrace& power,bool online,bool quiet,bool corridor) const {
     SharedNodeTrace n;
@@ -1412,7 +1457,7 @@ class Firmware {
   }
   void serveSharedRunMeta() {
     if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
-    const auto* trace=server_.arg("kind")=="fault"?faultTrace_:sharedTrace_;
+    const auto* trace=httpArg("kind")=="fault"?faultTrace_:sharedTrace_;
     if(!trace) {runError(404,"Запис недоступний.");return;}
     const auto& t=*trace;
     if(!t.id||!t.size()) {runError(404,"Спільний запуск ще не записано.");return;}
@@ -1435,23 +1480,23 @@ class Firmware {
       while(*p){header+=",K";header+=String(i);header+="_";while(*p&&*p!=',')header+=*p++;if(*p==',')++p;}
     }
     header+=",axleGapM,centreGapM\n";d["header"]=header;
-    String body;serializeJson(d,body);server_.sendHeader("Cache-Control","no-store");server_.send(200,"application/json; charset=utf-8",body);
+    String body;serializeJson(d,body);httpHeader("Cache-Control","no-store");httpSend(200,"application/json; charset=utf-8",body);
   }
   void serveSharedRunData() {
     if(!sharedHttpSafe(millis())) {runError(409,"Зупиніть обидві каретки.");return;}
-    const auto* trace=server_.arg("kind")=="fault"?faultTrace_:sharedTrace_;
+    const auto* trace=httpArg("kind")=="fault"?faultTrace_:sharedTrace_;
     if(!trace||!trace->complete) {runError(409,"Немає завершеного запису.");return;}
     const auto& t=*trace;
-    if(strtoul(server_.arg("boot").c_str(),nullptr,10)!=boot_||
-        strtoul(server_.arg("run").c_str(),nullptr,10)!=t.id) {runError(409,"Запис змінився.");return;}
-    const size_t after=strtoul(server_.arg("after").c_str(),nullptr,10);
+    if(strtoul(httpArg("boot").c_str(),nullptr,10)!=boot_||
+        strtoul(httpArg("run").c_str(),nullptr,10)!=t.id) {runError(409,"Запис змінився.");return;}
+    const size_t after=strtoul(httpArg("after").c_str(),nullptr,10);
     if(after>=t.size()){runError(400,"Некоректний курсор.");return;}
     String body;body.reserve(64*700);char row[1600];
     for(size_t i=after;i<std::min(t.size(),after+64);++i) {
       if(t.csvRow(row,sizeof(row),i)<0){runError(500,"Рядок CSV перевищив буфер.");return;}
       body+=row;
     }
-    server_.sendHeader("Cache-Control","no-store");server_.send(200,"text/plain; charset=utf-8",body);
+    httpHeader("Cache-Control","no-store");httpSend(200,"text/plain; charset=utf-8",body);
   }
   bool recoverSharedPair(uint32_t now) {
     if constexpr(Role==1 && !MixedGan && !SharedCable && UseIna226) {
@@ -1475,7 +1520,7 @@ class Firmware {
     d["message"] = msg;
     String payload;
     serializeJson(d, payload);
-    socket_.broadcastTXT(payload);
+    publishSocket(payload);
   }
   void rejectShared(const char* operation,int node,const char* reason) {
     char message[180];
@@ -2048,7 +2093,7 @@ class Firmware {
     }
     if (!strcmp(type, "ping")) {
       JsonDocument reply; reply["type"]="pong"; reply["id"]=d["id"] | 0U;
-      String body; serializeJson(reply,body); socket_.sendTXT(client,body); return;
+      String body; serializeJson(reply,body); publishSocket(body,client); return;
     }
     const int selected = d["carriage"] | 1;
     if (selected < 1 || selected > (Role == 0 ? 1 : 2)) return;
@@ -2888,7 +2933,7 @@ class Firmware {
   }
   void broadcast(uint32_t now) {
     broadcastAt_ = now;
-    if (!socket_.connectedClients()) { networkDiag_.lastBroadcast=0; return; }
+    if (!socketClients()) { networkDiag_.lastBroadcast=0; return; }
     JsonDocument d;
     d["type"] = "state";
     d["linked"] = linked_;
@@ -2983,7 +3028,7 @@ class Firmware {
     const bool online = networkReady() && remoteBoot_ && now - radioAt_ < LinkTimeout;
     d["nodeOnline"] = online && remoteHandshake_;
     auto a = d["carriages"].to<JsonArray>();
-    serializeStatus(a.add<JsonObject>(), local_.status(now), networkReady(), HomeWifi && networkReady() ? int8_t(WiFi.RSSI()) : -127);
+    serializeStatus(a.add<JsonObject>(), local_.status(now), networkReady(), HomeWifi && networkReady() ? int8_t(splitEnabled()?control_.rssi.load():WiFi.RSSI()) : -127);
     if constexpr (Role == 1) serializeStatus(a.add<JsonObject>(), remoteState_, online && remoteHandshake_, remoteRssi_, true);
     String msg;
     const uint32_t jsonAt=micros();
@@ -2991,14 +3036,224 @@ class Firmware {
     maxJsonUs_=std::max(maxJsonUs_,uint32_t(micros()-jsonAt));
     networkDiag_.broadcast(now);
     const uint32_t sendAt=millis();
-    socket_.broadcastTXT(msg);
-    networkDiag_.maxSendMs=std::max(networkDiag_.maxSendMs,uint32_t(millis()-sendAt));
+    publishSocket(msg,-1,true);
+    if(!splitEnabled())networkDiag_.maxSendMs=std::max(networkDiag_.maxSendMs,uint32_t(millis()-sendAt));
   }
 #if defined(BLDC_MIXED_GAN) && BLDC_ROLE == 2
   GanCarriage local_;
 #else
   Carriage<UseIna226> local_;
 #endif
+
+  bool splitEnabled() const {return SplitTasks&&control_.start.load()==1;}
+  bool onNetworkTask() const {return splitEnabled()&&xPortGetCoreID()==0;}
+  unsigned socketClients(){return splitEnabled()?control_.clients.load():socket_.connectedClients();}
+  void publishSocket(const String& body,int client=-1,bool state=false){
+    if(splitEnabled()){control_.reply(body,client,state);return;}
+    String payload=body;
+    if(client<0)socket_.broadcastTXT(payload);
+    else socket_.sendTXT(uint8_t(client),payload);
+  }
+  void httpHeader(const String& name,const String& value){
+    if(!onNetworkTask()&&httpActive_){
+      if(name=="Cache-Control")httpActive_->cacheControl=value;
+      else if(name=="Location")httpActive_->location=value;
+      return;
+    }
+    server_.sendHeader(name,value);
+  }
+  String httpArg(const String& name){return !onNetworkTask()&&httpActive_?httpActive_->arg(name):server_.arg(name);}
+  void httpSend(int code,const char* type,const String& body){
+    if(!onNetworkTask()&&httpActive_){httpActive_->code=code;httpActive_->contentType=type;httpActive_->body=body;return;}
+    server_.send(code,type,body);
+  }
+  void registerHttp(const char* path,std::function<void()> fn){registerHttp(path,HTTP_ANY,fn);}
+  void registerHttp(const char* path,HTTPMethod method,std::function<void()> fn){
+    server_.on(path,method,[this,fn]{
+      if(!splitEnabled()){fn();return;}
+      const String uri=server_.uri();
+      if(!criticalStandby_&&(uri=="/"||uri=="/logs"||uri=="/network"||uri=="/logs/shared")){
+        // Static markup does not read control state.
+        // Use native send helpers here; never inspect the motion request pointer.
+        fn();return;
+      }
+      dispatchHttp(fn);
+    });
+  }
+  void dispatchHttp(const std::function<void()>& fn){
+    const String uri=server_.uri();
+    const bool allowed=(server_.method()==HTTP_GET&&(uri=="/battery/status"||uri=="/logs2"||
+      uri=="/logs2/meta"||uri=="/logs2/data"||uri=="/logs"||uri=="/logs/events"))||
+      (server_.method()==HTTP_POST&&uri=="/battery/restart");
+    auto* p=new(std::nothrow) HttpCall;
+    if(!p||!p->done){if(p)p->release();server_.send(503,"text/plain","HTTP queue unavailable");return;}
+    p->handler=fn;p->at=millis();p->criticalAllowed=allowed;
+    for(unsigned i=0;i<7;++i)p->args[i]=server_.arg(HttpCall::argName(i));
+    p->kind=server_.arg("kind");
+    p->refs.fetch_add(1);
+    if(xQueueSend(control_.http,&p,0)!=pdPASS){
+      p->release();p->release();server_.send(503,"text/plain","HTTP queue busy");return;
+    }
+    if(xSemaphoreTake(p->done,pdMS_TO_TICKS(350))==pdPASS){
+      if(p->cacheControl.length())server_.sendHeader("Cache-Control",p->cacheControl);
+      if(p->location.length())server_.sendHeader("Location",p->location);
+      server_.send(p->code,p->contentType.length()?p->contentType.c_str():"text/plain",p->body);
+    }else server_.send(503,"text/plain","Controller response timeout");
+    p->release();
+  }
+  void serviceHttpRequest(){
+    HttpCall* p=nullptr;
+    if(xQueueReceive(control_.http,&p,0)!=pdPASS)return;
+    if(millis()-p->at<300U){
+      httpActive_=p;
+#ifndef BLDC_MIXED_GAN
+      if(criticalStandby_&&!p->criticalAllowed)serveBatteryPage();
+      else
+#endif
+      p->handler();
+      httpActive_=nullptr;
+    }
+    xSemaphoreGive(p->done);p->release();
+  }
+  void enqueueUrgent(UiEventKind kind){
+    UiEvent item;item.kind=kind;item.at=millis();
+    item.epoch=DshotPair::requestOperatorStop();
+    control_.epoch.store(item.epoch);
+    xQueueOverwrite(control_.urgent,&item);
+  }
+  void enqueueUi(uint8_t client,WStype_t type,uint8_t* data,size_t length){
+    UiEvent item;item.client=client;item.at=millis();item.epoch=control_.epoch.load();
+    if(type==WStype_TEXT){
+      if(length>sizeof(item.data))return;
+      JsonDocument doc;
+      if(deserializeJson(doc,data,length))return;
+      const char* kind=doc["type"]|"";
+      if(!strcmp(kind,"emergency_stop")){enqueueUrgent(UiEventKind::Abort);return;}
+      if((doc["carriage"]|1)==1){
+        if(!strcmp(kind,"stop")){enqueueUrgent(UiEventKind::Stop);return;}
+        if(!strcmp(kind,"brake")||(!strcmp(kind,"jog")&&!strcmp(doc["direction"]|"","stop"))){
+          enqueueUrgent(UiEventKind::MotorStop);return;
+        }
+      }
+      if(control_.otaActive)return;
+      item.kind=UiEventKind::Text;item.length=uint16_t(length);memcpy(item.data,data,length);
+    }else if(type==WStype_CONNECTED)item.kind=UiEventKind::Connected;
+    else if(type==WStype_DISCONNECTED)item.kind=UiEventKind::Disconnected;
+    else return;
+    if(xQueueSend(control_.ui,&item,0)!=pdPASS){++control_.dropped;enqueueUrgent(UiEventKind::Overflow);}
+  }
+  void serviceUiQueue(){
+    UiEvent item;
+    if(xQueueReceive(control_.urgent,&item,0)==pdPASS){
+      const uint32_t now=millis();
+      if(item.kind==UiEventKind::Stop||item.kind==UiEventKind::MotorStop){
+        Command c;c.op=item.kind==UiEventKind::Stop?Op::Stop:Op::MotorStop;
+        if(!local_.execute(c,now))local_.stop(now,"priority stop");
+      }else stopBoth(now,item.kind==UiEventKind::Ota?"OTA update":
+        item.kind==UiEventKind::Overflow?"command queue overflow":"emergency stop: operator command");
+      lease_.release();
+      DshotPair::acknowledgeOperatorStop(item.epoch);
+      notifyClient("СТОП: рух зупинено.");
+    }
+    for(unsigned i=0;i<4&&xQueueReceive(control_.ui,&item,0)==pdPASS;++i){
+      if(item.kind==UiEventKind::Connected){++networkDiag_.wsOpened;continue;}
+      if(item.kind==UiEventKind::Disconnected){
+        ++networkDiag_.wsClosed;
+        if(lease_.disconnected(item.client)&&lease_.drop(item.client)){
+          stopBoth(millis(),"operator disconnected");lease_.release();
+          notifyClient("Ручне керування: оператор відключився. Рух зупинено.");
+        }
+        continue;
+      }
+      if(item.epoch!=control_.epoch.load()||millis()-item.at>250U||control_.otaActive){
+        ++control_.stale;continue;
+      }
+      receiveUi(item.client,item.data,item.length);
+      // A newer priority STOP invalidates remaining queued motion.
+      if(item.epoch!=control_.epoch.load())break;
+    }
+  }
+  void copyNetworkTiming(){
+    networkDiag_.maxHttpServiceMs=control_.httpMs.load();
+    networkDiag_.maxWsServiceMs=control_.wsMs.load();
+    networkDiag_.maxSendMs=control_.sendMs.load();
+    networkDiag_.maxWifiServiceMs=control_.wifiMs.load();
+    networkDiag_.maxOtaServiceMs=control_.otaMs.load();
+  }
+  static void motionEntry(void* self){static_cast<Firmware*>(self)->motionLoop();}
+  static void networkEntry(void* self){static_cast<Firmware*>(self)->networkLoop();}
+  bool waitTaskStart(){
+    while(control_.start.load()==0)vTaskDelay(1);
+    return splitEnabled();
+  }
+  void motionLoop(){
+    if(!waitTaskStart()){vTaskDelete(nullptr);return;}
+    TickType_t wake=xTaskGetTickCount();
+    uint32_t last=millis();
+    for(;;){
+      const uint32_t now=millis();
+      ControlQueue::maximum(control_.motionGapMs,now-last);last=now;
+      copyNetworkTiming();
+      expireOperator(now);
+      serviceUiQueue();
+      tickCore();
+      serviceHttpRequest();
+      // Hardware sampling runs frequently; the PI retains its 20 ms gate.
+      if(xTaskDelayUntil(&wake,1)==pdFALSE)wake=xTaskGetTickCount();
+    }
+  }
+  void networkLoop(){
+    if(!waitTaskStart()){vTaskDelete(nullptr);return;}
+    bool batteryMode=false;
+    for(;;){
+      if(control_.networkShutdown){
+        if(otaReady_){ArduinoOTA.end();otaReady_=false;}
+        MDNS.end();WiFi.mode(WIFI_OFF);
+        vTaskDelete(nullptr);return;
+      }
+      control_.wifiUp=WiFi.status()==WL_CONNECTED;
+      control_.rssi=control_.wifiUp.load()?WiFi.RSSI():-127;
+      if(criticalStandby_&&!batteryMode){
+        batteryMode=true;
+        if(otaReady_){ArduinoOTA.end();otaReady_=false;}
+        WiFi.setSleep(true);
+      }
+      uint32_t at=millis();serviceHomeWifi();
+      ControlQueue::maximum(control_.wifiMs,millis()-at);
+      if(otaReady_&&!criticalStandby_){
+        at=millis();ArduinoOTA.handle();ControlQueue::maximum(control_.otaMs,millis()-at);
+      }
+      at=millis();socket_.loop();control_.clients=socket_.connectedClients();
+      ControlQueue::maximum(control_.wsMs,millis()-at);
+      for(unsigned i=0;i<4;++i){
+        SocketReply* p=nullptr;if(xQueueReceive(control_.replies,&p,0)!=pdPASS)break;
+        if(millis()-p->at<=(p->state?500U:2000U)){
+          at=millis();
+          if(p->client<0)socket_.broadcastTXT(p->body);
+          else socket_.sendTXT(uint8_t(p->client),p->body);
+          ControlQueue::maximum(control_.sendMs,millis()-at);
+        }else ++control_.replyDrops;
+        delete p;
+      }
+      at=millis();server_.handleClient();
+      ControlQueue::maximum(control_.httpMs,millis()-at);
+      vTaskDelay(1);
+    }
+  }
+  void startSplitTasks(){
+    if(!control_.begin()){
+      control_.start=-1;DshotPair::shutdownActive();log("FAULT","control queues unavailable; motion locked");return;
+    }
+    if(xTaskCreatePinnedToCore(motionEntry,"motion_task",16384,this,3,nullptr,1)!=pdPASS||
+       xTaskCreatePinnedToCore(networkEntry,"network_task",12288,this,1,nullptr,0)!=pdPASS){
+      control_.start=-1;DshotPair::shutdownActive();log("FAULT","split task start failed; motion locked");return;
+    }
+    control_.start=1;
+    log("BOOT","split tasks: network core 0; motion and DShot core 1");
+  }
+  ControlQueue control_;
+  HttpCall* httpActive_=nullptr;
+
   NetworkDiagnostics networkDiag_;
   uint32_t maxJsonUs_=0;
   NetworkHistory<Role==2?(MixedGan?1:300):600> networkHistory_;
@@ -3068,7 +3323,8 @@ class Firmware {
   String deviceName_;
   bool otaReady_ = false;
   bool apStandbyEnabled_ = false, apStandby_ = false;
-  bool criticalStandby_ = false, shutdownFallback_ = false;
+  std::atomic<bool> criticalStandby_{false};
+  bool shutdownFallback_ = false;
   bool batteryRestartRequested_=false;
   uint32_t batteryRestartAt_=0;
   uint32_t criticalAt_ = 0, criticalNoticeAt_ = 0;
