@@ -49,7 +49,8 @@ struct ControlQueue {
   std::atomic<int> start{0};
   std::atomic<uint32_t> epoch{0},dropped{0},stale{0},replyDrops{0},clients{0};
   std::atomic<uint32_t> httpMs{0},wsMs{0},sendMs{0},wifiMs{0},otaMs{0},motionGapMs{0};
-  std::atomic<int> rssi{-127};
+  std::atomic<int> rssi{-127},wifiChannel{0};
+  std::atomic<uint32_t> wifiIp{0};
   std::atomic<bool> wifiUp{false},otaActive{false},networkShutdown{false};
   bool begin(){
     ui=xQueueCreate(16,sizeof(UiEvent));

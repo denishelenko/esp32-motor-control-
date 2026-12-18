@@ -780,7 +780,12 @@ class Firmware {
     JsonDocument d;
     unsigned clients=0;
     if constexpr (Role != 2) clients=socketClients();
-    networkDiag_.serialize(d, HomeWifi, boot_, clients);
+    NetworkView view;
+    if(splitEnabled()){
+      view.connected=control_.wifiUp.load();view.rssi=control_.rssi.load();
+      view.channel=control_.wifiChannel.load();view.ip=IPAddress(control_.wifiIp.load());
+    }
+    networkDiag_.serialize(d,HomeWifi,boot_,clients,splitEnabled()?&view:nullptr);
 #if !defined(BLDC_MIXED_GAN) || BLDC_ROLE != 2
     d["max_state_json_us"]=maxJsonUs_;
     d["max_encoder_us"]=local_.maxEncoderUs();
@@ -3115,10 +3120,23 @@ class Firmware {
     }
     xSemaphoreGive(p->done);p->release();
   }
+  static unsigned stopPriority(UiEventKind kind){
+    switch(kind){
+      case UiEventKind::Ota:return 4;
+      case UiEventKind::Abort:case UiEventKind::Overflow:return 3;
+      case UiEventKind::Stop:return 2;
+      case UiEventKind::MotorStop:return 1;
+      default:return 0;
+    }
+  }
   void enqueueUrgent(UiEventKind kind){
     UiEvent item;item.kind=kind;item.at=millis();
     item.epoch=DshotPair::requestOperatorStop();
     control_.epoch.store(item.epoch);
+    // Keep the stronger stop if the previous one is still queued.
+    UiEvent previous;
+    if(xQueuePeek(control_.urgent,&previous,0)==pdPASS&&stopPriority(previous.kind)>stopPriority(item.kind))
+      item.kind=previous.kind;
     xQueueOverwrite(control_.urgent,&item);
   }
   void enqueueUi(uint8_t client,WStype_t type,uint8_t* data,size_t length){
@@ -3126,7 +3144,7 @@ class Firmware {
     if(type==WStype_TEXT){
       if(length>sizeof(item.data))return;
       JsonDocument doc;
-      if(deserializeJson(doc,data,length))return;
+      if(deserializeJson(doc,static_cast<const uint8_t*>(data),length))return;
       const char* kind=doc["type"]|"";
       if(!strcmp(kind,"emergency_stop")){enqueueUrgent(UiEventKind::Abort);return;}
       if((doc["carriage"]|1)==1){
@@ -3146,7 +3164,7 @@ class Firmware {
     UiEvent item;
     if(xQueueReceive(control_.urgent,&item,0)==pdPASS){
       const uint32_t now=millis();
-      if(item.kind==UiEventKind::Stop||item.kind==UiEventKind::MotorStop){
+      if(!control_.otaActive&&!criticalStandby_&&(item.kind==UiEventKind::Stop||item.kind==UiEventKind::MotorStop)){
         Command c;c.op=item.kind==UiEventKind::Stop?Op::Stop:Op::MotorStop;
         if(!local_.execute(c,now))local_.stop(now,"priority stop");
       }else stopBoth(now,item.kind==UiEventKind::Ota?"OTA update":
@@ -3213,6 +3231,7 @@ class Firmware {
       }
       control_.wifiUp=WiFi.status()==WL_CONNECTED;
       control_.rssi=control_.wifiUp.load()?WiFi.RSSI():-127;
+      control_.wifiChannel=WiFi.channel();control_.wifiIp=uint32_t(WiFi.localIP());
       if(criticalStandby_&&!batteryMode){
         batteryMode=true;
         if(otaReady_){ArduinoOTA.end();otaReady_=false;}

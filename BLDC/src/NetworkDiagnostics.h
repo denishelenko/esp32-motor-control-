@@ -5,6 +5,11 @@
 #include <WiFi.h>
 #include <esp_system.h>
 namespace bldc {
+struct NetworkView {
+  bool connected=false;
+  int rssi=-127,channel=0;
+  IPAddress ip;
+};
 // Event callbacks run on a separate FreeRTOS task.
 struct NetworkDiagnostics {
   std::atomic<uint32_t> disconnects{0}, gotIp{0}, reason{0};
@@ -26,11 +31,13 @@ struct NetworkDiagnostics {
     if(lastBroadcast && now-lastBroadcast>maxBroadcastGap) maxBroadcastGap=now-lastBroadcast;
     lastBroadcast=now; ++frames;
   }
-  void serialize(JsonDocument &d,bool station,uint32_t boot,unsigned clients) const {
+  void serialize(JsonDocument &d,bool station,uint32_t boot,unsigned clients,const NetworkView* view=nullptr) const {
     d["boot"]=boot; d["uptime_ms"]=millis(); d["mode"]=station?"STA":"AP";
-    d["wifi_connected"]=station?WiFi.status()==WL_CONNECTED:true;
-    if(station && WiFi.status()==WL_CONNECTED) d["rssi_dbm"]=WiFi.RSSI();
-    d["channel"]=WiFi.channel(); d["ip"]=(station?WiFi.localIP():WiFi.softAPIP()).toString();
+    const bool connected=view?view->connected:(!station||WiFi.status()==WL_CONNECTED);
+    d["wifi_connected"]=connected;
+    if(station&&connected)d["rssi_dbm"]=view?view->rssi:WiFi.RSSI();
+    d["channel"]=view?view->channel:WiFi.channel();
+    d["ip"]=(view?view->ip:(station?WiFi.localIP():WiFi.softAPIP())).toString();
     d["wifi_disconnects"]=disconnects.load(); d["got_ip"]=gotIp.load(); d["last_wifi_reason"]=reason.load();
     d["ws_opened"]=wsOpened; d["ws_closed"]=wsClosed; d["ws_clients"]=clients;
     d["operator_timeouts"]=leaseTimeouts; d["max_loop_gap_ms"]=maxLoopGap;
