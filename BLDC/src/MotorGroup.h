@@ -928,33 +928,6 @@ class MotorGroup {
     rampedTargetMps_=std::min(targetMps,rampedTargetMps_+(tuning.accelDkmh/36.f)*updateSeconds);
     targetMps=rampedTargetMps_;
     targetCentiKmh=int16_t(std::lround(sign*targetMps*360.f));
-    if(!BLDC_ENABLE_RADIO&&soloSegment&&ordinaryPositionCommand()&&segment_.phase()==SegmentPhase::CD) {
-      const float room=std::max(0.f,sign*(segment_.d-position));
-      if(!cdActive_) {
-        cdActive_=true;
-        cdRoom_=std::max(MetresPerTick,room);
-        cdEntryDuty_=cdDuty_=float(abs(esc_.applied()));
-        cdEntrySpeed_=std::max(0.f,sign*measured);
-      }
-      const float p=std::clamp(1.f-room/cdRoom_,0.f,1.f);
-      const float curve=p*(2.f-p);
-      const float finish=std::min(cdEntrySpeed_,finishSpeedDkmh/36.f);
-      const float reference=std::min(targetMps,cdEntrySpeed_+(finish-cdEntrySpeed_)*curve);
-      const float error=std::max(sign*measured,sign*filteredMps_)-reference;
-      const float base=cdEntryDuty_+(std::min(1.f,cdEntryDuty_)-cdEntryDuty_)*curve;
-      const float correction=std::max(0.f,error)*120.f;
-      const float desired=std::max(0.f,base-correction);
-      const float rate=80.f+240.f*std::max(0.f,error);
-      if(error>=-.10f||p>=.9f)
-        cdDuty_=std::min(cdDuty_,std::max(desired,cdDuty_-rate*updateSeconds));
-      cdDuty_=std::min(cdDuty_,1023.f*pwmCeiling(0)*scale);
-      integral_=0.f;
-      targetCentiKmh=int16_t(std::lround(sign*reference*360.f));
-      outputCause_="profile_cd_feedback";
-      write(sign*int(std::floor(cdDuty_)),now);
-      if(faulted()){stop(now,"DShot output fault");return false;}
-      return true;
-    }
     const float speedError=sign*filteredMps_-targetMps;
     const bool protectiveReduction=scale<1.f||speedError>.5f/3.6f||
         (segment_.active()&&sign*measured>targetMps+.5f/3.6f);
@@ -992,7 +965,6 @@ class MotorGroup {
         tuning.accelDkmh/36.f,b,reaction,factor,tuning.brakeShare/100.f,stopLeadM(),tuning.accelShare/100.f);
   }
   void configureAdaptiveSegment() {
-    cdActive_=false;
     segmentRequestedMps_=presetKmh(speed)/3.6f;
     const float distanceCap=independentPrecision()&&!BLDC_ENABLE_RADIO?distanceSpeedCeilingMps(segmentLength_):
         sharedDistanceSpeedCeilingMps(segmentLength_);
@@ -1365,8 +1337,6 @@ class MotorGroup {
   Direction direction_ = Direction::Right;
   FinalPhase finalPhase_ = FinalPhase::Drive;
   TravelSegment segment_;
-  bool cdActive_=false;
-  float cdRoom_=0.f,cdEntryDuty_=0.f,cdDuty_=0.f,cdEntrySpeed_=0.f;
   float segmentRequestedMps_=0,segmentSpeedCeilingMps_=0;
   const char* outputCause_="idle";
   const char* targetRejectReason_=nullptr;
