@@ -46,9 +46,9 @@ canvas{display:block;width:100%;height:clamp(145px,24vh,230px);touch-action:pan-
  <p id="runSummary" style="white-space:pre-line;font-weight:650;line-height:1.55" hidden></p>
  <div class="charts">
   <section class="chart chart-current" id="pwmSection">
-   <h3>Команди DShot для ESC 1 і ESC 2</h3><p id="pwmValues">Очікування даних…</p>
+   <h3>Спільна команда DShot обом ESC</h3><p id="pwmValues">Очікування даних…</p>
    <div class="plot"><canvas id="pwmPlot" tabindex="0" aria-label="Команди DShot. Стрілки гортатимуть історію."></canvas><i class="crosshair" hidden></i><output class="plotValue" hidden></output></div>
-   <p>ESC 1 — суцільна лінія, ESC 2 — пунктирна. Знак указує напрямок, 0 означає команду зупинки.</p>
+   <p>Знак указує напрямок, 0 означає команду зупинки.</p>
   </section>
   <section class="chart chart-current" id="speedSection">
    <h3>Швидкість каретки</h3><p id="speedValues">Очікування даних…</p>
@@ -87,11 +87,11 @@ const out=document.getElementById("log"),state=document.getElementById("state");
 const byId=id=>document.getElementById(id);
 const power=byId("power"),carriage=byId("carriage");
 const history=[[],[]], pwmHistory=[[],[]], charts=[
- {id:"pwmPlot",unit:"DShot",pwm:true,series:[[2,"#E3AE70"],[3,"#D9D3BA"]]},
+ {id:"pwmPlot",unit:"DShot",pwm:true,series:[[2,"#E3AE70"]]},
  {id:"currentPlot",unit:"А",series:[[2,"#A6C96D"],[3,"#D99A50"]]},
  {id:"voltagePlot",unit:"В",series:[[4,"#E3AE70"]]},
  {id:"chargePlot",unit:"%",series:[[7,"#A3E635"]]},
- {id:"speedPlot",unit:"км/год",wheelSpeed:true,series:[[6,"#E3AE70"],[7,"#D9D3BA"],[8,"#A6C96D"]]}
+ {id:"speedPlot",unit:"км/год",carriageSpeed:true,series:[[4,"#E3AE70"],[5,"#D9D3BA"],[6,"#A6C96D"]]}
 ];
 const windowMs=60000, isNumber=Number.isFinite, currentAxisMax=10;
 const live=byId("live");
@@ -102,19 +102,19 @@ function formatRun(r){
  const lines=[r.active?"ПОТОЧНИЙ ЗАПУСК":"ОСТАННІЙ ЗАПУСК"+(r.incomplete?" · дані неповні":""),
   "Пік швидкості каретки: "+num(r.peakKmh,2)+" км/год · ціль у цей момент: "+num(Math.abs(r.goalAtPeak),2)+" км/год",
   "Макс. ціль профілю: "+num(r.peakGoal,2)+" км/год · тривалість: "+num(r.elapsed/1000,1)+" с · виміри: "+(r.samples??0)];
- lines.push("Пік команди DShot · ESC 1 "+num(r.peakDshot1,0)+" · ESC 2 "+num(r.peakDshot2,0));
+ lines.push("Пік команди DShot · "+num(r.peakDshot,0));
  if(Number.isFinite(r.peakA))lines.push("Пік струму: "+num(r.peakA,2)+" А"+(r.clipped?" (насичення; фактичний пік може бути більшим)":""));
- if(r.fault)lines.push("Завершення з помилкою"+(r.faultMotor?" M"+r.faultMotor:""));
+ if(r.fault)lines.push("Завершення з помилкою");
  if(Number.isFinite(r.peakAt))lines.push("Час максимуму: "+num(r.peakAt/1000,1)+" с від запуску ESP32");
  return lines.join("\n");
 }
 
 const amps=value=>isNumber(value)?value.toFixed(2)+" А":"—";
 const pwmText=v=>isNumber(v)?(v>0?"+":"")+v.toFixed(0):"—";
-const faultNames=["", "Енкодер", "Сигнал DShot", "Немає відліків", "Зворотний знак", "Застарілий код приводу", "Межа троса"];
-const pwmSummary=row=>row?"ESC 1 "+pwmText(row[2])+" · ESC 2 "+pwmText(row[3])+(row[4]?" · "+(faultNames[row[4]]||"Помилка")+(row[5]?" M"+row[5]:""):""):"Очікування даних…";
+const faultNames=["", "Енкодер", "Сигнал DShot", "Немає відліків", "Зворотний знак", null, "Межа троса", "Не досягнуто точки"];
+const pwmSummary=row=>row?"DShot "+pwmText(row[2])+(row[3]?" · "+(faultNames[row[3]]||"Помилка"):""):"Очікування даних…";
 const kmh=v=>isNumber(v)?v.toFixed(2)+" км/год":"—";
-const speedSummary=row=>row?"Фактична "+kmh(row[6])+" · задана межа "+kmh(row[7])+" · профіль "+kmh(row[8]):"Очікування даних…";
+const speedSummary=row=>row?"Фактична "+kmh(row[4])+" · задана межа "+kmh(row[5])+" · профіль "+kmh(row[6]):"Очікування даних…";
 // Both histories share the main ESP32 timeline.
 function pointsForSource(){
  const id=Number(carriage.value),a=history[id],b=pwmHistory[id];
@@ -165,7 +165,7 @@ function drawPower(){
  byId("voltageValue").textContent=isNumber(last?.[4])?last[4].toFixed(2)+" В":"—";
  byId("chargeValue").textContent=isNumber(last?.[7])?"≈ "+last[7].toFixed(0)+"% за напругою":
    last&&!batteryFeed?"Недоступно без вимірювання напруги батареї":"—";
- for(const chart of charts)drawPlot(chart,(chart.pwm||chart.wheelSpeed)?pwmVisible:visible,start,end);
+ for(const chart of charts)drawPlot(chart,(chart.pwm||chart.carriageSpeed)?pwmVisible:visible,start,end);
 }
 function drawPlot(chart,points,start,end){
  const {canvas,series,unit}=chart;
@@ -187,7 +187,7 @@ function drawPlot(chart,points,start,end){
  }
  const span=Math.max(1000,end-start);
  const isCurrent=unit==="А", low=Math.min(...samples),high=Math.max(...samples);
- const min=chart.pwm?-1000:chart.wheelSpeed?Math.min(0,Math.floor(low)):unit==="В"?Math.floor(low-.1):isCurrent?Math.min(0,Math.floor(low*2)/2):0;
+ const min=chart.pwm?-1000:chart.carriageSpeed?Math.min(0,Math.floor(low)):unit==="В"?Math.floor(low-.1):isCurrent?Math.min(0,Math.floor(low*2)/2):0;
  const max=chart.pwm?1000:isCurrent?Math.min(currentAxisMax,Math.max(min+1,Math.ceil(high*2)/2)):Math.max(min+1,Math.ceil(high+.1));
  const divisions=chart.pwm?8:isCurrent?Math.round((max-min)*2):4;
  const x=at=>left+(at-start)/span*(right-left);
@@ -205,7 +205,7 @@ function drawPlot(chart,points,start,end){
  ctx.textAlign="right";ctx.fillText(time(end),right,height-5);
  ctx.save();ctx.beginPath();ctx.rect(left,top,right-left+1,bottom-top+1);ctx.clip();
  for(const [column,color] of series){
-  ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash((chart.pwm&&column===3)||(chart.wheelSpeed&&column===7)?[5,4]:chart.wheelSpeed&&column===8?[2,3]:[]);ctx.beginPath();
+  ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash(chart.carriageSpeed&&column===5?[5,4]:chart.carriageSpeed&&column===6?[2,3]:[]);ctx.beginPath();
   let prev=null;
   for(const row of points){
    if(!isNumber(row[column])){prev=null;continue;}
@@ -227,7 +227,7 @@ function inspect(chart){
  const index=indexAt(rows,at);
  const before=rows[index-1],after=rows[index];
  const row=before&&(!after||at-before[0]<after[0]-at)?before:after;
- const value=chart.pwm?pwmSummary(row):chart.wheelSpeed?speedSummary(row):chart.unit==="А"?
+ const value=chart.pwm?pwmSummary(row):chart.carriageSpeed?speedSummary(row):chart.unit==="А"?
    "Середній "+amps(row[2])+" · Пік "+amps(row[3])+(isNumber(row[5])?" · Пуск "+amps(row[5]):""):
    row[chart.series[0][0]].toFixed(chart.unit==="%"?1:2)+" "+chart.unit;
  tip.textContent=time(row[0],true)+" · "+value;

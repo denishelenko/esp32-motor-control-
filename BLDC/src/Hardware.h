@@ -6,15 +6,20 @@
 #include "EventLog.h"
 
 namespace bldc {
-enum class MotorFault : uint8_t { None, EncoderRead, PwmOutput, NoFeedback, Reversed, WheelMismatch, TrackOverrun, TargetNotReached };
-
+enum class MotorFault : uint8_t {
+  None=0, EncoderRead=1, PwmOutput=2, NoFeedback=3, Reversed=4,
+  TrackOverrun=6, TargetNotReached=7 // 5 retired on the wire.
+};
+constexpr bool needsReference(MotorFault fault) {
+  return fault==MotorFault::EncoderRead||fault==MotorFault::NoFeedback||
+         fault==MotorFault::Reversed||fault==MotorFault::TrackOverrun;
+}
 inline const char *motorFaultMessage(MotorFault fault) {
   switch (fault) {
     case MotorFault::EncoderRead: return "Помилка читання енкодера";
     case MotorFault::PwmOutput: return "Помилка формування сигналу DShot для ESC";
     case MotorFault::NoFeedback: return "Команда DShot активна, немає приросту центрального енкодера. Можливі перевантаження на підйомі, заклинювання, несправність привода або енкодера. Рух зупинено";
     case MotorFault::Reversed: return "Енкодер рахує в протилежний бік";
-    case MotorFault::WheelMismatch: return "Застарілий код помилки двоканального приводу";
     case MotorFault::TrackOverrun: return "TrackOverrun · аварійний STOP: вихід за межі троса";
     case MotorFault::TargetNotReached: return "Не досягнуто кінцевої точки. Перевірте навантаження, ESC і центральний енкодер; деталі в журналі ENDPOINT";
     default: return "";
@@ -24,7 +29,7 @@ inline const char *motorFaultMessage(MotorFault fault) {
 
 class Encoder {
  public:
-  bool begin(const MotorSettings &cfg) {
+  bool begin(const EncoderSettings &cfg) {
     if (ready_) return true;
     if (!GPIO_IS_VALID_GPIO(cfg.encoderA) || !GPIO_IS_VALID_GPIO(cfg.encoderB) ||
         cfg.encoderA == cfg.encoderB) return false;
@@ -138,7 +143,6 @@ class ServoOutput {
     return true;
   }
   bool moving(uint32_t now) const { return travelMs_ && now - travelAt_ < travelMs_; }
-  bool cycling() const { return cycling_; }
   bool hold(uint8_t degrees, uint32_t durationMs, uint32_t now) {
     if (!write(degrees, now)) return false;
     cycling_ = false;

@@ -4,8 +4,28 @@
 #include "../src/MotionProfile.h"
 #include "../src/MotionProgram.h"
 #include "../src/SpeedController.h"
+#include "../src/LightControl.h"
 
 using namespace bldc;
+
+constexpr bool checkLightOutputs() {
+  for (uint8_t mask=0;mask<=LightModeMask;++mask) {
+    const uint8_t state=encodeLightMask(mask);
+    const auto on=lightOutputs(state,false,false,0);
+    const auto blinkOff=lightOutputs(state,false,false,125);
+    const auto blocked=lightOutputs(state,true,true,0);
+    if (!validLight(state)||lightMask(state)!=mask) return false;
+    if (on.red!=bool(mask&LightRed)||on.green!=bool(mask&LightGreen)||on.strobe!=bool(mask&LightStrobe)) return false;
+    if (blinkOff.strobe||blocked.red||blocked.green||blocked.strobe) return false;
+  }
+  return true;
+}
+static_assert(checkLightOutputs());
+static_assert(encodeLightMask(LightStrobe)==3);
+static_assert(lightMask(toggleLight(encodeLightMask(7),LightRed))==(LightGreen|LightStrobe));
+static_assert(lightMask(toggleLight(LightMuted|DefaultLight,LightGreen))==LightGreen);
+static_assert(lightOutputs(DefaultLight,false,true,0).green&&lightOutputs(DefaultLight,false,true,0).strobe);
+
 
 constexpr uint32_t manualRampTime() {
   uint32_t elapsed=0;
@@ -14,6 +34,14 @@ constexpr uint32_t manualRampTime() {
   return elapsed;
 }
 static_assert(manualRampTime()==1000);
+static_assert(localJogRaw(0)==100);
+static_assert(localJogRaw(999)==100);
+static_assert(localJogRaw(1000)==100);
+static_assert(localJogRaw(1500)==125);
+static_assert(localJogRaw(2000)==150);
+static_assert(localJogRaw(30000)==150);
+static_assert(bldcDshotValue(bldcDutyForDshotCap(localJogRaw(0)))==100);
+static_assert(bldcDshotValue(bldcDutyForDshotCap(localJogRaw(2000)))==150);
 static_assert(bldcDshotValue(ManualJogStartDuty)==120);
 static_assert(bldcDshotValue(ManualJogHighDuty)==250);
 static_assert(DshotCommandTimeoutMs==120);
@@ -119,6 +147,16 @@ constexpr bool profileValidationChecks() {
   return !record.valid();
 }
 static_assert(profileValidationChecks());
+static_assert(offsetof(MotionTuning,reservedV2)==8);
+constexpr bool legacyProfileChecks() {
+  MotionProfileRecord record{};
+  record.profile.tuning.reservedV2=25;
+  record.crc=MotionProfileRecord::checksum(record.profile);
+  if(!record.valid())return false;
+  record.profile.tuning.reservedV2=50;
+  return !record.valid()&&record.profile.valid();
+}
+static_assert(legacyProfileChecks());
 
 constexpr bool programChecks() {
   LadderStep ladder;
@@ -148,9 +186,15 @@ constexpr bool syntheticSpeedLoop() {
 static_assert(syntheticSpeedLoop());
 
 constexpr float ceilingKmh(float metres) { return distanceSpeedCeilingMps(metres)*3.6f; }
-static_assert(ceilingKmh(2.f)<=5.f);
-static_assert(ceilingKmh(3.f)<=5.f);
-static_assert(ceilingKmh(5.f)<=10.f&&ceilingKmh(5.f)>9.99f);
-static_assert(ceilingKmh(6.f)>12.49f&&ceilingKmh(6.f)<12.51f);
-static_assert(ceilingKmh(7.f)>14.99f&&ceilingKmh(7.f)<15.01f);
+static_assert(ceilingKmh(0.f)==0.f);
+static_assert(ceilingKmh(1.f)>.99f&&ceilingKmh(1.f)<1.01f);
+static_assert(ceilingKmh(2.f)>1.99f&&ceilingKmh(2.f)<2.01f);
+static_assert(ceilingKmh(3.f)>2.99f&&ceilingKmh(3.f)<3.01f);
+static_assert(ceilingKmh(4.f)>3.99f&&ceilingKmh(4.f)<4.01f);
+static_assert(ceilingKmh(5.f)>4.99f&&ceilingKmh(5.f)<5.01f);
+static_assert(ceilingKmh(6.f)>7.49f&&ceilingKmh(6.f)<7.51f);
+static_assert(ceilingKmh(10.f)>14.99f&&ceilingKmh(10.f)<15.01f);
+static_assert(ceilingKmh(15.f)>19.99f&&ceilingKmh(15.f)<20.01f);
+static_assert(ceilingKmh(30.f)<20.01f);
+static_assert(sharedDistanceSpeedCeilingMps(5.f)*3.6f>9.99f);
 static_assert(std::min(5.f/3.6f,distanceSpeedCeilingMps(5.f))*3.6f<=5.f);

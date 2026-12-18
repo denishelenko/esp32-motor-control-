@@ -45,7 +45,12 @@ class DshotPair {
     }
     lastFrame_=millis();
     healthy_=true;
-    if(xTaskCreate(taskEntry,"dshot_pair",4096,this,4,nullptr)!=pdPASS) {
+#if BLDC_ROLE == 0 && defined(BLDC_HOME_WIFI) && !BLDC_ENABLE_RADIO
+    const BaseType_t started=xTaskCreatePinnedToCore(taskEntry,"dshot_pair",4096,this,4,nullptr,1);
+#else
+    const BaseType_t started=xTaskCreate(taskEntry,"dshot_pair",4096,this,4,nullptr);
+#endif
+    if(started!=pdPASS) {
       fault_=DshotFault::TaskStart; healthy_=false; return false;
     }
     return true;
@@ -101,15 +106,34 @@ class DshotPair {
   bool command(int val,bool manual=false) {
     if(val==0) { desired_=0; return true; }
     if(!BLDC_ENABLE_MOTION || !ready() || abs(val)>1023) return false;
-    // Encode mode and signed duty in one atomic command.
-    const uint32_t now=millis();
-    if(desired_.load()) {
-      const uint32_t gap=now-stamp_.load();
-      if(gap>maxCommandGapMs_.load())maxCommandGapMs_=gap;
+    portENTER_CRITICAL(&commandMux_);
+    if(stopEpoch_!=stopAck_||shutdown_||trackStop_||fault()!=DshotFault::None) {
+      desired_=0;
+      portEXIT_CRITICAL(&commandMux_);
+      return true;
     }
+    const uint32_t now=millis();
+    if(desired_.load())recordCommandGap(now-stamp_.load());
     stamp_=now;
     desired_=manual?(val>0?val+2048:val-2048):val;
+    portEXIT_CRITICAL(&commandMux_);
     return true;
+  }
+  static uint32_t requestOperatorStop(){
+    if(!active_)return 0;
+    auto* p=active_;
+    portENTER_CRITICAL(&p->commandMux_);
+    const uint32_t epoch=++p->stopEpoch_;
+    p->desired_=0;
+    portEXIT_CRITICAL(&p->commandMux_);
+    return epoch;
+  }
+  static void acknowledgeOperatorStop(uint32_t epoch){
+    if(!active_)return;
+    auto* p=active_;
+    portENTER_CRITICAL(&p->commandMux_);
+    if(p->stopEpoch_==epoch){p->desired_=0;p->stopAck_=epoch;}
+    portEXIT_CRITICAL(&p->commandMux_);
   }
   static void shutdownActive() {
     if(active_) { active_->desired_=0; active_->shutdown_=true; }
@@ -157,12 +181,17 @@ class DshotPair {
         const uint8_t limits=rawLimitMask();
         if(limits){latchedLimit_.fetch_or(limits);desired_=0;}
       }
+      portENTER_CRITICAL(&commandMux_);
       int cmd=desired_.load();
-      if(cmd&&now-stamp_.load()>DshotCommandTimeoutMs) {
+      const uint32_t commandAge=millis()-stamp_.load();
+      if(stopEpoch_!=stopAck_)cmd=0;
+      if(cmd&&commandAge>DshotCommandTimeoutMs) {
+        recordCommandGap(commandAge);
         desired_=0;zeroProof_=0;cmd=0;
         DshotFault expected=DshotFault::None;
         fault_.compare_exchange_strong(expected,DshotFault::CommandTimeout);
       }
+      portEXIT_CRITICAL(&commandMux_);
       const uint8_t limits=BLDC_ENABLE_LIMIT_SWITCHES?latchedLimit_.load():0;
       if(!dshotOutputPermitted(BLDC_ENABLE_MOTION,armed_,fault()!=DshotFault::None,shutdown_,limits,trackStop_))cmd=0;
       const bool manual=abs(cmd)>2048;
@@ -224,6 +253,12 @@ class DshotPair {
     for(int pin:{4,5}){pinMode(pin,OUTPUT);digitalWrite(pin,LOW);}
     healthy_=false;vTaskDelete(nullptr);
   }
+  void recordCommandGap(uint32_t age){
+    uint32_t old=maxCommandGapMs_.load();
+    while(age>old&&!maxCommandGapMs_.compare_exchange_weak(old,age)){}
+  }
+  portMUX_TYPE commandMux_=portMUX_INITIALIZER_UNLOCKED;
+  uint32_t stopEpoch_=0,stopAck_=0;
   inline static DshotPair* active_=nullptr;
   rmt_channel_handle_t channels_[2]{};
   rmt_encoder_handle_t encoders_[2]{};

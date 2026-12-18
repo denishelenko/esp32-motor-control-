@@ -3,9 +3,10 @@
 
 namespace bldc {
 enum class Direction : int8_t { Left = -1, Right = 1 };
-enum class Mode : uint8_t { Idle, Target, Program, Jog, Timed, Survey, Park, WheelTest };
-enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Timed, Zero, Reset, Start, Idle, Abort, MotorStop, LightTest, Survey, ClearReference, Park, PwmLimit, SpeedProfile, ServoTiming, TrackLength, CurrentLimit, WheelTest, SharedSetup, PairArm, PairMove, PairServo, PairDisarm, PairRecover, ServoAngles };
-enum class LightTest : uint8_t { Off, Red, Green, Strobe };
+// Retired wire IDs: mode 4/7 and operation 6/13/17/22.
+enum class Mode : uint8_t { Idle, Target, Program, Jog, Survey=5, Park };
+enum class Op : uint8_t { Stop, Speed, Target, Program, Servo, Jog, Zero=7, Reset, Start, Idle, Abort, MotorStop, Survey=14, ClearReference, Park, SpeedProfile=18, ServoTiming, TrackLength, CurrentLimit, SharedSetup=23, PairArm, PairMove, PairServo, PairDisarm, PairRecover, ServoAngles };
+static_assert(uint8_t(Op::ServoAngles)==29 && uint8_t(Mode::Park)==6);
 struct Command {
   Op op = Op::Idle;
   int8_t direction = 0;
@@ -32,10 +33,12 @@ struct Status {
 #ifdef BLDC_MIXED_GAN
   float estimatedTravelLimit = 0;
 #endif
-  float position = 0, target = 0, fromReference = 0, wheelPosition[2]{};
-  int32_t count[2]{};
-  int16_t pwm[2]{};
-  float countsPerSecond[2]{}, wheelMps[2]{}, maxMps = 0;
+  float position = 0, target = 0;
+  // Preserve offsets of the existing radio packet.
+  float reservedDistance = 0, leftAxle = 0, rightAxle = 0;
+  int32_t centreCount = 0, reservedCount = 0;
+  int16_t pwm[2]{}; // Both ESC slots are checked on incoming frames.
+  float centreCps = 0, reservedCps = 0, centreMps = 0, reservedMps = 0, maxMps = 0;
   int16_t targetCentiKmh = 0;
   uint16_t mv = 0;
   float amps = 0;
@@ -44,11 +47,11 @@ struct Status {
   float tripAmps = 0, currentLimitA = MotorOverCurrentTripA;
   uint32_t remainingMs = 0;
   Mode mode = Mode::Idle;
-  LightTest lightTest = LightTest::Off;
+  uint8_t lightState = 0;
   uint8_t speed = DefaultSpeedPreset, program = 1, servoTarget = 0, servoSelected = 90, servoClosed = 0;
   uint8_t servoOpenTicks = ServoOpenDwellMs / 100, servoClosedTicks = ServoClosedDwellMs / 100;
   MotorFault fault = MotorFault::None;
-  uint8_t faultMotor = 0, maxPwm = DefaultMaxPwmPercent;
+  uint8_t reservedMotor = 0, maxPwm = DefaultMaxPwmPercent;
   uint8_t startSpeedDkmh = DefaultStartSpeedDkmh, finishSpeedDkmh = DefaultFinishSpeedDkmh;
   uint8_t decelDm = DefaultDecelDm;
   MotionTuning tuning{};

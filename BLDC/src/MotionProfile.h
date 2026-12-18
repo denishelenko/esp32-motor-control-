@@ -13,7 +13,7 @@ struct MotionProfile {
         decel>=MinDecelDm&&decel<=MaxDecelDm&&tuning.valid()&&tuning.finalCm<decel*10;
   }
 };
-static_assert(sizeof(MotionProfile)==15,"Profile v1 layout");
+static_assert(sizeof(MotionProfile)==15,"Profile payload layout");
 
 struct MotionProfileRecord {
   static constexpr uint8_t Version=2;
@@ -23,7 +23,7 @@ struct MotionProfileRecord {
   static constexpr uint8_t checksum(const MotionProfile& value) {
     const auto& t=value.tuning;
     const uint8_t bytes[]={value.start,value.finish,value.decel,t.holdDm,t.accelDm,t.finalCm,
-        t.brakeModel,t.approachModel,t.startDs,t.accelDkmh,t.decelDkmh,t.balancePct,t.stopMm,t.accelShare,t.brakeShare};
+        t.brakeModel,t.approachModel,t.startDs,t.accelDkmh,t.decelDkmh,t.reservedV2,t.stopMm,t.accelShare,t.brakeShare};
     static_assert(sizeof(bytes)==sizeof(value));
     uint8_t result=Version;
     for(uint8_t byte:bytes) {

@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 namespace bldc {
-enum class CurrentTripCause : uint8_t { None, Sustained, Clipped, HighCurrentGuard };
+enum class CurrentTripCause : uint8_t { None, Sustained, Clipped };
 
 struct CurrentPeak {
   uint32_t durationMs=0, peakUa=0, lastAt=0;

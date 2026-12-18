@@ -1,0 +1,57 @@
+{
+  "chromium": "159.0.8154.107",
+  "desktop": {
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "passed": [
+      "normal",
+      "TargetNotReached",
+      "NoFeedback",
+      "EncoderRead",
+      "Reversed",
+      "TrackOverrun",
+      "overcurrent",
+      "timeout",
+      "supply",
+      "limit",
+      "endpoint",
+      "moving",
+      "servo",
+      "criticalPower",
+      "openNC",
+      "timeoutNoProof",
+      "RMT",
+      "reconnect"
+    ],
+    "commands": 39
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "passed": [
+      "normal",
+      "TargetNotReached",
+      "NoFeedback",
+      "EncoderRead",
+      "Reversed",
+      "TrackOverrun",
+      "overcurrent",
+      "timeout",
+      "supply",
+      "limit",
+      "endpoint",
+      "moving",
+      "servo",
+      "criticalPower",
+      "openNC",
+      "timeoutNoProof",
+      "RMT",
+      "reconnect"
+    ],
+    "commands": 39
+  }
+}

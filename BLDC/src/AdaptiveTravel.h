@@ -3,8 +3,17 @@
 #include <cmath>
 
 namespace bldc {
-constexpr float distanceSpeedCeilingMps(float length) {
+constexpr float sharedDistanceSpeedCeilingMps(float length) {
   return (5.f+2.5f*std::max(0.f,length-3.f))/3.6f;
+}
+// Independent travel: requested ceiling, not a guaranteed attainable speed.
+constexpr float distanceSpeedCeilingMps(float length) {
+  if(!std::isfinite(length)||length<=0.f)return 0.f;
+  const float kmh=length<=5.f?length:
+      length<=6.f?5.f+2.5f*(length-5.f):
+      length<=10.f?7.5f+1.875f*(length-6.f):
+      std::min(20.f,15.f+(length-10.f));
+  return kmh/3.6f;
 }
 // Conservative, distance-aware plan for independent automatic travel.
 struct AdaptiveTravel {

@@ -14,7 +14,6 @@ struct SharedUiState {
     uint32_t mask = 0;
     bool has(unsigned i) const { return (mask & (1U << i)) != 0; }
     void clear(unsigned i) { mask &= ~(1U << i); }
-    void clearGroup(unsigned first, unsigned last) { for (unsigned i = first; i <= last; ++i) clear(i); }
   } drafts[2];
   uint8_t selected = 1;
   bool calibrationOpen = false, telemetryOpen = false;
@@ -96,39 +95,4 @@ struct MotionLease {
   }
   void release() { owner = None; active = autonomous = false; at = ownerAt = 0; }
 };
-
-struct CalibrationUiState {
-  enum Field : uint8_t { Motors, Units, Turns, Metres, Speed, TicksM1, TicksM2, SettingsOpen, EncoderOpen, Bench, BenchBalance, BenchMismatch, BenchOpenLoop, Count };
-  static constexpr const char *keys[Count] = {"motors", "units", "turns", "metres", "speed", "ticksM1", "ticksM2", "settings", "encoderDetails", "bench", "benchBalance", "benchMismatch", "benchOpenLoop"};
-  double values[Count] = {1, 0, 1, 1, 2, 409.2, 409.2, 0, 0, 0, 1, 1, 0};
-  uint32_t revision = 1;
-  static int field(const char *key) {
-    for (unsigned i = 0; i < Count; ++i) if (!strcmp(key, keys[i])) return i;
-    return -1;
-  }
-  static bool valid(unsigned i, double v) {
-    if (!std::isfinite(v)) return false;
-    if (i == Metres) return v >= 1 && v <= 100;
-    if (i == Turns) {
-      const double thousandths = v * 1000;
-      return v >= 0.01 && v <= 1000000 &&
-          std::abs(thousandths - std::round(thousandths)) <= 1e-6;
-    }
-    if (i == Speed) return v == 1 || v == 2 || v == 5 || v == 7.5 || v == 10 || v == 15 || v == 20 || v == 25;
-    if (i == TicksM1 || i == TicksM2) return v >= 1 && v <= 1000000;
-    if (std::floor(v) != v) return false;
-    switch (i) {
-      case Motors: return v >= 1 && v <= 3;
-      case Units: return v >= 0 && v <= 2;
-      case SettingsOpen: case EncoderOpen: case Bench: case BenchBalance: case BenchMismatch: case BenchOpenLoop: return v == 0 || v == 1;
-      default: return false;
-    }
-  }
-  bool set(int i, double v, bool running) {
-    if (i < 0 || i >= Count || !valid(i, v) || (running && i != SettingsOpen && i != EncoderOpen)) return false;
-    if (values[i] != v) { values[i] = v; ++revision; }
-    return true;
-  }
-};
-
 }

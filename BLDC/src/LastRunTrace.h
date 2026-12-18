@@ -14,10 +14,10 @@ struct DriveTracePoint {
   int64_t raw=0;
   float position=0,target=0,speedKmh=0,pi=0;
   float requestedKmh=0, profileKmh=0, amps=0, peakA=0, tripA=0, currentLimit=0;
-  int16_t pwm[2]{};
+  int16_t command=0;
   uint16_t mv=0, voltageTrip=0, voltageMin=0;
   uint32_t powerAgeMs=0;
-  uint8_t mode=0, program=0, phase=0, segmentPhase=0, fault=0, faultMotor=0, powerReason=0, powerFlags=0;
+  uint8_t mode=0, program=0, phase=0, segmentPhase=0, fault=0, powerReason=0, powerFlags=0;
   const char* outputCause="idle";
   int8_t direction=0;
   bool positionValid=false, encoderValid=false, currentValid=false, voltageValid=false, servo=false, linkOk=false;
@@ -44,7 +44,7 @@ struct EndpointReport {
   uint32_t at=0;
   float position=0,target=0,remaining=0,speedKmh=0;
   int64_t ticks=0;
-  uint8_t fault=0,motor=0;
+  uint8_t fault=0;
 };
 // One accepted motion command; programs retain their individual segments.
 class LastRunTrace {
@@ -57,7 +57,7 @@ class LastRunTrace {
   float trackLength=0,startPosition=0,minVoltage=0,peakCurrent=0;
   int64_t startRaw=0;
   uint32_t firstTickMs=UINT32_MAX,lastAt=0;
-  uint8_t finalFault=0, finalFaultMotor=0;
+  uint8_t finalFault=0;
   char reason[120]{};
   DriveTracePoint beforeStop{}, afterStop{};
   EndpointReport endpoint{};
@@ -70,7 +70,7 @@ class LastRunTrace {
     command=cmd; trackLength=length; startPosition=p.position;
     minVoltage=peakCurrent=0;
     startRaw=p.raw;firstTickMs=UINT32_MAX;
-    finalFault=finalFaultMotor=0; reason[0]=0; haveBeforeStop=haveAfterStop=false;
+    finalFault=0; reason[0]=0; haveBeforeStop=haveAfterStop=false;
     endpoint=EndpointReport{};
     startup_.clear(); body_.clear(); tail_.clear();
     sample(p,true);
@@ -89,7 +89,7 @@ class LastRunTrace {
     if(age<=StartupMs)startup_.add(p);
     else if(p.at-lastBodyAt_>=BodyMs){body_.add(p);lastBodyAt_=p.at;}
     tail_.add(p);
-    if(p.fault){finalFault=p.fault;finalFaultMotor=p.faultMotor;}
+    if(p.fault)finalFault=p.fault;
   }
   void markStop(const DriveTracePoint &pre,const DriveTracePoint &post,const char *why){
     if(!collecting || stopping)return;
@@ -113,13 +113,13 @@ class LastRunTrace {
     if(haveBeforeStop && i==0){section="pre_stop";return beforeStop;}
     section="post_stop";return afterStop;
   }
-  static constexpr const char *CsvHeader="section,ms,mode,program,phase,segmentPhase,outputCause,dir,centreRawTicks,positionValid,positionM,targetM,encoderValid,actualKmh,dshotEsc1,dshotEsc2,requestedKmh,profileKmh,pi,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,linkOk,servo\n";
+  static constexpr const char *CsvHeader="section,ms,mode,program,phase,segmentPhase,outputCause,dir,centreRawTicks,positionValid,positionM,targetM,encoderValid,actualKmh,dshot,requestedKmh,profileKmh,pi,voltageValid,V,minBatchV,currentValid,A,peakA,tripA,currentLimitA,powerReason,powerFlags,voltageTripV,powerAgeMs,speedAgeMs,fault,linkOk,servo\n";
   int csvRow(char *buf,size_t capacity,size_t i) const {
     const char *section; const auto &p=row(i,section);
-    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%u,%s,%d,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
+    return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%u,%s,%d,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
       section,(unsigned long)(p.at-startedAt),unsigned(p.mode),unsigned(p.program),unsigned(p.phase),unsigned(p.segmentPhase),p.outputCause,int(p.direction),
       (long long)p.raw,int(p.positionValid),double(p.position),double(p.target),int(p.encoderValid),
-      double(p.speedKmh),unsigned(bldcDshotValue(unsigned(abs(p.pwm[0])))),unsigned(bldcDshotValue(unsigned(abs(p.pwm[1])))),
+      double(p.speedKmh),unsigned(bldcDshotValue(unsigned(abs(p.command)))),
       double(p.requestedKmh),double(p.profileKmh),double(p.pi),int(p.voltageValid),p.mv/1000.,p.voltageMin/1000.,
       int(p.currentValid),double(p.amps),double(p.peakA),double(p.tripA),double(p.currentLimit),unsigned(p.powerReason),
       unsigned(p.powerFlags),p.voltageTrip/1000.,(unsigned long)p.powerAgeMs,(unsigned long)p.speedAgeMs,unsigned(p.fault),int(p.linkOk),int(p.servo));

@@ -30,7 +30,7 @@ function browser(single = true) {
             this.validity = { valid: true };
         }
         get valueAsNumber() { return Number(this.value); }
-        setAttribute() {}
+        setAttribute(name, value) { this[name] = value; }
         addEventListener() {}
         replaceChildren() {}
         append() {}
@@ -70,7 +70,6 @@ function browser(single = true) {
         button.dataset.ledMode = mode;
         return button;
     });
-    let confirmation = false;
     const document = {
         getElementById: item,
         querySelector: select,
@@ -84,7 +83,7 @@ function browser(single = true) {
         document,
         window: { addEventListener: (event, handler) => listen(windowEvents, event, handler) },
         location: { hostname: 'offline' }, HTMLElement: Element, WebSocket, URLSearchParams,
-        performance: { now: () => time }, confirm: () => confirmation,
+        performance: { now: () => time },
         setTimeout: (callback, period) => { timeouts.set(++timerId, { callback, period }); return timerId; },
         setInterval: (callback, period) => { intervals.set(++timerId, { callback, period }); return timerId; },
         clearInterval: id => intervals.delete(id),
@@ -102,7 +101,6 @@ function browser(single = true) {
     receive(data);
     return {
         item, data, receive, messages, sockets, marks, leds,
-        approveCalibration: () => { confirmation = true; },
         windowEvent: event => windowEvents.get(event).forEach(handler => handler()),
         documentEvent: (event, hidden) => { document.hidden = hidden; documentEvents.get(event).forEach(handler => handler()); },
         advance: ms => { time += ms; },
@@ -161,6 +159,9 @@ test('jog sends keepalives and stops on lost capture, hidden page and stale tele
     assert.deepEqual(tab.messages.at(-1), { type: 'jog', carriage: 1, direction: 'right' });
     tab.tick(100);
     assert.equal(tab.messages.filter(message => message.direction === 'right').length, 2);
+    right.onpointerup(pointer(100));
+    assert.equal(tab.messages.at(-1).direction, 'stop');
+    right.onpointerdown(pointer(100));
     right.onlostpointercapture(pointer(100));
     assert.equal(tab.messages.at(-1).direction, 'stop');
     right.onpointerdown(pointer(100));
@@ -218,24 +219,18 @@ test('overrun shows measured coordinates and excess without clipping the marker'
     assert.equal(tab.item('pos').textContent, '-5.127 м');
     assert.match(tab.item('trackOverrun').textContent, /-5\.127 м.*-5 м.*0\.127 м/);
     assert.ok(parseFloat(tab.item('node1').style.left) < 0);
-    assert.equal(tab.item('markRecovery').hidden, false);
+    assert.ok(!tab.item('markRecovery').hidden);
     c.position=-5.0001;
     tab.receive(tab.data);
     assert.equal(tab.item('pos').textContent, '-5.0001 м');
     assert.match(tab.item('trackOverrun').textContent, /0\.0001 м/);
     tab.item('recoveryReset').onclick();
     assert.equal(tab.messages.at(-1).type, 'fault_reset');
-    const before = tab.messages.length;
-    tab.marks[0].onclick();
-    assert.equal(tab.messages.length, before);
-    assert.equal(tab.item('markConfirmPanel').hidden, false);
-    tab.item('markConfirmNo').onclick();
-    assert.equal(tab.messages.length, before);
     for (const [index, mark] of [-1, 0, 1].entries()) {
         const count = tab.messages.length;
         tab.marks[index].onclick();
-        assert.equal(tab.messages.length, count);
-        tab.item('markConfirmYes').onclick();
+        assert.equal(tab.messages.length, count+1);
+        assert.equal(tab.item('markConfirmPanel').hidden, true);
         assert.deepEqual({ ...tab.messages.at(-1) }, { type: 'zero', carriage: 1, mark, verified: true });
     }
     c.canZero = false;
@@ -243,15 +238,32 @@ test('overrun shows measured coordinates and excess without clipping the marker'
     assert.ok(tab.marks.every(button => button.disabled));
 });
 
-test('lost calibration removes the position and opens the mark panel', () => {
+test('lost calibration removes the position and keeps the mark panel visible', () => {
     const tab = browser();
     const c = tab.data.carriages[0];
     Object.assign(c, { centered: false, position: undefined, centreRawTicks: '0' });
     tab.receive(tab.data);
     assert.equal(tab.item('pos').textContent, '—');
     assert.equal(tab.item('node1').hidden, true);
-    assert.equal(tab.item('markRecovery').hidden, false);
+    assert.ok(!tab.item('markRecovery').hidden);
     assert.equal(tab.item('centreRawTicks').textContent, '0');
+});
+
+test('all three calibration marks are visible on normal BLDC, with no popup', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    assert.match(live, /id="markRecovery" aria-labelledby=/);
+    assert.ok(live.indexOf('id="markRecovery"') < live.indexOf('class="railWrap"'));
+    assert.doesNotMatch(script, /\b(?:alert|confirm|prompt|showModal)\s*\(/);
+    assert.deepEqual(tab.marks.map(button => button.textContent), ['Лівий край','Центр','Правий край']);
+    assert.ok(tab.marks.every(button => !button.hidden && !button.disabled));
+    assert.ok(tab.marks.every(button => !button.disabled));
+    c.moving = true;
+    tab.receive(tab.data);
+    assert.ok(tab.marks.every(button => button.disabled));
+    c.moving = false;
+    tab.receive(tab.data);
+    assert.ok(tab.marks.every(button => !button.disabled));
 });
 
 test('the run display uses A–D and the phase supplied by the controller', () => {
@@ -269,30 +281,66 @@ test('the run display uses A–D and the phase supplied by the controller', () =
     assert.equal(tab.item('activeSegment').hidden, true);
 });
 
-test('servo, red and green LED and strobe keep their normal WebSocket commands', () => {
+test('each light toggles independently and servo keeps its own command', () => {
     const tab = browser();
     const c = tab.data.carriages[0];
     c.localLedControl = true;
+    c.ledMask = 0;
     tab.receive(tab.data);
-    for(const [index,mode] of ['green','red','strobe'].entries()) {
+    const modes = ['green','red','strobe'];
+    const bits = [2,1,4];
+    for (const [index,mode] of modes.entries()) {
         tab.leds[index].onclick();
-        assert.deepEqual(tab.messages.at(-1), { type: 'light_mode', carriage: 1, mode });
+        assert.deepEqual(tab.messages.at(-1), { type: 'light_toggle', carriage: 1, mode });
+        c.ledMask ^= bits[index];
+        tab.receive(tab.data);
+        assert.equal(tab.leds[index]['aria-pressed'], 'true');
     }
+    assert.deepEqual(tab.leds.map(button => button['aria-pressed']), ['true','true','true']);
+    tab.leds[1].onclick();
+    c.ledMask ^= bits[1];
+    tab.receive(tab.data);
+    assert.deepEqual(tab.leds.map(button => button['aria-pressed']), ['true','false','true']);
+    assert.equal(tab.item('lightMute'), undefined);
     tab.item('servoToggle').onclick();
     assert.deepEqual(tab.messages.at(-1), { type: 'servo', carriage: 1, enabled: true });
 });
 
-test('inline calibration confirmation is cancelled after a coordinate change', () => {
+test('local calibration sends one mark immediately but rejects stale or unsafe state', () => {
     const tab = browser();
     const c = tab.data.carriages[0];
     Object.assign(c, { position: -10, trackOverrun: true, ready: false });
     tab.receive(tab.data);
     const before = tab.messages.length;
     tab.marks[0].onclick();
-    assert.equal(tab.item('markConfirmPanel').hidden, false);
-    c.centreRawTicks = '123';
-    tab.receive(tab.data);
+    assert.equal(tab.messages.length, before+1);
     assert.equal(tab.item('markConfirmPanel').hidden, true);
-    tab.item('markConfirmYes').onclick();
-    assert.equal(tab.messages.length, before);
+    tab.advance(500);
+    tab.marks[1].onclick();
+    assert.equal(tab.messages.length, before+1);
+    c.canZero=false;
+    tab.receive(tab.data);
+    tab.marks[2].onclick();
+    assert.equal(tab.messages.length, before+1);
+});
+
+test('power telemetry appears above settings and distinguishes incoming readings from missing data', () => {
+    const tab = browser();
+    const c = tab.data.carriages[0];
+    assert.ok(live.indexOf('id="telemetryDetails"') < live.indexOf('id="calibration"'));
+    assert.equal((live.match(/id="telemetryDetails"/g) || []).length, 1);
+    tab.item('telemetryDetails').open = true;
+    Object.assign(c, { volts: 24.673, voltageMinMv: 23129, amps: 0.124, peakA: 5.729, peakClipped: true, charge: 66.7 });
+    tab.data.uptimeMs += 250;
+    tab.receive(tab.data);
+    assert.equal(tab.item('liveV').textContent, '24.67');
+    assert.equal(tab.item('liveMinV').textContent, '23.13');
+    assert.equal(tab.item('liveA').textContent, '0.12');
+    assert.equal(tab.item('livePeakA').textContent, '5.73+');
+    assert.equal(tab.item('liveCharge').textContent, '67');
+    assert.equal(tab.item('powerChartStatus').textContent, 'Останні 60 с');
+    tab.advance(600);
+    tab.tick(100);
+    assert.equal(tab.item('livePeakA').textContent, '—');
+    assert.match(tab.item('powerChartStatus').textContent, /офлайн/);
 });

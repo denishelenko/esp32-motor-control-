@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <atomic>
 
 namespace bldc {
 constexpr size_t EventLineSize = 104;
@@ -19,31 +20,41 @@ class EventLog {
   }
 
   uint8_t carriage() const { return carriage_; }
-  uint32_t latest() const { return last_; }
-  uint32_t maxAppendUs() const { return maxAppendUs_; }
+  uint32_t latest() const { return last_.load(); }
+  uint32_t maxAppendUs() const { return maxAppendUs_.load(); }
 
   void append(const char *line) {
     const uint32_t began=micros();
-    char *slot = lines_[last_ % EventLogCapacity];
-    snprintf(slot, EventLineSize, "%s", line);
-    ++last_;
-    print(slot);
-    maxAppendUs_=max(maxAppendUs_,uint32_t(micros()-began));
+    portENTER_CRITICAL(&mux_);
+    const uint32_t next=last_.load();
+    snprintf(lines_[next % EventLogCapacity], EventLineSize, "%s", line);
+    last_.store(next+1);
+    portEXIT_CRITICAL(&mux_);
+    print(line);
+    const uint32_t elapsed=micros()-began;
+    uint32_t old=maxAppendUs_.load();
+    while(elapsed>old&&!maxAppendUs_.compare_exchange_weak(old,elapsed)){}
   }
 
   void print(const char *line) {
+    // Do not block motion behind network serial output.
+    if(printBusy_.test_and_set())return;
     const auto len = strlen(line);
     writeSerial(Serial, line, len);
 #if ARDUINO_USB_CDC_ON_BOOT
     writeSerial(Serial0, line, len);
 #endif
+    printBusy_.clear();
   }
 
-  uint32_t next(uint32_t after, const char *&line) const {
-    if (!last_ || after >= last_) return 0;
-    const uint32_t oldest = last_ >= EventLogCapacity ? last_ - EventLogCapacity + 1 : 1;
-    const uint32_t id = max(after + 1, oldest);
-    line = lines_[(id - 1) % EventLogCapacity];
+  uint32_t next(uint32_t after, char (&line)[EventLineSize]) const {
+    portENTER_CRITICAL(&mux_);
+    const uint32_t last=last_.load();
+    if (!last || after>=last){portEXIT_CRITICAL(&mux_);return 0;}
+    const uint32_t oldest=last>=EventLogCapacity?last-EventLogCapacity+1:1;
+    const uint32_t id=max(after+1,oldest);
+    memcpy(line,lines_[(id-1)%EventLogCapacity],EventLineSize);
+    portEXIT_CRITICAL(&mux_);
     return id;
   }
 
@@ -56,7 +67,9 @@ class EventLog {
     }
   }
   uint8_t carriage_ = 1;
-  uint32_t last_ = 0,maxAppendUs_=0;
+  std::atomic<uint32_t> last_{0},maxAppendUs_{0};
+  mutable portMUX_TYPE mux_=portMUX_INITIALIZER_UNLOCKED;
+  std::atomic_flag printBusy_=ATOMIC_FLAG_INIT;
   char lines_[EventLogCapacity][EventLineSize]{};
 };
 
