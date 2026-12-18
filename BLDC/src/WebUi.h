@@ -1399,7 +1399,7 @@ let markRequested=false;
 function drawMarkControls(available){
  if(pendingMark&&(!available||!validMarkConfirmation(pendingMark)))cancelMarkConfirmation();
  const c=active();
- $("markRecovery").hidden=!connected||(!markRequested&&c.centered&&c.calibrated);
+ $("markRecovery").hidden=!connected||!markRequested;
  $("markRecoveryHint").textContent=available?"Перевірте фізичне положення перед вибором мітки.":
    c.dshotFault|| (c.limitMask?"Перевірте кінцевики та скиньте блокування.":
    "Для калібрування зупиніть каретку, вимкніть серво та перевірте живлення і зв’язок.");
