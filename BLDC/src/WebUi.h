@@ -414,7 +414,7 @@ main{max-width:1000px!important;width:100%!important;min-height:100dvh;padding:1
  <span>Дистанція <strong id="pos">—</strong></span></div>
 <p class="driveFault" id="trackOverrun" role="alert" hidden></p>
 <p class="runMeta" id="faultResetResult" role="status" hidden></p>
-<section class="calibrationPanel" id="markRecovery" aria-labelledby="markLabel"><p id="markLabel"><strong>Позначити поточне місце як:</strong></p>
+<section class="calibrationPanel" id="markRecovery" hidden aria-labelledby="markLabel"><p id="markLabel"><strong>Позначити поточне місце як:</strong></p>
  <div class="manual"><button type="button" data-recovery-mark="-1">Лівий край</button><button type="button" data-recovery-mark="0">Центр</button><button type="button" data-recovery-mark="1">Правий край</button></div>
  <p class="runMeta" id="markRecoveryHint"></p></section>
 <section class="calibrationPanel" id="markConfirmPanel" hidden><p id="markConfirmText" role="status"></p><div class="manual"><button type="button" id="markConfirmYes">Підтвердити мітку</button><button type="button" id="markConfirmNo">Скасувати</button></div></section>
@@ -1395,9 +1395,11 @@ $("batteryReset").onclick=()=>{
  }else send({type:"battery_reset"});
 };
 $("sharedRecover").onclick=()=>send({type:"shared_recover"});
+let markRequested=false;
 function drawMarkControls(available){
  if(pendingMark&&(!available||!validMarkConfirmation(pendingMark)))cancelMarkConfirmation();
  const c=active();
+ $("markRecovery").hidden=!connected||(!markRequested&&c.centered&&c.calibrated);
  $("markRecoveryHint").textContent=available?"Перевірте фізичне положення перед вибором мітки.":
    c.dshotFault|| (c.limitMask?"Перевірте кінцевики та скиньте блокування.":
    "Для калібрування зупиніть каретку, вимкніть серво та перевірте живлення і зв’язок.");
@@ -1410,7 +1412,7 @@ function drawMarkControls(available){
  });
 }
 $("zero").onclick=()=>{
- if(!$("zero").disabled)$("markRecovery").scrollIntoView?.({block:"nearest"});
+ if(!$("zero").disabled){markRequested=true;$("markRecovery").hidden=false;$("markRecovery").scrollIntoView?.({block:"nearest"});}
 };
 
 function markContext(){
@@ -1431,6 +1433,7 @@ function confirmMark(node,mark,context=markContext()) {
  if(!validMarkConfirmation(p)||![-1,0,1].includes(mark))return;
  if(single&&!mixedGan&&!legacyShared){
   send({type:"zero",carriage:node,mark,verified:true});
+  markRequested=false;$("markRecovery").hidden=true;
   return;
  }
  pendingMark=p;
@@ -1444,6 +1447,7 @@ $("markConfirmYes").onclick=()=>{
  cancelMarkConfirmation();
  if(!validMarkConfirmation(p))return;
  send({type:"zero",carriage:p.node,mark:p.mark,verified:true});
+ markRequested=false;$("markRecovery").hidden=true;
 };
 all("[data-recovery-mark]").forEach(b=>b.onclick=()=>{
  if(!b.disabled)confirmMark(selected,Number(b.dataset.recoveryMark));

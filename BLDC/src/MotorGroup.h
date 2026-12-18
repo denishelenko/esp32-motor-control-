@@ -767,7 +767,9 @@ class MotorGroup {
     if(segment_.phase()!=previousPhase)
       log("PLAN","phase=%u x=%+.3f demand=%.2f",unsigned(segment_.phase()),position,targetMps*3.6f);
     if(segment_.active()&&targetMps<=0.f&&elapsed>=100) {
-      failEndpoint(now,"target not reached: speed envelope exhausted");
+      if(!BLDC_ENABLE_RADIO&&independentPrecision()&&ordinaryPositionCommand()) {
+        serviceFinalStop(remaining,controlRemaining,now,true);
+      } else failEndpoint(now,"target not reached: speed envelope exhausted");
       return;
     }
     targetCentiKmh=int16_t(std::clamp(std::lround(sign*targetMps*360.f),-32767L,32767L));
@@ -1021,7 +1023,8 @@ class MotorGroup {
   void failEndpoint(uint32_t now,const char* reason) {
     const bool known=encoderReady&&hardwareReady_&&!faulted()&&referenceInsideLimits();
     if(known&&(!pairCorridor_||!BLDC_ENABLE_RADIO)) {
-      endpointWarnSerial_=nextRecoverySerial(endpointWarnSerial_);endpointWarnActive_=true;
+      if(BLDC_ENABLE_RADIO){endpointWarnSerial_=nextRecoverySerial(endpointWarnSerial_);endpointWarnActive_=true;}
+      else endpointWarnActive_=false;
       log("WARN","endpoint stopped short; reference retained; new command required");
     } else latch(MotorFault::TargetNotReached);
     stop(now,reason);
@@ -1088,8 +1091,9 @@ class MotorGroup {
       // Only working-range program endpoints accept tolerance on either side.
       const bool workingRangeEnd=mode==Mode::Program&&independentPrecision()&&
           (target==automaticLow()||target==automaticHigh());
-      const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:tolerance;
-      const float overshootTolerance=linkedFineApproach()?settledTolerance:workingRangeEnd?tolerance:PositionNumericToleranceM;
+      const bool localEnd=!BLDC_ENABLE_RADIO&&workingRangeEnd&&referenceInsideLimits()&&!boundarySafetyCutStarted_;
+      const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:localEnd?std::max(tolerance,.05f):tolerance;
+      const float overshootTolerance=linkedFineApproach()?settledTolerance:workingRangeEnd?settledTolerance:PositionNumericToleranceM;
       if(linkedFineApproach()) {
         if(!linkedStopAccepted(remaining,referenceInsideLimits())) {
           failEndpoint(now,"linked target outside settled tolerance");
