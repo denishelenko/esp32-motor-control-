@@ -858,7 +858,9 @@ function redraw(){
    commonTrack&&trackSyncNeeded?`K1: ${trackLengths[0].toFixed(1)} м · очікуємо підтвердження K2.`:
    commonTrack&&!state[1]?.online?`K1: ${trackLengths[0].toFixed(1)} м · K2 офлайн. Довжину можна змінювати.`:
    `${commonTrack?"Спільна довжина K1/K2":"Довжина троса"}: ${trackLengths[trackNode].toFixed(1)} м.`;
- $("workingSpanSettings").hidden=!Number.isFinite(c.workingSpanM)||!Number.isFinite(c.maxWorkingSpanM)||!single||mixedGan;
+ const localWork=single&&!mixedGan&&!legacyShared&&Number.isFinite(c.workingSpanM);
+  if(localWork){$("trackSettingsPanel").querySelector("p").textContent="Робоча дистанція";$("trackLength").parentElement.firstChild.textContent="Робоча дистанція, м";$("trackStatus").textContent=`Робочі межі ±${(c.workingSpanM/2).toFixed(3)} м; запас по 0,5 м зовні.`;}
+  $("workingSpanSettings").hidden=localWork||!Number.isFinite(c.workingSpanM)||!Number.isFinite(c.maxWorkingSpanM)||!single||mixedGan;
  if(!$("workingSpanSettings").hidden){
   const work=$("workingSpan");
   work.max=(Math.floor(c.maxWorkingSpanM*1000)/1000).toFixed(3);
@@ -1427,7 +1429,7 @@ function cancelMarkConfirmation(){
 function confirmMark(node,mark,context=markContext()) {
  const p={node,mark,context};
  if(!validMarkConfirmation(p)||![-1,0,1].includes(mark))return;
- if(single&&!mixedGan&&!shared&&!legacyShared){
+ if(single&&!mixedGan&&!legacyShared){
   send({type:"zero",carriage:node,mark,verified:true});
   return;
  }

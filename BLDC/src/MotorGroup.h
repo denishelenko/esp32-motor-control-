@@ -84,6 +84,15 @@ class MotorGroup {
   void begin(int side,bool) {
     side_=side;
     if(side_){low_=side_<0?-SharedOuterM:SharedInnerM;high_=side_<0?-SharedInnerM:SharedOuterM;}
+    if(!BLDC_ENABLE_RADIO&&!side_) {
+      Preferences p;
+      float work=10.f;
+      if(p.begin("bldc-track",true)){work=p.getFloat("work_v1",10.f);p.end();}
+      if(!std::isfinite(work)||work<MinTrackLengthM||work>MaxTrackLengthM)work=10.f;
+      workingHalfM_=work*.5f;
+      separateLength_=work;
+      high_=workingHalfM_+.5f;low_=-high_;
+    }
     encoderReady=encoder_.begin(CentreEncoder);
     Preferences prefs;
     if (prefs.begin("bldc-encoder", true)) {
@@ -163,6 +172,18 @@ class MotorGroup {
         totalMetres < MinTrackLengthM || totalMetres > MaxTrackLengthM) return false;
     const uint32_t now=millis();
     if(!refreshEncoder(now)||checkPhysicalBoundary(now)||esc_.trackStopActive())return false;
+    if(!BLDC_ENABLE_RADIO&&independentPrecision()) {
+      const float limit=totalMetres*.5f+.5f;
+      if(applied||!encoderQuiet(now,ReferenceQuietMs)||(centered&&fabsf(position)>limit))return false;
+      Preferences p;
+      if(!p.begin("bldc-track",false))return false;
+      const bool saved=p.putFloat("work_v1",totalMetres)==sizeof(float);
+      p.end();
+      if(!saved)return false;
+      separateLength_=totalMetres;workingHalfM_=totalMetres*.5f;
+      high_=limit;low_=-limit;target=position;stopPending_=false;
+      return true;
+    }
     const float centreLimit=trackCentreLimit(totalMetres,HalfWheelbaseM);
     if(centreLimit<=0||(centered&&!withinTrackCentre(position,totalMetres,HalfWheelbaseM)))return false;
     low_ = -centreLimit;
@@ -173,6 +194,7 @@ class MotorGroup {
     log("TRACK", "total=%.3f m centre limits=%+.3f..%+.3f m", totalMetres, low_, high_);
     return true;
   }
+  float physicalCentreLimit() const {return !BLDC_ENABLE_RADIO&&independentPrecision()?high_:trackCentreLimit(trackLength(),HalfWheelbaseM);}
   float trackLength() const { return runtimeShared_?runtimeLength_:side_?SharedCableM:separateLength_; }
   bool configureSharedCable(bool enabled,float length,int side,uint32_t now) {
     if ((side_ && !runtimeShared_) || (side != -1 && side != 1) ||
@@ -380,7 +402,7 @@ class MotorGroup {
         calibrationM_=mark<0?g.low(side_):g.high(side_);
       } else {
         calibrationM_=mark*(runtimeShared_?RuntimeSharedGeometry{runtimeLength_,WheelbaseMm/1000.f}.outer():
-            trackCentreLimit(trackLength(),HalfWheelbaseM));
+            (!BLDC_ENABLE_RADIO&&independentPrecision()?workingHalfM_:trackCentreLimit(trackLength(),HalfWheelbaseM)));
       }
     }
     resetCentreSample(now);
@@ -431,6 +453,7 @@ class MotorGroup {
   }
   // Explicit working span stays inside the physical safety envelope.
   float maxWorkingSpanM() const {
+    if(!BLDC_ENABLE_RADIO&&independentPrecision())return MaxTrackLengthM;
     return 2.f*std::max(0.f,high_-PrecisionApproach::reserve(low_,high_));
   }
   float workingSpanM() const { return automaticHigh()-automaticLow(); }
@@ -439,11 +462,7 @@ class MotorGroup {
        !centered||!std::isfinite(metres)||metres<.1f||metres>maxWorkingSpanM()||
        !canResetReference(now)||faulted()||!refreshEncoder(now)||
        !canResetReference(now)||checkPhysicalBoundary(now)||faulted())return false;
-    workingHalfM_=metres*.5f;
-    target=position;stopPending_=false;
-    log("TRACK","working centre range=%+.3f..%+.3f; physical safety range=%+.3f..%+.3f",
-        -workingHalfM_,workingHalfM_,low_,high_);
-    return true;
+    return setTrackLength(metres);
   }
   float commandLowM() const { return automaticLow(); }
   float commandHighM() const { return automaticHigh(); }
@@ -652,7 +671,7 @@ class MotorGroup {
     if(mode==Mode::Jog&&now-jogAt_>=ManualJogKeepaliveMs) {
       stop(now,"link: jog keepalive timeout");return;
     }
-    if(mode==Mode::Jog&&now-jogPressAt_>=ManualJogDurationMs) {
+    if(mode==Mode::Jog&&!localManualJog()&&now-jogPressAt_>=ManualJogDurationMs) {
       jogNeedsRelease_=true;
       stop(now,"timeout: maximum manual jog duration");return;
     }
@@ -707,7 +726,7 @@ class MotorGroup {
       const float toward=std::max(0.f,sign*centreMps());
       const bool linked=linkedFineApproach();
       // Separate local working points use planned C-D, not a predictive hard cut.
-      const bool plannedWorkingMove=explicitWorkingSpan()&&segment_.active()&&ordinaryPositionCommand();
+      const bool plannedWorkingMove=!BLDC_ENABLE_RADIO&&independentPrecision()&&segment_.active()&&ordinaryPositionCommand();
       const bool boundarySafetyCut=!plannedWorkingMove&&(linked?
           PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM()):
           (precision||segment_.active())&&PrecisionApproach::boundaryBrake(boundaryLeft,toward,stopLeadM(),tuning));
@@ -718,7 +737,7 @@ class MotorGroup {
       }
       const bool requestFinalCut=boundarySafetyCut || (linked?
           controlRemaining<=linkedStopLead(toward,stopLeadM(),tuning.finalCm/100.f):
-          precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
+          !plannedWorkingMove&&precision&&PrecisionApproach::targetBrake(remaining,toward,positionSettleTolerance(),stopLeadM()));
       if(serviceFinalStop(remaining,controlRemaining,now,requestFinalCut))return;
       if (positionKnown && boundaryLeft <= 0) {
         stop(now, "track limit");
@@ -860,15 +879,17 @@ class MotorGroup {
       }
       cap=std::min(cap,PrecisionApproach::boundarySpeed(boundaryRoom,stopLeadM(),tuning));
     }
-    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),cap,updateSeconds);
-    if(speedCapGuard_.held()||scale<=0.f) {
-      stop(now,"manual jog: speed limit; release button");return;
+    if(!std::isfinite(measured)||!std::isfinite(cap)||cap<=0.f||
+       fabsf(measured)>2.f*UnreferencedJogMaxMps) {
+      stop(now,"manual jog: unsafe speed");return;
     }
     const uint32_t poweredMs=jogOutputStarted_?now-jogFirstOutputAt_:0U;
     const unsigned duty=std::min(bldcDutyForDshotCap(localJogRaw(poweredMs)),
                                   bldcDutyCeiling(maxPwm));
-    const unsigned allowed=unsigned(duty*scale);
-    if(!allowed) {stop(now,"manual jog: no safe output; release button");return;}
+    const float scale=std::clamp(1.f-(fabsf(filteredMps_)-cap)/std::max(.05f,cap),.15f,1.f);
+    const float desired=duty*scale;
+    const unsigned allowed=unsigned(std::clamp(desired,std::max(0.f,float(abs(applied))-200.f*updateSeconds),float(abs(applied))+200.f*updateSeconds));
+    if(!duty) {stop(now,"manual jog: no safe output; release button");return;}
     targetCentiKmh=0; // Raw throttle mode has no velocity setpoint.
     outputCause_="manual_jog_raw";
     write(sign*int(allowed),now);
@@ -1015,6 +1036,7 @@ class MotorGroup {
         remaining <= tolerance && now - started_ >= 100U &&
         now - lastEncoderChange_ >= 100U &&
         fabsf(centreMps()) <= .02f;
+    if (finalPhase_ == FinalPhase::Drive && !BLDC_ENABLE_RADIO && independentPrecision() && segment_.active() && ordinary && remaining > MetresPerTick && !requestFinalCut) return false;
     if (finalPhase_ == FinalPhase::Drive && (fine || controlRemaining > stopLeadM()) &&
         !quietNearTarget && !requestFinalCut) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
@@ -1140,11 +1162,11 @@ class MotorGroup {
     centreFeedback_.reset();
   }
   bool checkPhysicalBoundary(uint32_t now) {
-    if(!centered||withinTrackCentre(position,trackLength(),HalfWheelbaseM))return false;
+    if(!centered||(!BLDC_ENABLE_RADIO&&independentPrecision()?fabsf(position)<=physicalCentreLimit():withinTrackCentre(position,trackLength(),HalfWheelbaseM)))return false;
     const bool first=esc_.latchTrackStop();
     surveyed_=false;
     if(first)log("LIMIT","TrackOverrun: centre=%+.4f m limit=%.4f m raw=%lld mode=%u",
-        position,trackCentreLimit(trackLength(),HalfWheelbaseM),(long long)rawTicks_,unsigned(mode));
+        position,physicalCentreLimit(),(long long)rawTicks_,unsigned(mode));
     stop(now,"emergency STOP: TrackOverrun",first);
     return true;
   }
@@ -1190,7 +1212,7 @@ class MotorGroup {
   }
   bool beginTarget(float metres, Mode m, uint32_t now) {
     if(!refreshEncoder(now)||checkPhysicalBoundary(now)||faulted()||
-        !centered||!withinTrackCentre(metres,trackLength(),HalfWheelbaseM)||
+        !centered||(!BLDC_ENABLE_RADIO&&independentPrecision()?fabsf(metres)>physicalCentreLimit():!withinTrackCentre(metres,trackLength(),HalfWheelbaseM))||
         (side_&&!surveyed_&&m!=Mode::Survey)||
         !isfinite(metres) || metres < low_ - RailCommandToleranceM || metres > high_ + RailCommandToleranceM) return false;
     if (metres <= low_ + RailCommandToleranceM) metres = low_;

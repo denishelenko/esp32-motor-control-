@@ -2750,7 +2750,7 @@ class Firmware {
         obj["workingSpanM"]=local_.workingSpanM();
         obj["maxWorkingSpanM"]=local_.maxWorkingSpanM();
       }
-      const float physicalLimit=trackCentreLimit(local_.trackLength(),HalfWheelbaseM);
+      const float physicalLimit=(!BLDC_ENABLE_RADIO&&Role==0&&!MixedGan)?local_.workingSpanM()*.5f+.5f:trackCentreLimit(local_.trackLength(),HalfWheelbaseM);
       obj["trackMinM"]=-physicalLimit;obj["trackMaxM"]=physicalLimit;
       obj["requestedKmh"]=local_.planRequestedKmh();
       obj["profileStatus"]=local_.profileStatus();
