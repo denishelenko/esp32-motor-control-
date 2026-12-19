@@ -890,8 +890,9 @@ function redraw(){
  drawRail();
  if(!shared){
   const edge=gan?ganLimit:limit;
-  const lo=Number.isFinite(c.targetMinM)?c.targetMinM:-edge;
-  const hi=Number.isFinite(c.targetMaxM)?c.targetMaxM:edge;
+  const half=localWork?c.workingSpanM/2:Infinity;
+  const lo=Math.max(-half,Number.isFinite(c.targetMinM)?c.targetMinM:-edge);
+  const hi=Math.min(half,Number.isFinite(c.targetMaxM)?c.targetMaxM:edge);
   $("target").min=lo;
   $("target").max=hi;
   $("target").style.left=pct(lo);
@@ -1335,6 +1336,14 @@ function previewTarget(e){
 }
 function sendTarget(carriage,position){
  if(!connected||carriage!==selected||$("target").disabled||!Number.isFinite(position))return;
+ if(!shared){
+  const input=$("target"),c=active();
+  const half=single&&!mixedGan&&Number.isFinite(c.workingSpanM)?c.workingSpanM/2:Infinity;
+  const lo=Math.max(-half,Number(input.min)),hi=Math.min(half,Number(input.max));
+  if(!Number.isFinite(lo)||!Number.isFinite(hi)||lo>hi)return;
+  position=Math.max(lo,Math.min(hi,position));
+  input.value=String(position);showTargetDraft(position);
+ }
  if(shared&&!legacyShared)pairSelected=false;
  send({type:"target",position,carriage});
 }
