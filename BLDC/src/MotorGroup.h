@@ -469,7 +469,10 @@ class MotorGroup {
   bool moveTo(float metres,uint32_t now) {
     targetRejectReason_=nullptr;
     if(independentPrecision()&&(metres<commandLowM()||metres>commandHighM()))return false;
-    return beginTarget(metres,Mode::Target,now);
+    const auto previousCorrections=endpointCorrections_;
+    endpointCorrections_=0;
+    if(!beginTarget(metres,Mode::Target,now)){endpointCorrections_=previousCorrections;return false;}
+    return true;
   }
   bool startProgram(uint8_t id, uint32_t now, uint32_t syncSeed=0, float syncScale=1.f) {
     if (id < 1 || id > 4 || (side_ && !surveyed_)) return false;
@@ -657,7 +660,7 @@ class MotorGroup {
       if(segment_.active()) {
         const float room=int8_t(direction_)*(target-position);
         if(room<=stopLeadM()+MetresPerTick) {
-          if(fabsf(target-position)<=MetresPerTick)
+          if(fabsf(target-position)<=(!BLDC_ENABLE_RADIO&&independentPrecision()?.03f:MetresPerTick))
             stop(now,"already at target after reversal");
           else failEndpoint(now,"target not reached: no safe segment after reversal");
           return;
@@ -971,6 +974,8 @@ class MotorGroup {
     const float distanceCap=independentPrecision()&&!BLDC_ENABLE_RADIO?distanceSpeedCeilingMps(segmentLength_):
         sharedDistanceSpeedCeilingMps(segmentLength_);
     segmentSpeedCeilingMps_=std::min(segmentRequestedMps_,distanceCap);
+    if(endpointCorrections_&&!BLDC_ENABLE_RADIO&&independentPrecision()&&mode==Mode::Target)
+      segmentSpeedCeilingMps_=std::min(segmentSpeedCeilingMps_,1.f/3.6f);
     const auto plan=adaptivePlan(segmentSpeedCeilingMps_);
     segment_=TravelSegment(segmentStartM_,target,plan,startSpeedDkmh/36.f,tuning.startDs/10.f);
     log("PLAN","A=%+.4f B=%+.4f C=%+.4f D=%+.4f",segment_.a,segment_.b(),segment_.c(),segment_.d);
@@ -1104,6 +1109,16 @@ class MotorGroup {
         if(fabsf(remaining)>tolerance)
           log("SYNC","settled offset=%+.3f m (outside 2 mm target)",remaining);
       }
+      if(localTolerance&&mode==Mode::Target&&fabsf(remaining)>settledTolerance&&
+          endpointCorrections_<2&&referenceInsideLimits()&&!boundarySafetyCutStarted_&&
+          !faulted()&&fabsf(centreMps())<=.02f&&fabsf(remaining)<=.20f) {
+        const float goal=target;
+        ++endpointCorrections_;
+        if(beginTarget(goal,Mode::Target,now)) {
+          log("ENDPOINT","correction %u goal=%+.3f",unsigned(endpointCorrections_),goal);
+          return true;
+        }
+      }
       if (remaining < -overshootTolerance || remaining > settledTolerance || mode == Mode::Target) {
         if(remaining>settledTolerance)failEndpoint(now,boundarySafetyCutStarted_?
             "target not reached after physical boundary safety cut":"target not reached after final target stop");
@@ -1233,7 +1248,7 @@ class MotorGroup {
     const bool adaptive=(m==Mode::Target||m==Mode::Program)&&!linked&&!pairCorridor_&&
         (independentPrecision()||runtimeShared_);
     const float distance=fabsf(metres-current);
-    const float atTolerance=adaptive?MetresPerTick*.5f:linked?LinkedPositionToleranceM:
+    const float atTolerance=adaptive?(!BLDC_ENABLE_RADIO&&independentPrecision()?.03f:MetresPerTick*.5f):linked?LinkedPositionToleranceM:
         m==Mode::Park?ParkToleranceM:TargetToleranceM;
     if(distance<=atTolerance) {
       if(m==Mode::Program) {
@@ -1301,7 +1316,7 @@ class MotorGroup {
       centreFeedback_.update(0,rawTicks_,now);
     }
   }
-  uint8_t parkCorrections_ = 0;
+  uint8_t parkCorrections_ = 0, endpointCorrections_ = 0;
   uint32_t faultAt_ = 0, reversalAt_ = 0;
   bool reversalWaiting_ = false;
   int8_t lastDriveSign_=0;
