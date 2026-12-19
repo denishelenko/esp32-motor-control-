@@ -1090,7 +1090,8 @@ function redraw(){
  });
  all(".carriage").forEach(b=>{
   const item=state[Number(b.dataset.carriage)-1];
-  const mask=!item?.online||item.ledMuted||item.ledSuppressed?0:(item.ledMask??0)|(item.ledAutoStrobeActive?ledBits.strobe:0);
+  const requested=(item?.ledMask??0)|(item?.ledAutoStrobeActive?ledBits.strobe:0);
+   const mask=!item?.online||item.ledMuted||item.ledSuppressed?0:(requested&ledBits.strobe)|((requested&(ledBits.red|ledBits.strobe))?ledBits.red:ledBits.green);
   b.dataset.ledState=mask&ledBits.strobe?"strobe":mask&ledBits.red?"red":mask&ledBits.green?"green":"off";
  });
 }
