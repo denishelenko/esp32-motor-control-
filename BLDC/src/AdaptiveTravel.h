@@ -9,7 +9,7 @@ constexpr float sharedDistanceSpeedCeilingMps(float length) {
 // Independent travel: requested ceiling, not a guaranteed attainable speed.
 constexpr float distanceSpeedCeilingMps(float length) {
   if(!std::isfinite(length)||length<=0.f)return 0.f;
-  const float kmh=length<=5.f?length:
+  const float kmh=length<=5.f?std::max(1.f,length):
       length<=6.f?5.f+2.5f*(length-5.f):
       length<=10.f?7.5f+1.875f*(length-6.f):
       std::min(20.f,15.f+(length-10.f));
@@ -37,9 +37,11 @@ struct AdaptiveTravel {
     start=std::clamp(start,0.f,nominalPeak);
     const float phase=std::clamp(elapsed/ramp,0.f,1.f);
     const float initial=start*(1.f-std::exp(-2.f*phase))/(1.f-std::exp(-2.f));
-    const float rising=initial+acceleration*std::max(0.f,elapsed-ramp);
+    const float zoneAccel=accelZone>0.f?nominalPeak*nominalPeak/(2.f*accelZone):acceleration;
+    const float rising=initial+std::min(acceleration,zoneAccel)*std::max(0.f,elapsed-ramp);
+    const float spatial=std::sqrt(start*start+2.f*std::min(acceleration,zoneAccel)*std::max(0.f,length-remaining));
     const float fraction=std::clamp((remaining-margin)/std::max(.000001f,brakeZone-margin),0.f,1.f);
-    return std::min(rising,nominalPeak*std::sqrt(fraction));
+    return std::min({rising,spatial,nominalPeak*std::sqrt(fraction)});
   }
   constexpr float demand(float remaining,float elapsed,float start,float ramp) const {
     // The percentage sets the normal profile. Safety remains an independent cap.

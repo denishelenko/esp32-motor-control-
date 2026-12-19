@@ -909,14 +909,16 @@ class MotorGroup {
     targetMps=std::min(targetMps,speedCapMps);
     if(dt>0)filteredMps_+=dt/(.08f+dt)*(measured-filteredMps_);
     const bool wasHeld=speedCapGuard_.held();
-    const bool soloSegment=segment_.active()&&independentPrecision();
-    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),speedCapMps,updateSeconds,
-        soloSegment?.5f/3.6f:INFINITY);
-    if(soloSegment)targetMps=std::min(targetMps,speedCapMps-std::min(.25f/3.6f,speedCapMps*.05f));
+    const bool soloSegment=segment_.active()&&independentPrecision()&&!BLDC_ENABLE_RADIO&&!runtimeShared_&&!pairCorridor_;
+    const float guardCap=soloSegment?speedCapMps+2.f/3.6f:speedCapMps;
+    const float scale=speedCapGuard_.update(fabsf(measured),fabsf(filteredMps_),guardCap,updateSeconds,
+        soloSegment?1.f/3.6f:INFINITY);
+    if(soloSegment&&std::max(fabsf(measured),fabsf(filteredMps_))>=speedCapMps+1.f/3.6f)
+      targetMps=std::min(targetMps,speedCapMps*.25f);
     if(wasHeld!=speedCapGuard_.held())
       log("SPEED_CAP","%s raw=%.2f filtered=%.2f cap=%.2f km/h",
           wasHeld?"resume":"cut",fabsf(measured)*3.6f,fabsf(filteredMps_)*3.6f,speedCapMps*3.6f);
-    if(pairCorridor_|| (std::isfinite(speedCapMps)&&speedCapMps<=.60f))targetMps=std::min(targetMps,speedCapMps*.65f);
+    if(pairCorridor_|| (!soloSegment&&std::isfinite(speedCapMps)&&speedCapMps<=.60f))targetMps=std::min(targetMps,speedCapMps*.65f);
     if(runtimeShared_&&std::isfinite(speedCapMps))targetMps=std::min(targetMps,speedCapMps*.78f);
     targetMps*=speedCapGuard_.targetScale();
     if(speedCapGuard_.held()||scale<=0){
@@ -998,7 +1000,7 @@ class MotorGroup {
     return centralTargetError(double(target)-calibrationM_,sign,rawTicks_,MetresPerTick);
   }
   // Accept a quiet short stop, not an overshoot or a stall away from the target.
-  static constexpr float PositionSettleToleranceM = .025f;
+  static constexpr float PositionSettleToleranceM = .03f;
   static constexpr float PositionNumericToleranceM = .000001f;
   float positionSettleTolerance() const {
     return mode==Mode::Program && linkedGate_.active()?LinkedPositionToleranceM:PositionSettleToleranceM;
@@ -1035,11 +1037,11 @@ class MotorGroup {
     const bool fine=linkedFineApproach();
     const float tolerance=ordinary?(segment_.active()?std::min(positionSettleTolerance(),segmentLength_*.25f):
         positionSettleTolerance()):mode==Mode::Park?ParkToleranceM:TargetToleranceM;
-    const bool quietNearTarget = ordinary && remaining >= 0 &&
-        remaining <= tolerance && now - started_ >= 100U &&
+    const bool localTolerance=!BLDC_ENABLE_RADIO&&independentPrecision()&&!runtimeShared_&&!pairCorridor_&&!fine;
+    const bool quietNearTarget = ordinary && (localTolerance?fabsf(remaining)<=tolerance:remaining>=0&&remaining<=tolerance) && now - started_ >= 100U &&
         now - lastEncoderChange_ >= 100U &&
         fabsf(centreMps()) <= .02f;
-    if (finalPhase_ == FinalPhase::Drive && !BLDC_ENABLE_RADIO && independentPrecision() && segment_.active() && ordinary && remaining > MetresPerTick && !requestFinalCut) return false;
+    if (finalPhase_ == FinalPhase::Drive && !BLDC_ENABLE_RADIO && independentPrecision() && segment_.active() && ordinary && remaining > MetresPerTick && !requestFinalCut && !quietNearTarget) return false;
     if (finalPhase_ == FinalPhase::Drive && (fine || controlRemaining > stopLeadM()) &&
         !quietNearTarget && !requestFinalCut) return false;
     if (finalPhase_ == FinalPhase::Drive) finalStartedAt_ = now;
@@ -1092,8 +1094,8 @@ class MotorGroup {
       const bool workingRangeEnd=mode==Mode::Program&&independentPrecision()&&
           (target==automaticLow()||target==automaticHigh());
       const bool localEnd=!BLDC_ENABLE_RADIO&&workingRangeEnd&&referenceInsideLimits()&&!boundarySafetyCutStarted_;
-      const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:localEnd?std::max(tolerance,.05f):tolerance;
-      const float overshootTolerance=linkedFineApproach()?settledTolerance:workingRangeEnd?settledTolerance:PositionNumericToleranceM;
+      const float settledTolerance=linkedFineApproach()?LinkedStopAcceptanceM:localTolerance?.03f:localEnd?std::max(tolerance,.05f):tolerance;
+      const float overshootTolerance=linkedFineApproach()?settledTolerance:(workingRangeEnd||localTolerance)&&referenceInsideLimits()?settledTolerance:PositionNumericToleranceM;
       if(linkedFineApproach()) {
         if(!linkedStopAccepted(remaining,referenceInsideLimits())) {
           failEndpoint(now,"linked target outside settled tolerance");
