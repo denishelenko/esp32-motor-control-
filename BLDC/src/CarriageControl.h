@@ -21,6 +21,18 @@ class Carriage {
       trace_=new(std::nothrow) LastRunTrace;
 #endif
       if(!trace_) log("WARN", "Run trace unavailable: no PSRAM allocation");
+      if(trace_) {
+        history_[historyCapacity_++]=trace_;
+#ifdef ARDUINO
+        while(historyCapacity_<HistoryMax &&
+              heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>sizeof(LastRunTrace)+1024U*1024U) {
+          void* slot=heap_caps_malloc(sizeof(LastRunTrace),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+          if(!slot)break;
+          history_[historyCapacity_++]=new(slot) LastRunTrace;
+        }
+#endif
+        log("TRACE","history capacity=%u",unsigned(historyCapacity_));
+      }
     }
     if constexpr (UseIna226) battery.begin();
     servo.begin();
@@ -66,12 +78,28 @@ class Carriage {
       traceStopSequence_=motors.stopSequence;
       Command traceCommand=cmd;
       if(cmd.op==Op::Program && cmd.duration) {traceCommand.duration=0;traceCommand.metres=0.f;}
-      trace_->begin(now,traceCommand,tracePoint(now),motors.trackLength());
+      if(trace_->collecting) {
+        if(!trace_->stopping)trace_->markStop(motors.stopPoint,tracePoint(now),"replaced");
+        trace_->finish(tracePoint(now),false);
+      }
+      ++traceCommandId_;
+      beginTrace(now,traceCommand);
     }
     traceService(now);
     return ok;
   }
-  const LastRunTrace *runTrace() const {return trace_;}
+  const LastRunTrace *runTrace(uint32_t id=0) const {
+    if(!id)return trace_;
+    for(size_t i=0;i<historyCapacity_;++i)
+      if(history_[i]->id==id&&history_[i]->complete)return history_[i];
+    return nullptr;
+  }
+  size_t traceCapacity() const {return historyCapacity_;}
+  const LastRunTrace* historyAt(size_t i) const {
+    if(i>=historyCapacity_)return nullptr;
+    const auto* r=history_[(historyIndex_+historyCapacity_-i)%historyCapacity_];
+    return r->complete?r:nullptr;
+  }
  private:
   bool executeImpl(const Command &cmd, uint32_t now) {
     if constexpr (UseIna226) {
@@ -441,8 +469,32 @@ class Carriage {
   DriveTracePoint tracePoint(uint32_t now) const {
     auto p=motors.tracePoint(now); fillTracePower(p,now); return p;
   }
+  void beginTrace(uint32_t now,const Command& cmd) {
+    if(trace_->id)historyIndex_=(historyIndex_+1)%historyCapacity_;
+    trace_=history_[historyIndex_];
+    trace_->id=traceSerial_;
+    trace_->begin(now,cmd,tracePoint(now),motors.trackLength());
+    traceSerial_=trace_->id;
+    trace_->commandId=traceCommandId_;
+  }
   void traceService(uint32_t now) {
-    if(!trace_ || !trace_->collecting)return;
+    if(!trace_)return;
+    const auto point=tracePoint(now);
+    if(!trace_->collecting) {
+      if(trace_->complete&&point.mode==uint8_t(Mode::Program)&&point.phase!=4) {
+        const Command cmd=trace_->command;
+        beginTrace(now,cmd);
+      } else return;
+    }
+    if(point.mode==uint8_t(Mode::Program)&&point.phase==4&&motors.endpointReport().valid) {
+      trace_->endpoint=motors.endpointReport();
+      const auto& e=trace_->endpoint;
+      const bool overshot=point.direction*(e.position-e.target)>.03f;
+      trace_->markStop(point,point,overshot?"segment complete: overshot":"segment complete");
+      trace_->stoppedAt=e.brakeAt?e.brakeAt:now;
+      trace_->finish(point,true);
+      return;
+    }
     if(motors.endpointReport().valid)trace_->endpoint=motors.endpointReport();
     if(traceStopSequence_!=motors.stopSequence) {
       traceStopSequence_=motors.stopSequence;
@@ -500,6 +552,10 @@ class Carriage {
     old = on;
     digitalWrite(pin, on);
   }
+  static constexpr size_t HistoryMax=80;
+  LastRunTrace* history_[HistoryMax]{};
+  size_t historyCapacity_=0,historyIndex_=0;
+  uint32_t traceSerial_=0,traceCommandId_=0;
   LastRunTrace *trace_=nullptr;
   uint32_t traceStopSequence_=0,maxPowerUs_=0;
   const char* lastFaultReset_=nullptr;

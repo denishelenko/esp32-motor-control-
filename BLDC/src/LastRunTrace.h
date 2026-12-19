@@ -51,6 +51,7 @@ class LastRunTrace {
  public:
   static constexpr uint32_t SampleMs=20, StartupMs=2000, BodyMs=500, SettleTimeoutMs=2000;
   static constexpr size_t StartupCapacity=101, BodyCapacity=120, TailCapacity=101;
+  uint32_t commandId=0;
   uint32_t id=0, startedAt=0, stoppedAt=0, finishedAt=0, samples=0, maxSampleGapMs=0;
   bool collecting=false, stopping=false, complete=false, settled=false;
   Command command{};

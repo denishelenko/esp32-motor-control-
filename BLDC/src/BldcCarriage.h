@@ -513,7 +513,8 @@ class Firmware {
   }
   const LastRunTrace* completedRun() {
     if(!runDownloadSafe(millis())){runError(409,"Завантаження заблоковано під час руху.");return nullptr;}
-    const auto *r=local_.runTrace();
+    const auto id=strtoul(httpArg("run").c_str(),nullptr,10);
+    const auto *r=local_.runTrace(id);
     if(!r){runError(503,"Журнал недоступний: не виділено PSRAM.");return nullptr;}
     if(!r->id) {
       String message="Ще немає прийнятого запуску двигунів.";
@@ -526,8 +527,19 @@ class Firmware {
     return r;
   }
   void serveRunMeta() {
+    if(httpArg("history")=="1") {
+      if(!runDownloadSafe(millis())){runError(409,"Зупиніть каретку.");return;}
+      JsonDocument list;list["capacity"]=local_.traceCapacity();list["boot"]=boot_;
+      auto rows=list["runs"].to<JsonArray>();
+      for(size_t i=0;i<local_.traceCapacity();++i) {
+        const auto* r=local_.historyAt(i);if(!r)continue;
+        auto item=rows.add<JsonObject>();item["run"]=r->id;item["command"]=r->commandId;
+        item["rows"]=r->rowCount();item["reason"]=r->reason;
+      }
+      String body;serializeJson(list,body);httpHeader("Cache-Control","no-store");httpSend(200,"application/json",body);return;
+    }
     const auto *r=completedRun();if(!r)return;
-    JsonDocument d; d["run"]=r->id;d["boot"]=boot_;d["rows"]=r->rowCount();d["duration"]=r->duration();
+    JsonDocument d; d["run"]=r->id;d["commandId"]=r->commandId;d["boot"]=boot_;d["rows"]=r->rowCount();d["duration"]=r->duration();
     d["peakA"]=r->peakCurrent;d["minV"]=r->minVoltage;
     d["hasIna"]=UseIna226;d["reason"]=r->reason;
     if(local_.lastFaultReset())d["resetResult"]=local_.lastFaultReset();

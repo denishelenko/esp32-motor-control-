@@ -1119,7 +1119,10 @@ class MotorGroup {
           return true;
         }
       }
-      if (remaining < -overshootTolerance || remaining > settledTolerance || mode == Mode::Target) {
+      const bool pendulumOvershoot=localEnd&&localTolerance&&program==1&&!faulted()&&
+          !linkedGate_.active()&&remaining < -overshootTolerance&&remaining>=-.50f;
+      if(pendulumOvershoot)log("WARN","pendulum overshoot=%+.3f m; continuing",-remaining);
+      if ((!pendulumOvershoot&&remaining < -overshootTolerance) || remaining > settledTolerance || mode == Mode::Target) {
         if(remaining>settledTolerance)failEndpoint(now,boundarySafetyCutStarted_?
             "target not reached after physical boundary safety cut":"target not reached after final target stop");
         else if(remaining < -overshootTolerance)failEndpoint(now,"target not reached: overshot");
