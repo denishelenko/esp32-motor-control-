@@ -23,11 +23,17 @@ class MotorGroup {
     : maxPwm(ceiling<BLDC_DEFAULT_DUTY_PERCENT?ceiling:BLDC_DEFAULT_DUTY_PERCENT), hardPwmCeiling_(ceiling) {}
   uint8_t maxPwm;
   uint8_t hardPwmCeiling() const {return hardPwmCeiling_;}
-  uint16_t dshotLimit() const {return bldcDshotValue(bldcDutyCeiling(maxPwm));}
-  uint16_t dshotOutput() const {return bldcDshotValue(unsigned(abs(esc_.applied())));}
-  bool setDshotLimit(uint8_t percent,uint32_t now) {
-    if(percent>hardPwmCeiling_||mode!=Mode::Idle||
+  uint16_t dshotLimit() const {return bldcScaledDshot(bldcDutyCeiling(maxPwm),rawCeiling_);}
+  uint16_t dshotOutput() const {return esc_.rawOutput();}
+  uint16_t rawCeiling() const {return rawCeiling_;}
+  bool setDshotLimit(uint8_t percent,uint32_t now,uint16_t cap=1000) {
+    if(cap<1000||cap>2047||(cap!=1000&&(BLDC_ENABLE_RADIO||!independentPrecision()))||percent>hardPwmCeiling_||mode!=Mode::Idle||
        esc_.applied()||applied||!encoderQuiet(now,ReferenceQuietMs))return false;
+    Preferences prefs;
+    if(!prefs.begin("bldc-dshot",false))return false;
+    const bool saved=prefs.putUInt("limit",(uint32_t(cap)<<8)|percent)==sizeof(uint32_t);
+    prefs.end();if(!saved)return false;
+    rawCeiling_=cap;esc_.setRawCeiling(cap);
     maxPwm=percent;
     integral_=0;
     log("BLDC","DShot limit %u%% = %u",unsigned(maxPwm),unsigned(dshotLimit()));
@@ -77,7 +83,7 @@ class MotorGroup {
     p.requestedKmh=planRequestedKmh();p.profileKmh=targetCentiKmh/100.f;
     p.segmentPhase=uint8_t(segment_.phase());p.outputCause=outputCause_;
     p.raw=rawTicks_;p.speedKmh=centreMps()*3.6f;p.pi=integral_;
-    p.command=applied;
+    p.command=applied;p.rawDshot=esc_.rawOutput();
     return p;
   }
 
@@ -105,6 +111,14 @@ class MotorGroup {
     if(!encoderReady)latch(MotorFault::EncoderRead);
     if(!output)latch(MotorFault::PwmOutput);
     loadSpeedProfile();
+    if(!BLDC_ENABLE_RADIO&&!side_) {
+      Preferences prefs;
+      if(prefs.begin("bldc-dshot",true)) {
+        const uint32_t v=prefs.getUInt("limit",(1000U<<8)|maxPwm);prefs.end();
+        const uint32_t cap=v>>8;const unsigned percent=v&255;
+        if(cap>=1000&&cap<=2047&&percent<=hardPwmCeiling_){rawCeiling_=cap;maxPwm=percent;esc_.setRawCeiling(rawCeiling_);}
+      }
+    }
     lastEncoderChange_=lastPowered_=millis();
     speedSample_.reset(rawTicks_,lastEncoderChange_);
     log("BLDC","central encoder DShot300 enable=%d diameter=%.2f ticks/turn=%.1f",
@@ -957,7 +971,7 @@ class MotorGroup {
   void reportDrive(uint32_t now,float targetMps){
     if(now-telemetryAt_>=500){telemetryAt_=now;
       log("BLDC","DShot=%u goal=%.2f centre=%.2f %s",
-          unsigned(bldcDshotValue(unsigned(abs(applied)))),targetMps*3.6f,centreMps()*3.6f,outputCause_);}
+          unsigned(dshotOutput()),targetMps*3.6f,centreMps()*3.6f,outputCause_);}
   }
   bool independentPrecision() const { return !side_&&!runtimeShared_&&!pairCorridor_; }
   AdaptiveTravel adaptivePlan(float requested) const {
@@ -1342,6 +1356,7 @@ class MotorGroup {
   bool encoderReverse_=BLDC_ENCODER_REVERSE;
   DshotPair esc_;
   const uint8_t hardPwmCeiling_;
+  uint16_t rawCeiling_=1000;
   bool limitLogged_=false;
   MotorFeedbackCheck centreFeedback_;
   EndpointProgress endpoint_;

@@ -6,6 +6,11 @@ constexpr uint16_t bldcDshotValue(unsigned duty) {
   return duty==0?0:duty<=10?80:duty>=1023?1000:
     uint16_t(80+((duty-10)*920+506)/1013);
 }
+constexpr uint16_t bldcScaledDshot(unsigned duty,uint16_t cap) {
+  return duty==0?0:duty<=10?80:duty>=1023?cap:
+    uint16_t(80+((duty-10)*(unsigned(cap)-80)+506)/1013);
+}
+static_assert(bldcScaledDshot(0,2047)==0 && bldcScaledDshot(1023,2047)==2047);
 constexpr unsigned bldcDutyCeiling(unsigned percent) {
   return percent>=100?1023:percent*1023/100;
 }

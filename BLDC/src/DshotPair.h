@@ -103,6 +103,8 @@ class DshotPair {
     trackStop_=false;
   }
   int applied() const { return actual_.load(); }
+  uint16_t rawOutput() const {return rawOutput_.load();}
+  void setRawCeiling(uint16_t cap){rawCeiling_=cap;}
   bool command(int val,bool manual=false) {
     if(val==0) { desired_=0; return true; }
     if(!BLDC_ENABLE_MOTION || !ready() || abs(val)>1023) return false;
@@ -215,7 +217,7 @@ class DshotPair {
         }
       } else {
         const unsigned duty=unsigned(abs(cmd));
-        const uint16_t requested=bldcDshotValue(duty);
+        const uint16_t requested=manual?bldcDshotValue(duty):bldcScaledDshot(duty,rawCeiling_.load());
         if(manual) {
           const uint16_t limit=requested<ManualJogHighRaw?requested:ManualJogHighRaw;
           if(!jogRaw) {
@@ -240,11 +242,12 @@ class DshotPair {
       const auto result=send(a,b);
       const uint32_t duration=micros()-began;
       if(duration>maxFrameUs_.load())maxFrameUs_=duration;
-      if(result!=DshotFault::None){fault_=result;desired_=0;actual_=0;break;}
+      if(result!=DshotFault::None){fault_=result;desired_=0;actual_=0;rawOutput_=0;break;}
       const uint32_t completed=millis();
       const uint32_t gap=completed-lastFrame_.exchange(completed);
       if(gap>maxFrameGapMs_.load())maxFrameGapMs_=gap;
       if(!a&&!b&&fault()==DshotFault::CommandTimeout&&zeroProof_<100)++zeroProof_;
+      rawOutput_=applied?a:0;
       actual_=applied;
       if(!a&&!b&&!armed_)++zeroFrames;
       if(xTaskDelayUntil(&wake,period)==pdFALSE)wake=xTaskGetTickCount();
@@ -267,6 +270,7 @@ class DshotPair {
   std::atomic<unsigned> zeroProof_{0};
   std::atomic<uint8_t> latchedLimit_{0};
   std::atomic<int> desired_{0},actual_{0};
+  std::atomic<uint16_t> rawCeiling_{1000},rawOutput_{0};
   std::atomic<uint32_t> stamp_{0},lastFrame_{0},maxFrameUs_{0},maxFrameGapMs_{0},maxCommandGapMs_{0};
 };
 }

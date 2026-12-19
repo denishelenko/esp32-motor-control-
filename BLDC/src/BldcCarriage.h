@@ -2178,7 +2178,8 @@ class Firmware {
         notifyClient("DShot: спочатку зупиніть каретку.");return;
       }
       const int percent=d["percent"].as<int>();
-      if(percent<0||percent>local_.hardDshotPercent()||!local_.setDshotLimit(uint8_t(percent),now)){
+      const int cap=d["rawCeiling"].is<int>()?d["rawCeiling"].as<int>():local_.rawCeiling();
+      if(percent<0||percent>local_.hardDshotPercent()||cap<1000||cap>2047||!local_.setDshotLimit(uint8_t(percent),now,uint16_t(cap))){
         notifyClient("DShot: обмеження не змінено; перевірте діапазон та нерухомість.");return;
       }
       notifyClient("Обмеження DShot застосовано.");
@@ -2795,7 +2796,7 @@ class Firmware {
     if(!estimated) {
       obj["centralEncoder"]=true;
       obj["requestedKmh"]=presetKmh(s.speed);
-      obj["dshotOutput"]=bldcDshotValue(unsigned(abs(s.pwm[0])));
+      obj["dshotOutput"]=carriage2?bldcDshotValue(unsigned(abs(s.pwm[0]))):local_.dshotOutput();
       if(online&&(carriage2||local_.centreEncoderValid())) {
         obj["actualKmh"]=s.centreMps*3.6f;
         if(!carriage2) {
@@ -2841,6 +2842,7 @@ class Firmware {
       obj["limitMask"]=local_.limitMask();
       obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
       obj["dshotHardPercent"]=local_.hardDshotPercent();
+      obj["rawCeiling"]=local_.rawCeiling();
       obj["dshotLimit"]=local_.dshotLimit();
     }
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);

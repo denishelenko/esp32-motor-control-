@@ -14,6 +14,7 @@ struct DriveTracePoint {
   int64_t raw=0;
   float position=0,target=0,speedKmh=0,pi=0;
   float requestedKmh=0, profileKmh=0, amps=0, peakA=0, tripA=0, currentLimit=0;
+  uint16_t rawDshot=0;
   int16_t command=0;
   uint16_t mv=0, voltageTrip=0, voltageMin=0;
   uint32_t powerAgeMs=0;
@@ -120,7 +121,7 @@ class LastRunTrace {
     return snprintf(buf,capacity,"%s,%lu,%u,%u,%u,%u,%s,%d,%lld,%d,%.4f,%.4f,%d,%.3f,%u,%.2f,%.2f,%.5f,%d,%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%u,%u,%.3f,%lu,%lu,%u,%d,%d\n",
       section,(unsigned long)(p.at-startedAt),unsigned(p.mode),unsigned(p.program),unsigned(p.phase),unsigned(p.segmentPhase),p.outputCause,int(p.direction),
       (long long)p.raw,int(p.positionValid),double(p.position),double(p.target),int(p.encoderValid),
-      double(p.speedKmh),unsigned(bldcDshotValue(unsigned(abs(p.command)))),
+      double(p.speedKmh),unsigned(p.rawDshot),
       double(p.requestedKmh),double(p.profileKmh),double(p.pi),int(p.voltageValid),p.mv/1000.,p.voltageMin/1000.,
       int(p.currentValid),double(p.amps),double(p.peakA),double(p.tripA),double(p.currentLimit),unsigned(p.powerReason),
       unsigned(p.powerFlags),p.voltageTrip/1000.,(unsigned long)p.powerAgeMs,(unsigned long)p.speedAgeMs,unsigned(p.fault),int(p.linkOk),int(p.servo));

@@ -449,8 +449,9 @@ class Carriage {
   bool setEncoderReverse(bool reverse,uint32_t now){
     return !servo.enabled&&!servo.moving(now)&&motors.setEncoderReverse(reverse,now);
   }
-  bool setDshotLimit(uint8_t percent,uint32_t now){
-    return !motors.pairCorridor()&&!servo.moving(now)&&motors.setDshotLimit(percent,now);
+  uint16_t rawCeiling() const {return motors.rawCeiling();}
+  bool setDshotLimit(uint8_t percent,uint32_t now,uint16_t cap=1000){
+    return !motors.pairCorridor()&&!servo.moving(now)&&motors.setDshotLimit(percent,now,cap);
   }
   float trackLength() const { return motors.trackLength(); }
   const char* lastStopReason() const { return motors.lastStopReason; }
