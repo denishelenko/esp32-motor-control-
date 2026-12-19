@@ -2843,6 +2843,7 @@ class Firmware {
       obj["motionLocked"]=!BLDC_ENABLE_MOTION||!identityOk_;
       obj["dshotHardPercent"]=local_.hardDshotPercent();
       obj["rawCeiling"]=local_.rawCeiling();
+      obj["dshotFixed"]=BLDC_BATTERY_CELLS==3;
       obj["dshotLimit"]=local_.dshotLimit();
     }
     if constexpr(!MixedGan)obj["physicalCarriage"]=physicalNumber(carriage2);

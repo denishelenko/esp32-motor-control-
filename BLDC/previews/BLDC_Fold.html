@@ -751,7 +751,7 @@ function dshotDraw(c){
  $("encoderReverse").checked=encoderDirectionDraft??!!c.encoderReverse;
  $("encoderReverse").disabled=encoderBlocked;
  $("applyEncoderDirection").disabled=encoderBlocked||encoderDirectionDraft===null;
- $("dshotPanel").hidden=!c.centralEncoder;
+ $("dshotPanel").hidden=!c.centralEncoder||!!c.dshotFixed;
  const input=$("dshotPercent");
  const maximum=Number(c.dshotHardPercent)||100;
  input.max=String(maximum);
@@ -761,7 +761,7 @@ function dshotDraw(c){
  const raw=$("rawCeiling");
  if(rawDraft===Number(c.rawCeiling))rawDraft=null;
  if(rawDraft===null&&document.activeElement!==raw)raw.value=String(c.rawCeiling??1000);
- raw.disabled=input.disabled||!c.encoderReverseAvailable;
+ raw.value="1000";raw.disabled=true;raw.parentElement.hidden=true;
  $("dshotPreview").textContent=input.validity.valid&&raw.validity.valid?"Нова межа: DShot "+dshotValue(input.valueAsNumber,raw.valueAsNumber):"Введіть 0–"+maximum+"%.";
  $("dshotStatus").textContent="Активна межа: "+(c.maxPwm??"—")+"% / DShot "+(c.dshotLimit??"—")+" · Поточна тяга: DShot "+(c.dshotOutput??"—");
 }

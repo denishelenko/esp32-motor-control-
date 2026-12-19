@@ -20,14 +20,14 @@ class MotorGroup {
  public:
   uint8_t speed = DefaultSpeedPreset, program = 1;
   explicit MotorGroup(uint8_t ceiling = DriverPwmCeilingPercent)
-    : maxPwm(ceiling<BLDC_DEFAULT_DUTY_PERCENT?ceiling:BLDC_DEFAULT_DUTY_PERCENT), hardPwmCeiling_(ceiling) {}
+    : maxPwm(BLDC_BATTERY_CELLS==3?ceiling:std::min<uint8_t>(ceiling,80)), hardPwmCeiling_(ceiling) {}
   uint8_t maxPwm;
   uint8_t hardPwmCeiling() const {return hardPwmCeiling_;}
   uint16_t dshotLimit() const {return bldcScaledDshot(bldcDutyCeiling(maxPwm),rawCeiling_);}
   uint16_t dshotOutput() const {return esc_.rawOutput();}
   uint16_t rawCeiling() const {return rawCeiling_;}
   bool setDshotLimit(uint8_t percent,uint32_t now,uint16_t cap=1000) {
-    if(cap<1000||cap>2047||(cap!=1000&&(BLDC_ENABLE_RADIO||!independentPrecision()))||percent>hardPwmCeiling_||mode!=Mode::Idle||
+    if(BLDC_BATTERY_CELLS==3||cap!=1000||(cap!=1000&&(BLDC_ENABLE_RADIO||!independentPrecision()))||percent>hardPwmCeiling_||mode!=Mode::Idle||
        esc_.applied()||applied||!encoderQuiet(now,ReferenceQuietMs))return false;
     Preferences prefs;
     if(!prefs.begin("bldc-dshot",false))return false;
@@ -111,12 +111,15 @@ class MotorGroup {
     if(!encoderReady)latch(MotorFault::EncoderRead);
     if(!output)latch(MotorFault::PwmOutput);
     loadSpeedProfile();
-    if(!BLDC_ENABLE_RADIO&&!side_) {
+    if constexpr(BLDC_BATTERY_CELLS==3) {
+      rawCeiling_=2047;esc_.setRawCeiling(rawCeiling_);
+      maxPwm=hardPwmCeiling_;
+    } else if(!BLDC_ENABLE_RADIO&&!side_) {
       Preferences prefs;
       if(prefs.begin("bldc-dshot",true)) {
         const uint32_t v=prefs.getUInt("limit",(1000U<<8)|maxPwm);prefs.end();
         const uint32_t cap=v>>8;const unsigned percent=v&255;
-        if(cap>=1000&&cap<=2047&&percent<=hardPwmCeiling_){rawCeiling_=cap;maxPwm=percent;esc_.setRawCeiling(rawCeiling_);}
+        if(cap==1000&&percent<=hardPwmCeiling_){maxPwm=percent;}
       }
     }
     lastEncoderChange_=lastPowered_=millis();
