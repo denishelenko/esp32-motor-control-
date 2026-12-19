@@ -164,7 +164,7 @@ class Firmware {
     registerHttp("/battery/status", HTTP_GET, [this] { serveBatteryStatus(); });
     registerHttp("/battery/restart", HTTP_POST, [this] {
       if(!criticalStandby_ || !local_.batteryRestartReady(millis())) {
-        httpSend(409,"text/plain; charset=utf-8","Потрібні стабільна напруга від 10,2 В та нерухомі приводи.");return;
+        httpSend(409,"text/plain; charset=utf-8","Потрібні стабільна напруга вище порога відновлення та нерухомі приводи.");return;
       }
       httpSend(200,"text/plain; charset=utf-8","Перезапуск. Повторно позначте фізичний центр перед рухом.");
       batteryRestartAt_=millis();batteryRestartRequested_=true;
@@ -646,7 +646,7 @@ class Firmware {
     d["build"]=__DATE__ " " __TIME__;
     d["resetReason"]=int(esp_reset_reason());
     d["voltageProtectionEnabled"]=EnableBatteryVoltageProtection;
-    d["cutoffMv"]=CutoffMv;d["shutdownMv"]=ShutdownMv;d["recoveryMv"]=RecoveryMv;
+    d["batteryCells"]=BLDC_BATTERY_CELLS;d["cutoffMv"]=CutoffMv;d["shutdownMv"]=ShutdownMv;d["recoveryMv"]=RecoveryMv;
     d["cutoffConfirmMs"]=BatteryCutoffConfirmMs;d["shutdownConfirmMs"]=BatteryShutdownConfirmMs;
     d["voltageMv"]=s.mv;d["voltageBasis"]="mean of valid samples per 100ms";d["currentA"]=s.amps;d["currentValid"]=s.currentValid;
     d["locked"]=s.locked;d["overCurrent"]=s.overCurrent;d["tripA"]=s.tripAmps;

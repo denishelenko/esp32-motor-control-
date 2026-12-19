@@ -34,7 +34,7 @@ constexpr uint32_t OverCurrentHoldMs = 1000, OverCurrentRecoveryMs = 500;
 constexpr bool InaMeasuresBatteryFeed = true;  // Set false if a regulator holds the motor rail at fixed voltage.
 // Software undervoltage policy; hardware BMS remains mandatory.
 constexpr bool EnableBatteryVoltageProtection = false;
-constexpr uint16_t EmptyMv = BLDC_CUTOFF_MV, FullMv = 25200;
+constexpr uint16_t EmptyMv = BLDC_CUTOFF_MV, FullMv = 4200 * BLDC_BATTERY_CELLS;
 constexpr uint16_t CutoffMv = BLDC_CUTOFF_MV, LowBatteryMv = BLDC_CUTOFF_MV, RecoveryMv = BLDC_RECOVERY_MV;
 constexpr uint16_t ShutdownMv = BLDC_SHUTDOWN_MV;
 constexpr uint32_t BatteryCutoffConfirmMs = 2000, BatteryShutdownConfirmMs = 1000;
